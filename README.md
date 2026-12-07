@@ -16,7 +16,41 @@ OpenPHP reads your project the way PHP does: namespaces, `use` imports,
 inheritance, traits, enums and doc comments. It answers from the text in the
 editor, saved or not, and it ships no third-party code at run time.
 
-## What works today
+## Getting started
+
+Install OpenPHP from the Marketplace and open a folder with PHP in it. It
+needs VS Code 1.95 or later.
+
+- Completion, navigation, problems, refactorings and formatting work at once,
+  with no PHP installed.
+- Running a file, the built-in web server, Composer and tests need PHP. The
+  OpenPHP view in the Activity Bar shows the PHP it found; if it found none,
+  set `openphp.php.executable`, which may be a script that runs PHP in a
+  container.
+- Debugging, coverage and profiling need
+  [Xdebug 3](https://xdebug.org/docs/install).
+- Syntax newer than the project's PHP is reported once OpenPHP knows the
+  version: from composer.json, or from `openphp.php.version`.
+
+The **Get started with OpenPHP** walkthrough on the Welcome page goes through
+the same steps.
+
+## Contents
+
+- [Features](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#features)
+- [Refactorings](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#refactorings)
+- [Types](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#types)
+- [Frameworks in detail](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#frameworks-in-detail)
+- [Problems](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#problems)
+- [Formatting](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#formatting)
+- [Tests](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#tests)
+- [Debugging](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#debugging)
+- [Settings](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#settings)
+- [Left out, and why](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#left-out-and-why)
+- [How it was checked](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#how-it-was-checked)
+- [Developing](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#developing)
+
+## Features
 
 ### Editing
 
@@ -46,7 +80,7 @@ editor, saved or not, and it ships no third-party code at run time.
 | Code lens | Reference and implementation counts, and the method a method overrides. Each opens what it counts. |
 | Links | `require` paths and `@see` targets link to the file or declaration. |
 | Folding, Smart Select | Brackets, comments, multi-line strings, `use` blocks and `#region` markers fold. Expand Selection grows through expressions and statements. |
-| PHAR archives | PHP files inside a `.phar` are indexed and open read-only. **Browse PHAR...** lists an archive's files. Archives in PHP's own format, stored plain or gzip. |
+| PHAR archives | PHP files inside a `.phar` are indexed and open read-only. **Browse PHAR...** lists an archive's files. Archives in PHP's own format are read, stored plain or gzip. |
 | Copy Fully Qualified Name | `App\User`, `App\User::save()` or `App\User::$name`, from the editor's context menu. |
 
 ### Problems and fixes
@@ -78,7 +112,7 @@ editor, saved or not, and it ships no third-party code at run time.
 
 | Feature | Notes |
 | --- | --- |
-| Blade | Colouring, directive completion, components and their attributes, Livewire properties and actions, view, config, translation and route links, and PHP features inside echoes and directives. See [Frameworks](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#frameworks-in-detail). |
+| Blade | Coloring, directive completion, components and their attributes, Livewire properties and actions, view, config, translation and route links, and PHP features inside echoes and directives. See [Frameworks](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#frameworks-in-detail). |
 | Laravel | Eloquent columns from migrations, facades, container bindings, gates and policies. |
 | ide.json | Completion in strings that a project's or package's `ide.json` describes, and its code templates through **New from Package Template...**. |
 | WordPress, Symfony | Hook names and route names are completed and linked to where they are declared. |
@@ -393,8 +427,8 @@ ParaTest reports as PHPUnit does: set `openphp.phpunit.command` to
 
 Debug, coverage and profile runs need Xdebug in the PHP that runs the tests.
 OpenPHP sets `XDEBUG_MODE`, and for a debug run `XDEBUG_SESSION` and
-`XDEBUG_CONFIG` with the port, in the environment of the command. A container has to be handed
-those, and told where the editor is:
+`XDEBUG_CONFIG` with the port, in the environment of the command. A container
+has to be handed those, and told where the editor is:
 
     docker run --rm -e XDEBUG_MODE -e XDEBUG_SESSION -e XDEBUG_CONFIG
       --add-host=host.docker.internal:host-gateway -v "${workspaceFolder}:/app" -w /app
@@ -476,6 +510,63 @@ it, as 3.5 does. A running script can be paused only when PHP runs on the
 same Linux machine as the editor, through Xdebug 3.5's control socket. A
 breakpoint added while the script runs takes effect at its next pause.
 
+## Settings
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `openphp.php.executable` | `php` | PHP used to run files and the built-in server. |
+| `openphp.php.version` | (empty) | The PHP version the code is for, such as `8.2`; empty takes it from composer.json. Syntax a later version added is an error. |
+| `openphp.composer.executable` | `composer` | Composer used by the Composer commands. |
+| `openphp.server.address` | `localhost:8000` | Where the built-in server listens. |
+| `openphp.server.documentRoot` | (empty) | Document root; `public` when it exists, else the workspace folder. |
+| `openphp.index.exclude` | `**/node_modules/**`, `**/.git/**`, `**/vendor/**/{Tests,tests}/**` | Globs left out of the index. |
+| `openphp.index.maxFileSize` | `1000000` | Larger files are not indexed. |
+| `openphp.diagnostics.enable` | `true` | Report problems while typing. Off turns every OpenPHP diagnostic off. |
+| `openphp.diagnostics.scope` | `open` | `open` lists the problems of open files; `workspace` those of every PHP file, checked in the background and again after files change. |
+| `openphp.diagnostics.exclude` | `["**/vendor/**"]` | Globs of files whose problems are not reported; their declarations are still indexed. |
+| `openphp.diagnostics.problems` | `true` | Report problems beyond syntax errors. |
+| `openphp.diagnostics.undefinedSymbols` | `true` | Report classes and functions that are declared nowhere. |
+| `openphp.diagnostics.severity` | `{}` | A problem's severity by its code (`error`, `warning`, `information`, `hint`) or `off`, as in `{ "unused-variable": "hint" }`. Syntax errors keep theirs. |
+| `openphp.phpstan.run` | `onSave` | When the project's PHPStan analyses a file: `onSave`, or `never`, which leaves it to Analyse Workspace. |
+| `openphp.phpstan.command` | (empty) | The command that runs PHPStan; `vendor/bin/phpstan` with the PHP executable when empty, where it is installed. |
+| `openphp.psalm.run` | `onSave` | The same for Psalm. |
+| `openphp.psalm.command` | (empty) | The command that runs Psalm; `vendor/bin/psalm` when empty. |
+| `openphp.phpcs.run` | `onSave` | The same for PHP_CodeSniffer. |
+| `openphp.phpcs.command` | (empty) | The command that runs phpcs; `vendor/bin/phpcs` when empty. |
+| `openphp.format.preset` | `none` | A coding style: `psr12`, `per`, `laravel`, `wordpress` or `drupal`. It sets the brace style, indentation, alignment and trailing commas as the style asks; each of those set in any settings wins over it. Rules beyond white space and braces, such as WordPress's spaces inside parentheses, are left to the style's own tool. |
+| `openphp.format.braces` | `keep` | Where Format Document puts opening braces: `keep`, `per`, `allman` or `k&r`. |
+| `openphp.format.align` | `false` | Line up the `=` of consecutive assignments and the `=>` of consecutive array items. |
+| `openphp.format.trailingCommas` | `false` | End a multi-line array, and the calls and parameter lists the project's PHP version allows, with a comma. |
+| `openphp.format.wrapAt` | `0` | Put a list's items one to a line when its line is wider than this; `0` leaves lines as they are. |
+| `openphp.format.html` | `true` | Format the HTML, CSS and JavaScript around the PHP with the editor's HTML formatter, and indent Blade's block directives. |
+| `openphp.format.engine` | `openphp` | What formats the PHP: `openphp`, `phpCsFixer` for the project's PHP CS Fixer, or `phpcbf` for PHP_CodeSniffer's fixer, each with the project's rules. |
+| `openphp.phpCsFixer.command` | (empty) | The command that runs PHP CS Fixer, which is given the file on stdin; `vendor/bin/php-cs-fixer` with the PHP executable when empty. |
+| `openphp.phpcbf.command` | (empty) | The command that runs phpcbf, which is given the file on stdin; `vendor/bin/phpcbf` when empty. |
+| `openphp.paste.addImports` | `true` | Add the `use` lines pasted code needs to name the classes it named where it was copied. |
+| `openphp.files.updateNamespaces` | `prompt` | When a file or folder is moved to a folder composer.json maps to another namespace, update the classes' namespace and the files that name them: `prompt`, `always` or `never`. |
+| `openphp.inlayHints.parameterNames` | `literals` | `none`, `literals` or `all`. |
+| `openphp.inlayHints.variableTypes` | `false` | Show the type of a variable assigned a value whose type is not written, and of a closure's untyped parameter. |
+| `openphp.inlayHints.returnTypes` | `false` | Show the return type of a function that declares none. |
+| `openphp.todo.keywords` | `TODO`, `FIXME`, `HACK`, `XXX`, `BUG` | Words marked where a comment holds them, matched in upper case as written. An empty list marks nothing. |
+| `openphp.codeLens.references` | `true` | Show a reference count above classes, functions and methods. |
+| `openphp.codeLens.implementations` | `true` | Show an implementation count above what can be implemented or overridden. |
+| `openphp.codeLens.overrides` | `true` | Show the method a method overrides or implements above it. |
+| `openphp.phpunit.command` | (empty) | The command that runs PHPUnit; `vendor/bin/phpunit` with the PHP executable when empty. |
+| `openphp.pest.command` | (empty) | The command that runs Pest; `vendor/bin/pest` with the PHP executable when empty. Setting it shows the folder's Pest tests. |
+
+OpenPHP turns off VS Code's basic PHP suggestions (`php.suggest.basic`) by
+default so built-in functions are not listed twice, and its PHP validation
+(`php.validate.enable`), which needs PHP on the machine and reports the syntax
+errors OpenPHP already reports.
+
+When the PHP executable cannot be found, running a file or the built-in
+server says so and offers the setting. Run Current File gives PHP the file's
+path from the workspace folder, so an `openphp.php.executable` that wraps a
+container works when the folder is the container's working directory.
+
+In an untrusted workspace, OpenPHP runs nothing: no PHP, Composer, tests or
+analyzers. Language features still work there.
+
 ## Left out, and why
 
 - **Joining lines, and breaking anything but a list.** A list written over
@@ -537,8 +628,8 @@ breakpoint added while the script runs takes effect at its next pause.
   argument's type, an undefined method, an undefined class constant or static
   property, a method out of the caller's reach, a class that cannot be
   instantiated, an unimplemented method) were run over the same files, and
-  each report compared with what PHP does when it runs the file. Where the two differ, PHP
-  stopped on an earlier error or never reached the line.
+  each report compared with what PHP does when it runs the file. Where the
+  two differ, PHP stopped on an earlier error or never reached the line.
 - The formatter's output for 20,320 files has the tokens PHP's tokenizer gave
   the originals, white space inside a token included: what is written between
   `yield` and `from` is one token to PHP, and is left as it is.
@@ -566,8 +657,8 @@ breakpoint added while the script runs takes effect at its next pause.
 - Convert to String Interpolation was applied at up to three concatenations
   in every test file, 2,685 changes in all, and PHP ran each file before and
   after. 2,614 print the same, and 51 give different output even when run
-  twice unchanged. The other 20 differ for reasons outside the change: a file that
-  prints its own source or size, a CPU timing, a random pick.
+  twice unchanged. The other 20 differ for reasons outside the change: a file
+  that prints its own source or size, a CPU timing, a random pick.
 - Convert to Match was checked on 2,000 generated functions. Each switches
   over a typed parameter and is called with the values where `==` and `===`
   part ways: `'1'` and `' 1'`, `'1e1'` and `'10'`, `''`, `0`, `true`. All
@@ -648,63 +739,6 @@ takes 0.16 s with the whole body selected.
 `src/core/index.test.ts` holds ten of them to a limit loose enough for any
 machine and tight enough to catch a walk that is quadratic in a file's
 length.
-
-## Settings
-
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `openphp.php.executable` | `php` | PHP used to run files and the built-in server. |
-| `openphp.php.version` | (empty) | The PHP version the code is for, such as `8.2`; empty takes it from composer.json. Syntax a later version added is an error. |
-| `openphp.composer.executable` | `composer` | Composer used by the Composer commands. |
-| `openphp.server.address` | `localhost:8000` | Where the built-in server listens. |
-| `openphp.server.documentRoot` | (empty) | Document root; `public` when it exists, else the workspace folder. |
-| `openphp.index.exclude` | node_modules, .git, vendor tests | Globs left out of the index. |
-| `openphp.index.maxFileSize` | `1000000` | Larger files are not indexed. |
-| `openphp.diagnostics.enable` | `true` | Report problems while typing. Off turns every OpenPHP diagnostic off. |
-| `openphp.diagnostics.scope` | `open` | `open` lists the problems of open files; `workspace` those of every PHP file, checked in the background and again after files change. |
-| `openphp.diagnostics.exclude` | `["**/vendor/**"]` | Globs of files whose problems are not reported; their declarations are still indexed. |
-| `openphp.diagnostics.problems` | `true` | Report problems beyond syntax errors. |
-| `openphp.diagnostics.undefinedSymbols` | `true` | Report classes and functions that are declared nowhere. |
-| `openphp.diagnostics.severity` | `{}` | A problem's severity by its code (`error`, `warning`, `information`, `hint`) or `off`, as in `{ "unused-variable": "hint" }`. Syntax errors keep theirs. |
-| `openphp.phpstan.run` | `onSave` | When the project's PHPStan analyses a file: `onSave`, or `never`, which leaves it to Analyse Workspace. |
-| `openphp.phpstan.command` | (empty) | The command that runs PHPStan; `vendor/bin/phpstan` with the PHP executable when empty, where it is installed. |
-| `openphp.psalm.run` | `onSave` | The same for Psalm. |
-| `openphp.psalm.command` | (empty) | The command that runs Psalm; `vendor/bin/psalm` when empty. |
-| `openphp.phpcs.run` | `onSave` | The same for PHP_CodeSniffer. |
-| `openphp.phpcs.command` | (empty) | The command that runs phpcs; `vendor/bin/phpcs` when empty. |
-| `openphp.format.preset` | `none` | A coding style: `psr12`, `per`, `laravel`, `wordpress` or `drupal`. It sets the brace style, indentation, alignment and trailing commas as the style asks; each of those set in any settings wins over it. Rules beyond white space and braces, such as WordPress's spaces inside parentheses, are left to the style's own tool. |
-| `openphp.format.braces` | `keep` | Where Format Document puts opening braces: `keep`, `per`, `allman` or `k&r`. |
-| `openphp.format.align` | `false` | Line up the `=` of consecutive assignments and the `=>` of consecutive array items. |
-| `openphp.format.trailingCommas` | `false` | End a multi-line array, and the calls and parameter lists the project's PHP version allows, with a comma. |
-| `openphp.format.wrapAt` | `0` | Put a list's items one to a line when its line is wider than this; `0` leaves lines as they are. |
-| `openphp.format.html` | `true` | Format the HTML, CSS and JavaScript around the PHP with the editor's HTML formatter, and indent Blade's block directives. |
-| `openphp.format.engine` | `openphp` | What formats the PHP: `openphp`, `phpCsFixer` for the project's PHP CS Fixer, or `phpcbf` for PHP_CodeSniffer's fixer, each with the project's rules. |
-| `openphp.phpCsFixer.command` | (empty) | The command that runs PHP CS Fixer, which is given the file on stdin; `vendor/bin/php-cs-fixer` with the PHP executable when empty. |
-| `openphp.phpcbf.command` | (empty) | The command that runs phpcbf, which is given the file on stdin; `vendor/bin/phpcbf` when empty. |
-| `openphp.paste.addImports` | `true` | Add the `use` lines pasted code needs to name the classes it named where it was copied. |
-| `openphp.files.updateNamespaces` | `prompt` | When a file or folder is moved to a folder composer.json maps to another namespace, update the classes' namespace and the files that name them: `prompt`, `always` or `never`. |
-| `openphp.inlayHints.parameterNames` | `literals` | `none`, `literals` or `all`. |
-| `openphp.inlayHints.variableTypes` | `false` | Show the type of a variable assigned a value whose type is not written, and of a closure's untyped parameter. |
-| `openphp.inlayHints.returnTypes` | `false` | Show the return type of a function that declares none. |
-| `openphp.todo.keywords` | `TODO`, `FIXME`, `HACK`, `XXX`, `BUG` | Words marked where a comment holds them, matched in upper case as written. An empty list marks nothing. |
-| `openphp.codeLens.references` | `true` | Show a reference count above classes, functions and methods. |
-| `openphp.codeLens.implementations` | `true` | Show an implementation count above what can be implemented or overridden. |
-| `openphp.codeLens.overrides` | `true` | Show the method a method overrides or implements above it. |
-| `openphp.phpunit.command` | (empty) | The command that runs PHPUnit; `vendor/bin/phpunit` with the PHP executable when empty. |
-| `openphp.pest.command` | (empty) | The command that runs Pest; `vendor/bin/pest` with the PHP executable when empty. Setting it shows the folder's Pest tests. |
-
-OpenPHP turns off VS Code's basic PHP suggestions (`php.suggest.basic`) by
-default so built-in functions are not listed twice, and its PHP validation
-(`php.validate.enable`), which needs PHP on the machine and reports the syntax
-errors OpenPHP already reports.
-
-When the PHP executable cannot be found, running a file or the built-in
-server says so and offers the setting. Run Current File gives PHP the file's
-path from the workspace folder, so an `openphp.php.executable` that wraps a
-container works when the folder is the container's working directory.
-
-In an untrusted workspace, OpenPHP runs nothing: no PHP, Composer, tests or
-analyzers. Language features still work there.
 
 ## Developing
 
