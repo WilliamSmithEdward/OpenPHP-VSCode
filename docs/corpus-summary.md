@@ -1,6 +1,6 @@
 # Open-source corpus review summary
 
-OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **six major open-source PHP codebases** totaling **60,384 PHP files (302.7 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
+OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **seven major open-source PHP codebases** totaling **66,434 PHP files (330.8 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
 
 ## Projects reviewed
 
@@ -12,9 +12,10 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
 | **Magento 2** | `magento/magento2` (`20994ef8`) | 25,651 | 98.1 MB | 11.7–15.4 s | 324 MB | 0.8–1.1 ms | 3.9–4.5 ms | 0.05 ms | 6.3 ms | 0 / 0 | Complete (PR #16, PR #17, PR #28, PR #30) |
 | **Drupal core** | `drupal/drupal` (`bb7ec013`) | 10,429 | 44.8 MB | 2.35 s | 154 MB | 0.87 ms | 4.47 ms | 0.03 ms | 1.68 ms | 0 / 0 | Complete (PR #31) |
 | **MediaWiki** | `wikimedia/mediawiki` (`5c9ad4e`) | 5,727 | 37.0 MB | 3.21 s | 123 MB | 2.13 ms | 8.13 ms | 0.03 ms | 1.07 ms | 0 / 0 | Complete (PR #32) |
-| **Total** | **6 projects** | **60,384** | **302.7 MB** | — | — | **0.8–3.3 ms** | **3.9–10.5 ms** | **0.03–0.05 ms** | **0.7–6.3 ms** | **0 / 0** | **All complete** |
+| **Nextcloud Server** | `nextcloud/server` (`79791b6`) | 6,050 | 28.1 MB | 3.27 s | 115 MB | 1.54 ms | 8.38 ms | 0.04 ms | 1.00 ms | 0 / 0 | Complete (PR #35) |
+| **Total** | **7 projects** | **66,434** | **330.8 MB** | — | — | **0.8–3.3 ms** | **3.9–10.5 ms** | **0.03–0.05 ms** | **0.7–6.3 ms** | **0 / 0** | **All complete** |
 
-*Note: All runs were performed on shallow clones without `vendor/` installed. Drupal core and MediaWiki were run after the hot-path engine optimizations in PR #23 and PR #25.*
+*Note: All runs were performed on shallow clones without `vendor/` installed. Drupal core, MediaWiki, and Nextcloud Server were run after the hot-path engine optimizations in PR #23 and PR #25.*
 
 ## Key improvements driven by these runs
 
@@ -30,3 +31,6 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
   - Fixed 3-segment Composer package root detection (`Symfony\Component\*`, `Symfony\Bridge\*`, `Symfony\Bundle\*`, `Symfony\Contracts\*`, `Google\Cloud\*`) in `Index.declaresNamespace()`, eliminating 6,387 false `undefined-class` and 7 false `undefined-function` warnings caused by a single `Symfony\Component\ExpressionLanguage` test stub.
 - **MediaWiki (PR #32):**
   - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 5,727 files; all non-`vendor` diagnostics were genuine (including 5 duplicate array keys in `ZhConversion.php`).
+- **Nextcloud Server (PR #35):**
+  - Verified 0 crashes and 0 syntax errors across 6,050 modern strict-typed PHP 8 files (only 12 `undefined-class` warnings across the entire repo).
+  - Skipped the throwaway variable `$_` in `unused-variable`.

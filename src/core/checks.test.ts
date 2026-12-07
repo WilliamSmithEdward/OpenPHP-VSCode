@@ -179,8 +179,8 @@ new \\Acme\\Shop\\Api\\Data\\ProductSearchResults; new GoneFactory; new Product\
       .toEqual(['undefined-class Undefined class App\\Clock\\gone']);
   });
 
-  test('a superglobal that is written to is read elsewhere', () => {
-    expect(problems('function f() { $_SESSION = []; $_ENV = []; $left = 1; }')).toEqual(["unused-variable '$left' is assigned and never used"]);
+  test('a superglobal or $_ that is written to is not reported as unused', () => {
+    expect(problems('function f() { $_SESSION = []; $_ENV = []; $_ = 1; $left = 1; }')).toEqual(["unused-variable '$left' is assigned and never used"]);
   });
 
   test('a mixin asks for nothing, and a closure may be bound to another class', () => {

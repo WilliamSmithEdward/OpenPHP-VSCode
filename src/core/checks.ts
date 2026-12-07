@@ -619,8 +619,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
     return type !== undefined && type.split('|').every((part) => PLAIN.test(part));
   };
   for (const { variable, values } of intact ? unusedVariables(doc) : []) {
-    // What is written to `$_SESSION` or `$_ENV` is read by code the function never sees.
-    if (values.every(plain) && !GIVEN.has(variable.name)) {
+    // What is written to `$_SESSION` or `$_ENV` is read by code the function never sees, and `$_` is intentionally discarded.
+    if (values.every(plain) && !GIVEN.has(variable.name) && variable.name !== '$_') {
       report(variable, 'unused-variable', 'hint', `'${variable.name}' is assigned and never used`, 'unnecessary');
     }
   }
