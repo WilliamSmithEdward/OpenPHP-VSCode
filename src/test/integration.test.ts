@@ -951,6 +951,70 @@ class Area
     }
   });
 
+  test('knows the classes Magento generates and the virtual types of a di.xml', async () => {
+    const files: Record<string, string> = {
+      'magento/Generator.php': '<?php\n\nnamespace Magento\\Framework\\Code\\Generator;\n\nabstract class EntityAbstract\n{\n}\n',
+      'magento/Lantern.php': '<?php\n\nnamespace Acme\\Lantern;\n\nclass Lantern\n{\n    public function glow(): int\n    {\n        return 1;\n    }\n}\n',
+      'magento/etc/di.xml': '<?xml version="1.0"?>\n<config>\n    <virtualType name="Acme\\Lantern\\DimLantern" type="Acme\\Lantern\\Lantern"/>\n</config>\n',
+      'magento/WickInterface.php': '<?php\n\nnamespace Acme\\Lantern;\n\ninterface WickInterface\n{\n    public function getExtensionAttributes(): ?WickExtensionInterface;\n}\n',
+      'magento/etc/extension_attributes.xml': '<?xml version="1.0"?>\n<config>\n    <extension_attributes for="Acme\\Lantern\\WickInterface">\n        <attribute code="spare_lantern" type="Acme\\Lantern\\Lantern"/>\n    </extension_attributes>\n</config>\n',
+      'magento/Keeper.php': `<?php
+
+namespace Acme\\Lantern;
+
+class Keeper
+{
+    public function __construct(private LanternFactory $lanterns, private DimLantern $dim, private Lantern\\Proxy $late)
+    {
+    }
+
+    public function light(): int
+    {
+        return $this->lanterns->create()->glow() + $this->dim->glow() + $this->late->glow();
+    }
+
+    public function spare(WickInterface $wick): int
+    {
+        return $wick->getExtensionAttributes()->getSpareLantern()->glow();
+    }
+}
+`,
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await vscode.workspace.fs.writeFile(fileUri(path), Buffer.from(text));
+    }
+    try {
+      const document = await vscode.workspace.openTextDocument(fileUri('magento/Keeper.php'));
+      const hover = async (needle: string, delta: number): Promise<string> => (await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', document.uri, at(document, needle, delta)))
+        .flatMap((found) => found.contents).map((content) => (typeof content === 'string' ? content : content.value)).join('\n');
+      // The files on disk are indexed when the watcher reports them: a factory's create() makes the class it is named after.
+      await until(async () => (/int Lantern::glow\(\)/.test(await hover('create()->glow', 'create()->gl'.length)) ? true : undefined), 'a factory should make its class', WATCHER_MS);
+      assert.match(await hover('dim->glow', 'dim->gl'.length), /int Lantern::glow\(\)/, 'a virtual type has what its type has');
+      assert.match(await hover('late->glow', 'late->gl'.length), /int Lantern::glow\(\)/, 'a proxy is the class it stands in for');
+      assert.match(await hover('LanternFactory', 2), /It makes Lantern objects/);
+      // An extension attribute is a getter on the generated extension interface, declared at its code in the XML.
+      assert.match(await hover('getSpareLantern()->glow', 'getSpareLantern()->gl'.length), /int Lantern::glow\(\)/, 'an extension attribute has its type');
+      const [attribute] = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, at(document, 'getSpareLantern', 2));
+      assert.ok(attribute.uri.path.endsWith('/magento/etc/extension_attributes.xml'), `got ${attribute.uri.path}`);
+      assert.equal((await vscode.workspace.openTextDocument(attribute.uri)).getText(attribute.range), 'spare_lantern');
+      // A factory no file declares is offered by name.
+      const offered = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, at(document, 'LanternFactory $lanterns', 'LanternFac'.length));
+      assert.ok(offered.items.some((found) => labelOf(found) === 'LanternFactory'), 'the factory is in the list');
+      assert.deepEqual(ourErrors(document.uri).map((diagnostic) => diagnostic.code), [], 'none of the three is undefined');
+      // A virtual type is declared in the di.xml, at its name; a generated class where the class it comes from is.
+      const definition = async (needle: string): Promise<vscode.Location> => (await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, at(document, needle, 2)))[0];
+      const virtual = await definition('DimLantern');
+      assert.ok(virtual.uri.path.endsWith('/magento/etc/di.xml'), `got ${virtual.uri.path}`);
+      assert.equal((await vscode.workspace.openTextDocument(virtual.uri)).getText(virtual.range), 'DimLantern');
+      assert.ok((await definition('LanternFactory')).uri.path.endsWith('/magento/Lantern.php'));
+      await assert.rejects(Promise.resolve(vscode.commands.executeCommand('vscode.prepareRename', document.uri, at(document, 'LanternFactory', 2))), 'a generated class is not renamed');
+      await assert.rejects(Promise.resolve(vscode.commands.executeCommand('vscode.prepareRename', document.uri, at(document, 'DimLantern', 2))), 'a virtual type is not renamed from PHP');
+    } finally {
+      await revertAll();
+      await vscode.workspace.fs.delete(fileUri('magento'), { recursive: true }).then(undefined, () => undefined);
+    }
+  });
+
   test('creates a class no file declares, where composer.json puts it', async () => {
     const uri = fileUri('src/Unwritten.php');
     await vscode.workspace.fs.writeFile(uri, Buffer.from('<?php\n\nnamespace App\\Service;\n\nuse App\\Ledger\\LedgerEntry;\n\nnew LedgerEntry();\n'));

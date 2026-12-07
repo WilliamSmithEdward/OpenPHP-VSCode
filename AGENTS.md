@@ -66,6 +66,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
       phar.ts       PHP archives: the manifest, and a file's contents, stored or gzip
       keys.ts       names plain strings stand for: WordPress hooks, Symfony routes
       idejson.ts    what an ide.json declares: completions by place, Blade directives
+      magento.ts    Magento's classes no file declares: generated factories and proxies, di.xml's virtual types, extension attributes
       codegen.ts    an ide.json's code templates: where each file goes, the stub filled
       paste.ts      the class names copied code writes, the imports a paste needs
       move.ts       the edits a move to another PSR-4 namespace needs, in every file

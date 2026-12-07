@@ -6,6 +6,7 @@
 import { walk, type Assign, type Call, type ClassDecl, type Namespace, type New, type Node, type Use, type UseItem, type Variable } from './ast';
 import type { Index } from './index';
 import { lex } from './lexer';
+import { magentoGenerates } from './magento';
 import type { Doc, Service, Span } from './service';
 import { contextAt, keyOf, resolveName, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
 import { newerSyntax } from './versions';
@@ -72,26 +73,6 @@ export interface CheckOptions {
 /** Language constructs the parser reads as calls; PHP declares no function for them. */
 const CONSTRUCTS = new Set(['isset', 'empty', 'unset', 'exit', 'die', 'eval', 'list', 'array', 'clone', '__halt_compiler']);
 const SELF = new Set(['self', 'static', 'parent']);
-/**
- * What Magento writes after a class's name for a class it generates when the code first asks for one, which no
- * file of a project holds until then: `ProductFactory`, `Session\Proxy`, `ProductExtensionInterface`.
- */
-const MAGENTO_GENERATED = ['Factory', '\\Proxy', '\\Interceptor', '\\Logger', '\\ProxyDeferred', 'ExtensionInterface', 'Extension', 'SearchResults', 'Mapper', 'Persistor', 'Converter', 'Repository', 'Remote'];
-/** The generator every one of those extends: a project that has it is Magento, or a module for it. */
-const MAGENTO_GENERATOR = 'Magento\\Framework\\Code\\Generator\\EntityAbstract';
-
-/** Whether Magento generates the class `fqn`: its name is a declared class's, or that class's interface's, and one of the endings. */
-function magentoGenerates(index: Index, fqn: string, nested = false): boolean {
-  if (!nested && index.lookup('class', MAGENTO_GENERATOR).length === 0) {
-    return false;
-  }
-  return MAGENTO_GENERATED.some((ending) => {
-    const from = fqn.endsWith(ending) ? fqn.slice(0, -ending.length) : '';
-    return from !== '' && !from.endsWith('\\') && (index.lookup('class', from).length > 0 || index.lookup('class', `${from}Interface`).length > 0
-      // A factory is generated for a generated class too: `ProductExtensionInterfaceFactory`.
-      || (!nested && ending === 'Factory' && magentoGenerates(index, from, true)));
-  });
-}
 /** What every enum implements, which declares no constants. */
 const ENUM_INTERFACES = new Set(['UnitEnum', 'BackedEnum']);
 
@@ -715,7 +696,7 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           const certain = !named && (kind === 'class' || node.name.includes('\\') || context.uses.function.has(node.name.toLowerCase()));
           // Only a name composer.json keeps in the project, or one in a namespace the index holds code for, is known
           // to be missing; anything else may simply not be indexed.
-          if (certain && (options.autoloads?.(fqn) || service.index.declaresNamespace(fqn, options.builtin)) && !(kind === 'class' && magentoGenerates(service.index, fqn))) {
+          if (certain && (options.autoloads?.(fqn) || service.index.declaresNamespace(fqn, options.builtin)) && !(kind === 'class' && magentoGenerates((name) => service.index.lookup('class', name)[0], fqn))) {
             const start = node.end - (node.name.length - node.name.lastIndexOf('\\') - 1);
             report({ start, end: node.end }, `undefined-${kind}`, 'warning', `Undefined ${kind} ${fqn}${kind === 'function' ? '()' : ''}`);
           }

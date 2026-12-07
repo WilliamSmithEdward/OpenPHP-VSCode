@@ -4,6 +4,7 @@ import { loadCalls, type Load } from './codeigniter';
 import { schemaColumns, type ColumnEvent } from './eloquent';
 import { foldLiteral } from './fold';
 import { keyUses, type KeyUse } from './keys';
+import type { ExtensionAttribute } from './magento';
 import { BUILTIN_TYPES } from './parser';
 import { parseDoc, splitTop, type DocInfo, type DocNotes } from './phpdoc';
 
@@ -75,6 +76,8 @@ export interface Sym {
   excludes?: string[];
   /** A method an `as` rule declares: the trait method it stands for. The index fills in its signature. */
   aliasOf?: { trait?: string; method: string };
+  /** No PHP file declares it: Magento generates it, or a di.xml names it as a virtual type. It is not renamed. */
+  generated?: boolean;
 }
 
 /** How names resolve from `start` to the next context in the file. */
@@ -97,6 +100,8 @@ export interface FileInfo {
   keys: KeyUse[];
   /** The columns the file's Laravel migrations add to tables and drop from them, in source order. */
   columns?: ColumnEvent[];
+  /** The extension attributes a Magento extension_attributes.xml gives interfaces. */
+  extensions?: ExtensionAttribute[];
 }
 
 export const tableOf = (kind: SymKind | NameKind): NameKind => (kind === 'function' || kind === 'const' ? kind : 'class');

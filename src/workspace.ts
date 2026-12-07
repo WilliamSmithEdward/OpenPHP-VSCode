@@ -6,11 +6,17 @@ import { readFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
+import { magentoXml } from './core/magento';
 import { openDoc, Service, type Doc, type Span } from './core/service';
 import { mayMention, wordFilter } from './core/words';
 import { archives, PHAR, pharUri } from './phar';
 
 const BATCH = 24;
+/** What is read into the index: PHP files, and Magento's di.xml and extension_attributes.xml for the classes they stand for. */
+const INDEXED = '**/{*.php,di.xml,extension_attributes.xml}';
+const isMagentoXml = (key: string): boolean => /\/(di|extension_attributes)\.xml$/i.test(key);
+/** A file no name is searched for in. */
+const NO_WORDS = wordFilter('');
 /** How long the file system must be quiet before new and deleted folders are dealt with, so a copy or an install is handled once, whole. */
 const FOLDER_SETTLE_MS = 1000;
 const decoder = new TextDecoder();
@@ -66,7 +72,7 @@ export class Workspace implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [this.changed];
 
   constructor(private readonly stubsFolder: vscode.Uri, private readonly log: vscode.LogOutputChannel) {
-    const watcher = vscode.workspace.createFileSystemWatcher('**/*.php');
+    const watcher = vscode.workspace.createFileSystemWatcher(INDEXED);
     const fromDisk = (uri: vscode.Uri): void => {
       // An open document is indexed from its text, which may be ahead of the disk.
       if (!this.open.has(uri.toString()) && this.indexable(uri) && !this.excluded(uri)) {
@@ -110,7 +116,7 @@ export class Workspace implements vscode.Disposable {
         const stat = await Promise.resolve(vscode.workspace.fs.stat(uri)).catch(() => undefined);
         if (stat && stat.type & vscode.FileType.Directory) {
           const maxSize = this.maxFileSize(uri);
-          const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.php'), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
+          const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, INDEXED), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
           for (let i = 0; i < files.length; i += BATCH) {
             await Promise.all(files.slice(i, i + BATCH).map((file) => this.indexFile(file, maxSize)));
           }
@@ -176,9 +182,9 @@ export class Workspace implements vscode.Disposable {
     return this.stubs.has(uri);
   }
 
-  /** Whether a file is one nobody edits here: a stub, or a file inside a PHAR. It gets no problems and is not renamed. */
+  /** Whether a file is one nobody edits here: a stub, a file inside a PHAR, or one of Magento's XML files. It gets no problems and is not renamed. */
   isFixed(uri: string): boolean {
-    return this.stubs.has(uri) || uri.startsWith(`${PHAR}:`);
+    return this.stubs.has(uri) || uri.startsWith(`${PHAR}:`) || isMagentoXml(uri);
   }
 
   /**
@@ -271,11 +277,12 @@ export class Workspace implements vscode.Disposable {
    */
   async textAt(uri: string): Promise<Doc | Text | undefined> {
     const document = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uri);
-    if (document) {
+    // Magento's XML is no PHP document: it is read for where a name stands in it, and never indexed as PHP.
+    if (document && !isMagentoXml(uri)) {
       return this.doc(document);
     }
     try {
-      return { src: decoder.decode(await this.bytes(vscode.Uri.parse(uri))) };
+      return { src: document ? document.getText() : decoder.decode(await this.bytes(vscode.Uri.parse(uri))) };
     } catch {
       return undefined;
     }
@@ -331,8 +338,9 @@ export class Workspace implements vscode.Disposable {
         return;
       }
       const src = decoder.decode(bytes);
-      this.index.set(openDoc(key, src).info);
-      this.words.set(key, wordFilter(src));
+      const xml = isMagentoXml(key) ? magentoXml(key, src) : undefined;
+      this.index.set(xml ?? openDoc(key, src).info);
+      this.words.set(key, xml ? NO_WORDS : wordFilter(src));
     } catch (error) {
       if (this.reads.get(key) === read) {
         this.forget(key);
@@ -354,7 +362,7 @@ export class Workspace implements vscode.Disposable {
       }
       const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
       stubs.forEach((uri) => this.stubs.add(uri.toString()));
-      const files = await vscode.workspace.findFiles('**/*.php', this.excludeGlob());
+      const files = await vscode.workspace.findFiles(INDEXED, this.excludeGlob());
       const pending = [...stubs, ...files.filter((uri) => !this.open.has(uri.toString()))];
       const maxSize = this.maxFileSize();
       for (let i = 0; i < pending.length; i += BATCH) {
