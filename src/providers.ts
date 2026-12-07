@@ -390,7 +390,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     item.tags = completion.deprecated ? [vscode.CompletionItemTag.Deprecated] : undefined;
     const text = completion.insert ?? completion.label;
     // A method's braces go where the brace style puts them, when nothing follows on the line to collide with them.
-    if (completion.body !== undefined && ctx.atLineEnd) {
+    if (completion.snippet !== undefined) {
+      item.insertText = new vscode.SnippetString(completion.snippet);
+    } else if (completion.body !== undefined && ctx.atLineEnd) {
       item.insertText = new vscode.SnippetString(`${escapeSnippet(text)}${ctx.sameLineBraces() ? ' {' : '\n{'}\n\t${completion.body ? `${escapeSnippet(completion.body)}$0` : '$0'}\n}`);
     } else if (completion.call === 'args' && !ctx.followedByParen) {
       item.insertText = new vscode.SnippetString(`${escapeSnippet(text)}($0)`);
@@ -400,8 +402,17 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }
     // The editor filters on what was typed: a qualified name matches the full name, a short one the label.
     item.filterText = ctx.qualifiedWord ? text : completion.label;
+    const extraEdits: vscode.TextEdit[] = [];
     if (completion.importEdit) {
-      item.additionalTextEdits = [vscode.TextEdit.insert(ctx.document.positionAt(completion.importEdit.offset), completion.importEdit.text)];
+      extraEdits.push(vscode.TextEdit.insert(ctx.document.positionAt(completion.importEdit.offset), completion.importEdit.text));
+    }
+    if (completion.edits) {
+      for (const edit of completion.edits) {
+        extraEdits.push(vscode.TextEdit.replace(new vscode.Range(ctx.document.positionAt(edit.start), ctx.document.positionAt(edit.end)), edit.text));
+      }
+    }
+    if (extraEdits.length > 0) {
+      item.additionalTextEdits = extraEdits;
     }
     return item;
   };
@@ -752,7 +763,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         chosen.get(item)?.();
         return item;
       },
-    }, '>', ':', '$', '\\', '\'', '"'),
+    }, '>', ':', '$', '\\', '\'', '"', '.'),
 
     // `/**` above a declaration offers its doc comment: a summary to type, and the parameters, return type and throws it has.
     vscode.languages.registerCompletionItemProvider(SELECTOR, {
@@ -1263,8 +1274,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             .map((use) => new vscode.DocumentHighlight(rangeOf(doc, use), use.declares ?vscode.DocumentHighlightKind.Write : vscode.DocumentHighlightKind.Read));
         }
         const target = service.resolveAt(doc, offset);
-        return target && service.references(doc, target).map((span) =>
-          new vscode.DocumentHighlight(rangeOf(doc, span), span.write ? vscode.DocumentHighlightKind.Write : vscode.DocumentHighlightKind.Read));
+        if (target) {
+          return service.references(doc, target).map((span) =>
+            new vscode.DocumentHighlight(rangeOf(doc, span), span.write ? vscode.DocumentHighlightKind.Write : vscode.DocumentHighlightKind.Read));
+        }
+        const flow = service.controlFlowHighlights(doc, offset);
+        return flow.length > 0 ? flow.map((span) => new vscode.DocumentHighlight(rangeOf(doc, span), vscode.DocumentHighlightKind.Text)) : undefined;
       },
     }),
 

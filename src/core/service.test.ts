@@ -1361,4 +1361,58 @@ class Order {
     expect(indexedFw.symbols).toEqual(fullFw.symbols);
     expect(indexedFw.keys).toEqual(fullFw.keys);
   });
+
+  test('controlFlowHighlights marks matching function and loop exits', () => {
+    const fnSrc = '<?php function calc(int $x): int { if ($x < 0) { throw new \\Exception(); } $inner = fn() => 1; return $x; }';
+    const fnDoc = file('flow.php', fnSrc).doc;
+    const onReturn = service.controlFlowHighlights(fnDoc, fnSrc.indexOf('return') + 2).map((s) => fnSrc.slice(s.start, s.end));
+    expect(onReturn).toEqual(['function', 'throw', 'return']);
+    const onFn = service.controlFlowHighlights(fnDoc, fnSrc.indexOf('function') + 2).map((s) => fnSrc.slice(s.start, s.end));
+    expect(onFn).toEqual(['function', 'throw', 'return']);
+
+    const loopSrc = '<?php foreach ($a as $x) { if ($x) { continue; } while (true) { break 2; break; } }';
+    const loopDoc = file('loop.php', loopSrc).doc;
+    const onForeach = service.controlFlowHighlights(loopDoc, loopSrc.indexOf('foreach') + 2).map((s) => loopSrc.slice(s.start, s.end));
+    expect(onForeach).toEqual(['foreach', 'continue', 'break']);
+    const onBreak2 = service.controlFlowHighlights(loopDoc, loopSrc.indexOf('break 2') + 2).map((s) => loopSrc.slice(s.start, s.end));
+    expect(onBreak2).toEqual(['foreach', 'continue', 'break']);
+    index.delete('flow.php');
+    index.delete('loop.php');
+  });
+
+  test('dot completions offer -> object members and postfix templates', () => {
+    const { doc, at } = file('dot.php', '<?php $u = new App\\Model\\User("a"); $u.re|');
+    const items = service.complete(doc, at);
+    const rename = items.find((item) => item.label === 'rename');
+    expect(rename?.edits).toEqual([{ start: doc.src.indexOf('.re'), end: doc.src.indexOf('.re') + 1, text: '->' }]);
+    const ret = items.find((item) => item.label === 'return');
+    expect(ret?.snippet).toBe('return \\$u;$0');
+    expect(ret?.edits).toEqual([{ start: doc.src.lastIndexOf('$u'), end: doc.src.indexOf('.re') + 1, text: '' }]);
+    // String concatenation does not trigger dot object/postfix completions.
+    const str = file('dotstr.php', '<?php $s = "hello".|');
+    expect(service.complete(str.doc, str.at)).toEqual([]);
+    index.delete('dot.php');
+    index.delete('dotstr.php');
+  });
+
+  test('.phpstorm.meta.php overrides resolve container and factory return types', () => {
+    file('container.php', '<?php namespace Psr\\Container; interface ContainerInterface { public function get(string $id): mixed; }');
+    file('appcontainer.php', '<?php namespace App; class AppContainer implements \\Psr\\Container\\ContainerInterface { public function get(string $id): mixed { return null; } }');
+    file('db.php', '<?php namespace App; class Db { public function query(): void {} }');
+    file('.phpstorm.meta.php', `<?php
+namespace PHPSTORM_META;
+override(\\Psr\\Container\\ContainerInterface::get(0), map(['' => '@', 'db' => \\App\\Db::class]));
+override(\\App\\identity(0), type(0));
+`);
+    file('helpers.php', '<?php namespace App; function identity(mixed $v): mixed { return $v; }');
+    const use1 = file('usemeta.php', '<?php $c = new \\App\\AppContainer(); $u = $c->get(\\App\\Model\\User::class); $u->re|');
+    expect(service.complete(use1.doc, use1.at).map((i) => i.label)).toContain('rename');
+    const use2 = file('usemeta2.php', '<?php $c = new \\App\\AppContainer(); $d = $c->get("db"); $d->qu|');
+    expect(service.complete(use2.doc, use2.at).map((i) => i.label)).toContain('query');
+    const use3 = file('usemeta3.php', '<?php $d = \\App\\identity(new \\App\\Db()); $d->qu|');
+    expect(service.complete(use3.doc, use3.at).map((i) => i.label)).toContain('query');
+    for (const k of ['container.php', 'appcontainer.php', 'db.php', '.phpstorm.meta.php', 'helpers.php', 'usemeta.php', 'usemeta2.php', 'usemeta3.php']) {
+      index.delete(k);
+    }
+  });
 });

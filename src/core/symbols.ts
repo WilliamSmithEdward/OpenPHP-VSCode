@@ -5,6 +5,7 @@ import { schemaColumns, type ColumnEvent } from './eloquent';
 import { foldLiteral } from './fold';
 import { keyUses, type KeyUse } from './keys';
 import type { ExtensionAttribute, MagentoPlugin, MagentoPreference } from './magento';
+import { isMetaFile, metaOverrides, type MetaOverride } from './meta';
 import { BUILTIN_TYPES } from './parser';
 import { parseDoc, splitTop, type DocInfo, type DocNotes } from './phpdoc';
 
@@ -108,6 +109,8 @@ export interface FileInfo {
   preferences?: MagentoPreference[];
   /** The `<type name><plugin type/></type>` interceptors declared in a Magento di.xml. */
   plugins?: MagentoPlugin[];
+  /** Return-type overrides declared in a `.phpstorm.meta.php` file. */
+  meta?: MetaOverride[];
 }
 
 export const tableOf = (kind: SymKind | NameKind): NameKind => (kind === 'function' || kind === 'const' ? kind : 'class');
@@ -447,6 +450,12 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
   // Laravel's migrations: the columns they give each table, which its model has as properties.
   if (src.includes('Schema::')) {
     info.columns = schemaColumns(program, src);
+  }
+  if (isMetaFile(uri)) {
+    const rules = metaOverrides(program, src, (name, offset) => resolveName(contextAt(info, offset), name, 'class'));
+    if (rules.length > 0) {
+      info.meta = rules;
+    }
   }
   return info;
 }
