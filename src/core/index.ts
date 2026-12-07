@@ -1,10 +1,11 @@
 /** Every declaration the workspace and the stubs hold, by fully qualified name. */
 import { castType, MODEL, modelTable, type ColumnEvent } from './eloquent';
 import type { KeyKind, KeyUse } from './keys';
-import { generatedClass, MAGENTO_GENERATOR } from './magento';
+import { generatedClass, MAGENTO_GENERATOR, type ExtensionAttribute } from './magento';
 import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbols';
 
 const NONE: Sym[] = [];
+const NONE_GIVEN: ExtensionAttribute[] = [];
 const memberKey =(sym: Sym): string => (sym.kind === 'method' ? `m:${sym.name.toLowerCase()}` : sym.kind === 'property' ? `p:${sym.name}` : `c:${sym.name}`);
 
 /** What a class inherits from: its direct parents, and what is true of everything above it. */
@@ -37,6 +38,8 @@ export class Index {
   /** Whether a file declares Magento's generator, and the classes it generates that were asked for; both go on any change. */
   private magento?: boolean;
   private generatedClasses = new Map<string, Sym[]>();
+  /** The extension attributes Magento's extension_attributes.xml files give an interface, by its lower-case name. */
+  private readonly extensionTable = new Map<string, ExtensionAttribute[]>();
   /** Every use of a hook or a route, by its kind and name, with the file it is in. */
   private readonly keyTable = new Map<string, { uri: string; use: KeyUse }[]>();
   /** What every migration adds to a table and drops from it, by the table's name, with the file it is in. */
@@ -89,6 +92,10 @@ export class Index {
         this.columnTable.set(event.table, [{ uri: info.uri, event }]);
       }
     }
+    for (const attribute of info.extensions ?? []) {
+      const key = attribute.for.toLowerCase();
+      this.extensionTable.set(key, [...this.extensionTable.get(key) ?? [], attribute]);
+    }
     for (const sym of info.symbols) {
       const table = this.tables[tableOf(sym.kind)];
       const key = keyOf(tableOf(sym.kind), sym.fqn);
@@ -130,6 +137,14 @@ export class Index {
         this.columnTable.delete(table);
       }
     }
+    for (const key of new Set((info.extensions ?? []).map((attribute) => attribute.for.toLowerCase()))) {
+      const rest = this.extensionTable.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.extensionTable.set(key, rest);
+      } else {
+        this.extensionTable.delete(key);
+      }
+    }
     for (const sym of info.symbols) {
       const table = this.tables[tableOf(sym.kind)];
       const key = keyOf(tableOf(sym.kind), sym.fqn);
@@ -156,7 +171,7 @@ export class Index {
     const key = keyOf('class', fqn);
     let made = this.generatedClasses.get(key);
     if (!made) {
-      const cls = generatedClass((name) => this.tables.class.get(keyOf('class', name))?.[0], fqn);
+      const cls = generatedClass((name) => this.tables.class.get(keyOf('class', name))?.[0], fqn, (of) => this.extensionTable.get(of.toLowerCase()) ?? NONE_GIVEN);
       made = cls ? [cls] : NONE;
       this.generatedClasses.set(key, made);
     }

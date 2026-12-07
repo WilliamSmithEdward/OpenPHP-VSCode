@@ -291,7 +291,21 @@ deprecated. Indexing, checking, hover and completion times were inside the
 ranges of the earlier runs, and the heap after indexing was 324 MB against
 322 MB.
 
-What it does not do: the methods of `ProductExtensionInterface` come from
-`extension_attributes.xml`, which is not read; a generated class is not
-offered when its name is being typed; and a `<virtualType>` without a type
-is left alone.
+Three things were left out of that, and two were then built.
+
+- The workspace and the harness read every `extension_attributes.xml` too.
+  Each `<attribute code type>` is a getter and a setter on the generated
+  `XExtensionInterface` and `XExtension` of the interface it is for, standing
+  at its code in the XML. Magento has 120 of them. Hovers answered went from
+  15,867 to 15,886, and every count of problems stayed where it was.
+- A factory is offered in completion once the word has gone past the class's
+  own name. The first version walked every class a second time for each
+  request, and on Magento completion's 99th percentile went from 6.8 ms to
+  14.5 ms. It now tests the word's last letter and each name's first before
+  anything else, and a full name is looked up without a walk: 6.3 ms.
+- A `<virtualType>` without a `type` stays as it is. Magento asks for the
+  type only once every module's `di.xml` is merged, so such an element adds
+  arguments to a virtual type another file declares, and that file is read.
+
+A generated kind other than these, `Product\Mapper` or
+`ProductSearchResults`, is known to exist and has no members.

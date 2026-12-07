@@ -956,6 +956,8 @@ class Area
       'magento/Generator.php': '<?php\n\nnamespace Magento\\Framework\\Code\\Generator;\n\nabstract class EntityAbstract\n{\n}\n',
       'magento/Lantern.php': '<?php\n\nnamespace Acme\\Lantern;\n\nclass Lantern\n{\n    public function glow(): int\n    {\n        return 1;\n    }\n}\n',
       'magento/etc/di.xml': '<?xml version="1.0"?>\n<config>\n    <virtualType name="Acme\\Lantern\\DimLantern" type="Acme\\Lantern\\Lantern"/>\n</config>\n',
+      'magento/WickInterface.php': '<?php\n\nnamespace Acme\\Lantern;\n\ninterface WickInterface\n{\n    public function getExtensionAttributes(): ?WickExtensionInterface;\n}\n',
+      'magento/etc/extension_attributes.xml': '<?xml version="1.0"?>\n<config>\n    <extension_attributes for="Acme\\Lantern\\WickInterface">\n        <attribute code="spare_lantern" type="Acme\\Lantern\\Lantern"/>\n    </extension_attributes>\n</config>\n',
       'magento/Keeper.php': `<?php
 
 namespace Acme\\Lantern;
@@ -969,6 +971,11 @@ class Keeper
     public function light(): int
     {
         return $this->lanterns->create()->glow() + $this->dim->glow() + $this->late->glow();
+    }
+
+    public function spare(WickInterface $wick): int
+    {
+        return $wick->getExtensionAttributes()->getSpareLantern()->glow();
     }
 }
 `,
@@ -985,6 +992,14 @@ class Keeper
       assert.match(await hover('dim->glow', 'dim->gl'.length), /int Lantern::glow\(\)/, 'a virtual type has what its type has');
       assert.match(await hover('late->glow', 'late->gl'.length), /int Lantern::glow\(\)/, 'a proxy is the class it stands in for');
       assert.match(await hover('LanternFactory', 2), /It makes Lantern objects/);
+      // An extension attribute is a getter on the generated extension interface, declared at its code in the XML.
+      assert.match(await hover('getSpareLantern()->glow', 'getSpareLantern()->gl'.length), /int Lantern::glow\(\)/, 'an extension attribute has its type');
+      const [attribute] = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, at(document, 'getSpareLantern', 2));
+      assert.ok(attribute.uri.path.endsWith('/magento/etc/extension_attributes.xml'), `got ${attribute.uri.path}`);
+      assert.equal((await vscode.workspace.openTextDocument(attribute.uri)).getText(attribute.range), 'spare_lantern');
+      // A factory no file declares is offered by name.
+      const offered = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, at(document, 'LanternFactory $lanterns', 'LanternFac'.length));
+      assert.ok(offered.items.some((found) => labelOf(found) === 'LanternFactory'), 'the factory is in the list');
       assert.deepEqual(ourErrors(document.uri).map((diagnostic) => diagnostic.code), [], 'none of the three is undefined');
       // A virtual type is declared in the di.xml, at its name; a generated class where the class it comes from is.
       const definition = async (needle: string): Promise<vscode.Location> => (await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, at(document, needle, 2)))[0];

@@ -4,6 +4,7 @@ import { loadCalls, type Load } from './codeigniter';
 import { schemaColumns, type ColumnEvent } from './eloquent';
 import { foldLiteral } from './fold';
 import { keyUses, type KeyUse } from './keys';
+import type { ExtensionAttribute } from './magento';
 import { BUILTIN_TYPES } from './parser';
 import { parseDoc, splitTop, type DocInfo, type DocNotes } from './phpdoc';
 
@@ -99,6 +100,8 @@ export interface FileInfo {
   keys: KeyUse[];
   /** The columns the file's Laravel migrations add to tables and drop from them, in source order. */
   columns?: ColumnEvent[];
+  /** The extension attributes a Magento extension_attributes.xml gives interfaces. */
+  extensions?: ExtensionAttribute[];
 }
 
 export const tableOf = (kind: SymKind | NameKind): NameKind => (kind === 'function' || kind === 'const' ? kind : 'class');

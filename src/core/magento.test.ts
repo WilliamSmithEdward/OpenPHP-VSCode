@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { check } from './checks';
 import { Index } from './index';
-import { virtualTypes } from './magento';
+import { extensionAttributes, virtualTypes } from './magento';
 import { openDoc, Service } from './service';
 
 const MAGENTO = '<?php namespace Magento\\Framework\\Code\\Generator; abstract class EntityAbstract {}';
@@ -63,6 +63,25 @@ class View {
     expect(found.problems).toEqual([]);
   });
 
+  test('a factory is offered once the word has gone past the class\'s own name', () => {
+    const labels = (sources: string[], src: string): string[] => {
+      const { index, service } = project(...sources);
+      const doc = openDoc('file:///src/use.php', src.replace('|', ''));
+      index.set(doc.info);
+      return service.complete(doc, src.indexOf('|')).map((found) => found.label).sort();
+    };
+    const typed = (word: string): string => `<?php namespace Acme\\Shop\\Model; function f(${word}| $a) {}`;
+    // `ProductInterface` holds the letters of `ProductF` in order, as the list has always matched.
+    expect(labels([MAGENTO, SHOP], typed('ProductF'))).toEqual(['ProductFactory', 'ProductInterface']);
+    expect(labels([MAGENTO, SHOP], typed('ProductInterfaceFac'))).toEqual(['ProductInterfaceFactory']);
+    // The class's own name lists the class and its neighbours, as before.
+    expect(labels([MAGENTO, SHOP], typed('Produc'))).toEqual(['Product', 'ProductInterface']);
+    expect(labels([MAGENTO, SHOP], typed('\\Acme\\Shop\\Model\\SessionF'))).toEqual(['Acme\\Shop\\Model\\SessionFactory']);
+    expect(labels([SHOP], typed('ProductF'))).toEqual(['ProductInterface']);
+    // One that a file declares is listed once, as that file's.
+    expect(labels([MAGENTO, SHOP, '<?php namespace Acme\\Shop\\Model; class ProductFactory {}'], typed('ProductF'))).toEqual(['ProductFactory', 'ProductInterface']);
+  });
+
   test('without Magento in the project nothing is generated', () => {
     const { index } = project(SHOP);
     expect(index.lookup('class', 'Acme\\Shop\\Model\\ProductFactory')).toEqual([]);
@@ -87,6 +106,61 @@ class View {
     expect(index.lookup('class', 'Acme\\Shop\\Model\\Factory')).toEqual([]);
     index.delete('file:///src/1.php');
     expect(index.lookup('class', 'Acme\\Shop\\Model\\ProductFactory')).toEqual([]);
+  });
+});
+
+describe('the extension attributes of an extension_attributes.xml', () => {
+  const xml = `<?xml version="1.0"?>
+<config>
+    <extension_attributes for="Acme\\Shop\\Model\\ProductInterface">
+        <!-- <attribute code="off" type="string"/> -->
+        <attribute code="stock_item" type="Acme\\Shop\\Model\\Session">
+            <resources><resource ref="Acme_Shop::stock"/></resources>
+        </attribute>
+        <attribute code="tags" type="string[]"/>
+        <attribute code="is_new" type="boolean" />
+    </extension_attributes>
+</config>`;
+  const more = '<config><extension_attributes for="Acme\\Shop\\Model\\ProductInterface"><attribute code="weight" type="float"/></extension_attributes></config>';
+
+  test('each attribute is read with its interface, its type and where its code stands', () => {
+    const { extensions } = extensionAttributes('file:///etc/extension_attributes.xml', xml);
+    expect(extensions?.map((found) => [found.for, found.code, found.type, xml.slice(found.start, found.end)])).toEqual([
+      ['Acme\\Shop\\Model\\ProductInterface', 'stock_item', '\\Acme\\Shop\\Model\\Session', 'stock_item'],
+      ['Acme\\Shop\\Model\\ProductInterface', 'tags', 'string[]', 'tags'],
+      ['Acme\\Shop\\Model\\ProductInterface', 'is_new', 'bool', 'is_new'],
+    ]);
+  });
+
+  test('the extension interface has a getter and a setter for each, from every file', () => {
+    const { index, service } = project(MAGENTO, SHOP);
+    index.set(extensionAttributes('file:///a/etc/extension_attributes.xml', xml));
+    index.set(extensionAttributes('file:///b/etc/extension_attributes.xml', more));
+    const [extension] = index.lookup('class', 'Acme\\Shop\\Model\\ProductExtensionInterface');
+    expect(extension.kind).toBe('interface');
+    expect(extension.members?.map((member) => `${member.name}: ${member.type}`)).toEqual([
+      'getStockItem: \\Acme\\Shop\\Model\\Session|null', 'setStockItem: static',
+      'getTags: string[]|null', 'setTags: static',
+      'getIsNew: bool|null', 'setIsNew: static',
+      'getWeight: float|null', 'setWeight: static',
+    ]);
+    expect(index.lookup('class', 'Acme\\Shop\\Model\\ProductExtension')[0]).toMatchObject({ kind: 'class', implements: ['Acme\\Shop\\Model\\ProductExtensionInterface'] });
+    // Its factory makes it, and what a getter returns has its own members.
+    const src = `<?php namespace Acme\\Shop\\Block;
+function f(\\Acme\\Shop\\Model\\ProductExtensionInterfaceFactory $factory, \\Acme\\Shop\\Model\\ProductExtension $made) {
+  $factory->create()->getStockItem()?->start();
+  $made->setWeight(1.5)->getWeight();
+}`;
+    const doc = openDoc('file:///src/use.php', src);
+    index.set(doc.info);
+    expect(service.hover(doc, src.indexOf('start()') + 1)?.code).toBe('bool Session::start()');
+    expect(service.hover(doc, src.indexOf('getWeight') + 1)?.code).toBe('float|null ProductExtension::getWeight()');
+    expect(check(service, doc, { undefinedNames: true })).toEqual([]);
+    // One file's attributes go with the file.
+    index.delete('file:///b/etc/extension_attributes.xml');
+    expect(index.lookup('class', 'Acme\\Shop\\Model\\ProductExtensionInterface')[0].members).toHaveLength(6);
+    index.delete('file:///a/etc/extension_attributes.xml');
+    expect(index.lookup('class', 'Acme\\Shop\\Model\\ProductExtensionInterface')).toEqual([]);
   });
 });
 

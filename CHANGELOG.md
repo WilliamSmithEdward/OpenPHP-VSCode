@@ -52,6 +52,12 @@
 - A virtual type that a Magento `di.xml` declares is a class with
   everything its type has, and Go to Definition on it goes to its name in
   the `di.xml`.
+- Magento's extension attributes have types: each `<attribute>` of an
+  `extension_attributes.xml` is a getter and a setter on the generated
+  `ProductExtensionInterface` and `ProductExtension`, and Go to Definition
+  on one goes to the attribute in the XML.
+- A factory Magento generates is offered in completion once the word typed
+  has gone past the class's own name: `ProductF` lists `ProductFactory`.
 - A plain call in a namespace that may reach PHP's function or one another
   file declares under the same name there, as a test does to stand in for
   PHP's, is no longer held to either's parameters.

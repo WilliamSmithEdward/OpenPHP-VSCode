@@ -8,7 +8,7 @@ import { test } from 'vitest';
 import { check } from './checks';
 import { compile } from './compile';
 import { Index } from './index';
-import { virtualTypes } from './magento';
+import { magentoXml } from './magento';
 import { openDoc, Service } from './service';
 import type { Sym } from './symbols';
 
@@ -57,11 +57,13 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
     }
     index.set(doc.info);
   }
-  // Magento's di.xml files, for the virtual types they declare, as the workspace reads them.
+  // Magento's di.xml and extension_attributes.xml files, as the workspace reads them.
   let virtual = 0;
-  for (const file of (readdirSync(root, { recursive: true }) as string[]).map((found) => found.replace(/\\/g, '/')).filter((found) => /(^|\/)di\.xml$/.test(found) && !found.startsWith('.git/'))) {
-    const info = virtualTypes(uriOf(file), readFileSync(join(root, file), 'utf8'));
+  let extensions = 0;
+  for (const file of (readdirSync(root, { recursive: true }) as string[]).map((found) => found.replace(/\\/g, '/')).filter((found) => /(^|\/)(di|extension_attributes)\.xml$/.test(found) && !found.startsWith('.git/'))) {
+    const info = magentoXml(uriOf(file), readFileSync(join(root, file), 'utf8'))!;
     virtual += info.symbols.length;
+    extensions += info.extensions?.length ?? 0;
     index.set(info);
   }
   const indexMs = performance.now() - indexStart;
@@ -153,6 +155,7 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
     files: files.length,
     megabytes: round(bytes / 1048576),
     virtualTypes: virtual,
+    extensionAttributes: extensions,
     indexSeconds: round(indexMs / 1000),
     stubs: `${round(stubBytes / 1048576)} MB in ${round(stubMs)} ms`,
     heapAfterIndexMegabytes: heapAfterIndex,

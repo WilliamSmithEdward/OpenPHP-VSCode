@@ -6,15 +6,15 @@ import { readFile } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
-import { virtualTypes } from './core/magento';
+import { magentoXml } from './core/magento';
 import { openDoc, Service, type Doc, type Span } from './core/service';
 import { mayMention, wordFilter } from './core/words';
 import { archives, PHAR, pharUri } from './phar';
 
 const BATCH = 24;
-/** What is read into the index: PHP files, and Magento's di.xml files for the virtual types they declare. */
-const INDEXED = '**/{*.php,di.xml}';
-const isDiXml = (key: string): boolean => /\/di\.xml$/i.test(key);
+/** What is read into the index: PHP files, and Magento's di.xml and extension_attributes.xml for the classes they stand for. */
+const INDEXED = '**/{*.php,di.xml,extension_attributes.xml}';
+const isMagentoXml = (key: string): boolean => /\/(di|extension_attributes)\.xml$/i.test(key);
 /** A file no name is searched for in. */
 const NO_WORDS = wordFilter('');
 /** How long the file system must be quiet before new and deleted folders are dealt with, so a copy or an install is handled once, whole. */
@@ -180,9 +180,9 @@ export class Workspace implements vscode.Disposable {
     return this.stubs.has(uri);
   }
 
-  /** Whether a file is one nobody edits here: a stub, a file inside a PHAR, or a di.xml. It gets no problems and is not renamed. */
+  /** Whether a file is one nobody edits here: a stub, a file inside a PHAR, or one of Magento's XML files. It gets no problems and is not renamed. */
   isFixed(uri: string): boolean {
-    return this.stubs.has(uri) || uri.startsWith(`${PHAR}:`) || isDiXml(uri);
+    return this.stubs.has(uri) || uri.startsWith(`${PHAR}:`) || isMagentoXml(uri);
   }
 
   /**
@@ -266,8 +266,8 @@ export class Workspace implements vscode.Disposable {
   /** A parse of any indexed file, for answers that point into files that are not open. */
   async docAt(uri: string): Promise<Doc | undefined> {
     const document = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uri);
-    // A di.xml is no PHP document: it is read for where a virtual type stands, and never indexed as PHP.
-    if (document && !isDiXml(uri)) {
+    // Magento's XML is no PHP document: it is read for where a name stands in it, and never indexed as PHP.
+    if (document && !isMagentoXml(uri)) {
       return this.doc(document);
     }
     try {
@@ -327,9 +327,9 @@ export class Workspace implements vscode.Disposable {
         return;
       }
       const src = decoder.decode(bytes);
-      const di = isDiXml(key);
-      this.index.set(di ? virtualTypes(key, src) : openDoc(key, src).info);
-      this.words.set(key, di ? NO_WORDS : wordFilter(src));
+      const xml = isMagentoXml(key) ? magentoXml(key, src) : undefined;
+      this.index.set(xml ?? openDoc(key, src).info);
+      this.words.set(key, xml ? NO_WORDS : wordFilter(src));
     } catch (error) {
       if (this.reads.get(key) === read) {
         this.forget(key);
