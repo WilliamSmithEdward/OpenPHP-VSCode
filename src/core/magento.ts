@@ -130,7 +130,7 @@ export function extensionAttributes(uri: string, xml: string): FileInfo {
   const info = emptyInfo(uri);
   info.extensions = [];
   const live = uncommented(xml);
-  for (const block of live.matchAll(/<extension_attributes\b[^>]*\bfor\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([^]*?)<\/extension_attributes>/g)) {
+  for (const block of live.matchAll(/<extension_attributes\b[^>]*\bfor\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([\s\S]*?)<\/extension_attributes>/g)) {
     const inner = block.index + block[0].indexOf(block[3], block[0].indexOf('>'));
     for (const tag of block[3].matchAll(/<attribute\b[^>]*>/g)) {
       const code = /\scode\s*=\s*(["'])(\w+)\1/.exec(tag[0]);
@@ -145,7 +145,7 @@ export function extensionAttributes(uri: string, xml: string): FileInfo {
 }
 
 /** XML with its comments blanked, so offsets stay true: a comment may hold a tag that was switched off. */
-const uncommented = (xml: string): string => xml.replace(/<!--[^]*?-->/g, (comment) => ' '.repeat(comment.length));
+const uncommented = (xml: string): string => xml.replace(/<!--[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length));
 
 const emptyInfo = (uri: string): FileInfo => ({
   uri, symbols: [], contexts: [{ start: 0, namespace: '', uses: { class: new Map(), function: new Map(), const: new Map() }, insertAt: 0, hasUses: false }], byStart: new Map(), keys: [],

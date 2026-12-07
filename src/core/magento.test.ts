@@ -66,9 +66,10 @@ class View {
   test('a factory is offered once the word has gone past the class\'s own name', () => {
     const labels = (sources: string[], src: string): string[] => {
       const { index, service } = project(...sources);
-      const doc = openDoc('file:///src/use.php', src.replace('|', ''));
+      const at = src.indexOf('|');
+      const doc = openDoc('file:///src/use.php', src.slice(0, at) + src.slice(at + 1));
       index.set(doc.info);
-      return service.complete(doc, src.indexOf('|')).map((found) => found.label).sort();
+      return service.complete(doc, at).map((found) => found.label).sort();
     };
     const typed = (word: string): string => `<?php namespace Acme\\Shop\\Model; function f(${word}| $a) {}`;
     // `ProductInterface` holds the letters of `ProductF` in order, as the list has always matched.
