@@ -1,9 +1,11 @@
 /** Every declaration the workspace and the stubs hold, by fully qualified name. */
 import { castType, MODEL, modelTable, type ColumnEvent } from './eloquent';
 import type { KeyKind, KeyUse } from './keys';
+import { generatedClass, MAGENTO_GENERATOR } from './magento';
 import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbols';
 
-const memberKey = (sym: Sym): string => (sym.kind === 'method' ? `m:${sym.name.toLowerCase()}` : sym.kind === 'property' ? `p:${sym.name}` : `c:${sym.name}`);
+const NONE: Sym[] = [];
+const memberKey =(sym: Sym): string => (sym.kind === 'method' ? `m:${sym.name.toLowerCase()}` : sym.kind === 'property' ? `p:${sym.name}` : `c:${sym.name}`);
 
 /** What a class inherits from: its direct parents, and what is true of everything above it. */
 interface Lineage {
@@ -32,6 +34,9 @@ export class Index {
   private children?: Map<string, Sym[]>;
   /** The methods classes declare themselves, by lower-case name; rebuilt on demand after a change. */
   private methodsByName?: Map<string, Sym[]>;
+  /** Whether a file declares Magento's generator, and the classes it generates that were asked for; both go on any change. */
+  private magento?: boolean;
+  private generatedClasses = new Map<string, Sym[]>();
   /** Every use of a hook or a route, by its kind and name, with the file it is in. */
   private readonly keyTable = new Map<string, { uri: string; use: KeyUse }[]>();
   /** What every migration adds to a table and drops from it, by the table's name, with the file it is in. */
@@ -62,6 +67,8 @@ export class Index {
     this.memberCache.clear();
     this.lineages = new Map();
     this.roots = undefined;
+    this.magento = undefined;
+    this.generatedClasses = new Map();
     this.children = undefined;
     this.methodsByName = undefined;
     this.files.set(info.uri, info);
@@ -103,6 +110,8 @@ export class Index {
     this.memberCache.clear();
     this.lineages = new Map();
     this.roots = undefined;
+    this.magento = undefined;
+    this.generatedClasses = new Map();
     this.children = undefined;
     this.methodsByName = undefined;
     for (const key of new Set(info.keys.map((use) => `${use.kind}:${use.name}`))) {
@@ -136,7 +145,22 @@ export class Index {
 
   /** Every declaration of a name. More than one means the name is declared twice, as a polyfill does. */
   lookup(table: NameKind, fqn: string): Sym[] {
-    return this.tables[table].get(keyOf(table, fqn)) ?? [];
+    return this.tables[table].get(keyOf(table, fqn)) ?? (table === 'class' ? this.generated(fqn) : []);
+  }
+
+  /** The class Magento generates under a name no file declares, in a project that has Magento. */
+  private generated(fqn: string): Sym[] {
+    if (!(this.magento ??= this.tables.class.has(keyOf('class', MAGENTO_GENERATOR)))) {
+      return NONE;
+    }
+    const key = keyOf('class', fqn);
+    let made = this.generatedClasses.get(key);
+    if (!made) {
+      const cls = generatedClass((name) => this.tables.class.get(keyOf('class', name))?.[0], fqn);
+      made = cls ? [cls] : NONE;
+      this.generatedClasses.set(key, made);
+    }
+    return made;
   }
 
   /** Calls `each` with the first declaration of every name in a table, until it returns false. */

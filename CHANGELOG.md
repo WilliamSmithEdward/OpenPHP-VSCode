@@ -20,6 +20,13 @@
   for it is no longer reported as undefined: `ProductFactory`,
   `Session\Proxy`, `Product\Interceptor`, `ProductExtensionInterface` and
   the like, wherever the class they are generated from is declared.
+- Magento's generated factories, proxies and interceptors have types: a
+  factory's `create()` returns the class it is named after, so
+  `$this->productFactory->create()->` completes, and a proxy or interceptor
+  is the class it stands in for. Go to Definition goes to that class.
+- A virtual type that a Magento `di.xml` declares is a class with
+  everything its type has, and Go to Definition on it goes to its name in
+  the `di.xml`.
 - A plain call in a namespace that may reach PHP's function or one another
   file declares under the same name there, as a test does to stand in for
   PHP's, is no longer held to either's parameters.

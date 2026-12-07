@@ -119,6 +119,7 @@ the same steps.
 | ide.json | Completion in strings that a project's or package's `ide.json` describes, and its code templates through **New from Package Template...**. |
 | WordPress, Symfony | Hook names and route names are completed and linked to where they are declared. |
 | CodeIgniter 3 | Models and libraries loaded with `$this->load` are properties of the class. |
+| Magento 2 | Generated factories, proxies and interceptors, and the virtual types of `di.xml`, are classes with types. |
 
 ## Refactorings
 
@@ -250,6 +251,28 @@ and Twig extension by the same publisher, is enabled, routes are left to it.
 property of type `Post_model`, and `->library()` the same for a library, as
 CodeIgniter names it. An alias names the property instead. Go to Definition
 on the property goes to the load.
+
+### Magento 2
+
+Magento writes some classes itself the first time the code asks for one, and
+a fresh checkout has none of them. Where the project holds Magento, three
+kinds are known without being generated:
+
+- **Factories.** `ProductFactory` has a `create(array $data = [])` that
+  returns a `Product`, so `$this->productFactory->create()->` completes and
+  hovers as a `Product` does. An interface's factory returns the interface.
+- **Proxies and interceptors.** `Session\Proxy` and `Session\Interceptor`
+  are a `Session` to the code that takes one.
+- **Virtual types.** `<virtualType name="A" type="B">` in any `di.xml` makes
+  `A` a class with everything `B` has. Go to Definition on `A` goes to its
+  name in the `di.xml`.
+
+Go to Definition on a generated class goes to the class it is made from.
+None of these is renamed from PHP, and a class a file does declare, as the
+`generated` folder holds after compilation, is that file's. The other
+generated kinds, such as `ProductExtensionInterface`, are known to exist and
+are not reported as undefined; their methods come from
+`extension_attributes.xml`, which is not read.
 
 ## Problems
 

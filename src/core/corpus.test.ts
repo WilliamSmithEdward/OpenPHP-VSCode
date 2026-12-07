@@ -8,6 +8,7 @@ import { test } from 'vitest';
 import { check } from './checks';
 import { compile } from './compile';
 import { Index } from './index';
+import { virtualTypes } from './magento';
 import { openDoc, Service } from './service';
 import type { Sym } from './symbols';
 
@@ -55,6 +56,13 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
       syntax.push({ file, line: src.slice(0, error.start).split('\n').length, message: error.message });
     }
     index.set(doc.info);
+  }
+  // Magento's di.xml files, for the virtual types they declare, as the workspace reads them.
+  let virtual = 0;
+  for (const file of (readdirSync(root, { recursive: true }) as string[]).map((found) => found.replace(/\\/g, '/')).filter((found) => /(^|\/)di\.xml$/.test(found) && !found.startsWith('.git/'))) {
+    const info = virtualTypes(uriOf(file), readFileSync(join(root, file), 'utf8'));
+    virtual += info.symbols.length;
+    index.set(info);
   }
   const indexMs = performance.now() - indexStart;
   (globalThis as { gc?: () => void }).gc?.();
@@ -144,6 +152,7 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
     project: name,
     files: files.length,
     megabytes: round(bytes / 1048576),
+    virtualTypes: virtual,
     indexSeconds: round(indexMs / 1000),
     stubs: `${round(stubBytes / 1048576)} MB in ${round(stubMs)} ms`,
     heapAfterIndexMegabytes: heapAfterIndex,

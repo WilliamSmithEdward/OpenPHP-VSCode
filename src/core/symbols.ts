@@ -75,6 +75,8 @@ export interface Sym {
   excludes?: string[];
   /** A method an `as` rule declares: the trait method it stands for. The index fills in its signature. */
   aliasOf?: { trait?: string; method: string };
+  /** No PHP file declares it: Magento generates it, or a di.xml names it as a virtual type. It is not renamed. */
+  generated?: boolean;
 }
 
 /** How names resolve from `start` to the next context in the file. */

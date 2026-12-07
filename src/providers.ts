@@ -1183,7 +1183,8 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       prepareRename(document, position) {
         const [doc, offset] = offsetOf(document, position);
         const target = service.resolveAt(doc, offset);
-        if (!target || target.syms.some((sym) => workspace.isFixed(sym.uri))) {
+        // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
+        if (!target || target.syms.some((sym) => workspace.isFixed(sym.uri) || sym.generated)) {
           throw new Error(vscode.l10n.t('This cannot be renamed.'));
         }
         return rangeOf(doc, target);

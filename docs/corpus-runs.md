@@ -262,3 +262,36 @@ No speed change came out of this run.
   `di.xml` would settle the first kind.
 - A generated class is let through, not understood: `$this->productFactory
   ->create()` has no type, so nothing completes after it.
+
+Both were then built, below.
+
+### Generated classes and virtual types, understood
+
+`src/core/magento.ts` makes two things classes that no PHP file declares.
+`Index.lookup` answers for a factory, a proxy or an interceptor of a
+declared class when no file declares the name: a factory has a `create()`
+that returns the class, and a proxy or interceptor extends it. The
+workspace reads every `di.xml` beside the PHP files, and each
+`<virtualType name type>` is a class that extends its type, standing at its
+name in the XML.
+
+The harness reads `di.xml` the same way. Run again over Magento:
+
+| Measure                          | Before | After  |
+| -------------------------------- | -----: | -----: |
+| Virtual types read               |      0 |    571 |
+| Undefined classes                |    104 |     80 |
+| Hovers answered, of 30,760 asked | 15,597 | 15,867 |
+| Deprecated hints                 | 13,456 | 13,873 |
+| Every other kind of report       |   same |   same |
+
+No file made the engine throw. The 417 new deprecated hints are calls that
+now resolve through a factory or a virtual type to something Magento marks
+deprecated. Indexing, checking, hover and completion times were inside the
+ranges of the earlier runs, and the heap after indexing was 324 MB against
+322 MB.
+
+What it does not do: the methods of `ProductExtensionInterface` come from
+`extension_attributes.xml`, which is not read; a generated class is not
+offered when its name is being typed; and a `<virtualType>` without a type
+is left alone.
