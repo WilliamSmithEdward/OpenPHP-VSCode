@@ -155,10 +155,13 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   /** Where a hook or route is used, all of it or only where it is defined. */
   const keyLocations = async (key: KeyUse, defined: boolean): Promise<vscode.Location[]> => {
     const uses = index.keys(key.kind, key.name).filter(({ use }) => !defined || use.declares);
-    const docs = new Map(await Promise.all([...new Set(uses.map(({ uri }) => uri))].map(async (uri) => [uri, await workspace.textAt(uri)] as const)));
+    const missing = [...new Set(uses.filter(({ uri, use }) => !workspace.rangeAt(uri, use)).map(({ uri }) => uri))];
+    const docs = missing.length > 0
+      ? new Map(await Promise.all(missing.map(async (uri) => [uri, await workspace.textAt(uri)] as const)))
+      : undefined;
     return uses.flatMap(({ uri, use }) => {
-      const doc = docs.get(uri);
-      return doc ? [new vscode.Location(vscode.Uri.parse(uri), rangeOf(doc, use))] : [];
+      const range = workspace.rangeAt(uri, use) ?? (docs?.get(uri) ? rangeOf(docs.get(uri)!, use) : undefined);
+      return range ? [new vscode.Location(vscode.Uri.parse(uri), range)] : [];
     });
   };
 
@@ -168,12 +171,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const htmlUri = (document: vscode.TextDocument): vscode.Uri => vscode.Uri.from({ scheme: HTML_SCHEME, path: `/${encodeURIComponent(document.uri.toString())}.html` });
   /** The HTML copy of a PHP file, brought up to date, when the position is in HTML. */
   const htmlAt = async (document: vscode.TextDocument, position: vscode.Position): Promise<vscode.Uri | undefined> => {
-    const { html, covers } = embedded(document.getText(), document.languageId === 'blade');
-    if (!covers(document.offsetAt(position))) {
+    const found = embedded(document.getText(), document.languageId === 'blade');
+    if (!found.covers(document.offsetAt(position))) {
       return undefined;
     }
     const uri = htmlUri(document);
-    await serve(uri, html);
+    await serve(uri, found.html);
     return uri;
   };
   /** Makes a copy's text what it is asked about, and waits for the editor to read it again if it holds an older one. */
@@ -196,8 +199,13 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   };
 
   const locationOf = async (sym: Sym): Promise<vscode.Location | undefined> => {
+    const span = { start: sym.nameStart, end: sym.nameEnd };
+    const cached = workspace.rangeAt(sym.uri, span);
+    if (cached) {
+      return new vscode.Location(vscode.Uri.parse(sym.uri), cached);
+    }
     const doc = await workspace.textAt(sym.uri);
-    return doc && new vscode.Location(vscode.Uri.parse(sym.uri), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+    return doc && new vscode.Location(vscode.Uri.parse(sym.uri), rangeOf(doc, span));
   };
 
   /** Shows locations in the peek view at the cursor, or says `empty` when there are none, and returns them. */
@@ -271,8 +279,14 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
 
   /** A class as the type hierarchy shows it. Its detail is the full name, which is how the class is found again. */
   const hierarchyItem = async (sym: Sym): Promise<vscode.TypeHierarchyItem | undefined> => {
+    const nameSpan = { start: sym.nameStart, end: sym.nameEnd };
+    const range = workspace.rangeAt(sym.uri, sym);
+    const nameRange = workspace.rangeAt(sym.uri, nameSpan);
+    if (range && nameRange) {
+      return new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), range, nameRange);
+    }
     const doc = await workspace.textAt(sym.uri);
-    return doc && new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+    return doc && new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), rangeOf(doc, sym), rangeOf(doc, nameSpan));
   };
   const related = async (item: vscode.TypeHierarchyItem, of: (sym: Sym) => Sym[]): Promise<vscode.TypeHierarchyItem[]> => {
     const sym = index.lookup('class', item.detail ?? '').find((candidate) => candidate.uri === item.uri.toString());
@@ -287,7 +301,8 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       return inDoc(doc);
     }
     const found: vscode.Location[] = [];
-    await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => void found.push(...inDoc(other)));
+    const includeStubs = target.syms.some((sym) => workspace.isStub(sym.uri));
+    await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => void found.push(...inDoc(other)), includeStubs);
     return found;
   };
 
@@ -323,7 +338,32 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     ? [sym.name, ...[...index.lookup('class', sym.container), ...index.descendants(sym.container)].map((cls) => cls.name)]
     : [sym.name]);
 
-  const completionItem = (document: vscode.TextDocument, position: vscode.Position, completion: Completion): vscode.CompletionItem => {
+  /** Document context hoisted once per completion request so building hundreds of items avoids repeated editor API calls. */
+  interface CompletionContext {
+    document: vscode.TextDocument;
+    range: vscode.Range | undefined;
+    qualifiedWord: boolean;
+    followedByParen: boolean;
+    atLineEnd: boolean;
+    sameLineBraces: () => boolean;
+  }
+
+  const completionContext = (document: vscode.TextDocument, position: vscode.Position): CompletionContext => {
+    const range = document.getWordRangeAtPosition(position, /\$?[\w\\]+/);
+    let sameLine: boolean | undefined;
+    return {
+      document,
+      range,
+      qualifiedWord: range !== undefined && document.getText(range).includes('\\'),
+      followedByParen: document.getText(new vscode.Range(position, position.translate(0, 1))) === '(',
+      atLineEnd: document.lineAt(position.line).text.slice(position.character).trim() === '',
+      sameLineBraces: () => (sameLine ??= formatSetting(document, 'braces', 'keep') === 'k&r'),
+    };
+  };
+
+  const escapeSnippet = (snippet: string): string => snippet.replace(/[$}\\]/g, '\\$&');
+
+  const completionItem = (ctx: CompletionContext, completion: Completion): vscode.CompletionItem => {
     const item = new vscode.CompletionItem(completion.label, KINDS[completion.kind][1]);
     item.detail = completion.detail;
     const { sym, detailOf } = completion;
@@ -342,26 +382,22 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         item.detail = detailOf();
       });
     }
-    item.range = document.getWordRangeAtPosition(position, /\$?[\w\\]+/);
+    item.range = ctx.range;
     item.tags = completion.deprecated ? [vscode.CompletionItemTag.Deprecated] : undefined;
     const text = completion.insert ?? completion.label;
-    const followedByParen = document.getText(new vscode.Range(position, position.translate(0, 1))) === '(';
-    const escape = (snippet: string): string => snippet.replace(/[$}\\]/g, '\\$&');
     // A method's braces go where the brace style puts them, when nothing follows on the line to collide with them.
-    if (completion.body !== undefined && document.lineAt(position.line).text.slice(position.character).trim() === '') {
-      const sameLine = formatSetting(document, 'braces', 'keep') === 'k&r';
-      item.insertText = new vscode.SnippetString(`${escape(text)}${sameLine ? ' {' : '\n{'}\n\t${completion.body ? `${escape(completion.body)}$0` : '$0'}\n}`);
-    } else if (completion.call === 'args' && !followedByParen) {
-      item.insertText = new vscode.SnippetString(`${escape(text)}($0)`);
+    if (completion.body !== undefined && ctx.atLineEnd) {
+      item.insertText = new vscode.SnippetString(`${escapeSnippet(text)}${ctx.sameLineBraces() ? ' {' : '\n{'}\n\t${completion.body ? `${escapeSnippet(completion.body)}$0` : '$0'}\n}`);
+    } else if (completion.call === 'args' && !ctx.followedByParen) {
+      item.insertText = new vscode.SnippetString(`${escapeSnippet(text)}($0)`);
       item.command = { command: 'editor.action.triggerParameterHints', title: vscode.l10n.t('Show parameters') };
     } else {
-      item.insertText = completion.call === 'none' && !followedByParen ? `${text}()` : text;
+      item.insertText = completion.call === 'none' && !ctx.followedByParen ? `${text}()` : text;
     }
     // The editor filters on what was typed: a qualified name matches the full name, a short one the label.
-    const range = item.range as vscode.Range | undefined;
-    item.filterText = range && document.getText(range).includes('\\') ? text : completion.label;
+    item.filterText = ctx.qualifiedWord ? text : completion.label;
     if (completion.importEdit) {
-      item.additionalTextEdits = [vscode.TextEdit.insert(document.positionAt(completion.importEdit.offset), completion.importEdit.text)];
+      item.additionalTextEdits = [vscode.TextEdit.insert(ctx.document.positionAt(completion.importEdit.offset), completion.importEdit.text)];
     }
     return item;
   };
@@ -693,7 +729,8 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             return item;
           });
         }
-        const items = service.complete(doc, offset, versions.get(vscode.Uri.joinPath(document.uri, '..').toString())).map((completion) => completionItem(document, position, completion));
+        const ctx = completionContext(document, position);
+        const items = service.complete(doc, offset, versions.get(vscode.Uri.joinPath(document.uri, '..').toString())).map((completion) => completionItem(ctx, completion));
         // A long list was cut short, so the editor asks again as more is typed.
         return new vscode.CompletionList(items, items.length >= 200);
       },

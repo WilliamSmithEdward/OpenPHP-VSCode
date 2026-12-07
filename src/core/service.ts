@@ -23,14 +23,20 @@ export interface Doc {
   info: FileInfo;
 }
 
-/** A file parsed and analyzed. A Blade template is read through its PHP (`bladeCode`), which keeps every offset. */
-export function openDoc(uri: string, src: string): Doc {
+/**
+ * A file parsed and analyzed. A Blade template is read through its PHP (`bladeCode`), which keeps every offset.
+ * When `existingInfo` was already analyzed from the same source text (same length and non-empty contexts),
+ * it is reused so a read-only pass such as reference search skips docblock and symbol extraction.
+ */
+export function openDoc(uri: string, src: string, existingInfo?: FileInfo): Doc {
   const blade = /\.blade\.php$/i.test(uri);
   const code = blade ? bladeCode(src) : src;
   const { program, errors: found } = parse(code, blade);
   // A template's statements end where the next piece of Blade starts, and its last one ends with the template.
   const errors = blade ? found.filter((error) => error.message !== "Expected ';'" || code.slice(error.start).trim() !== '') : found;
-  return { uri, src: code, program, errors, info: analyze(uri, program, code) };
+  const info = existingInfo && existingInfo.length === code.length && existingInfo.contexts.length > 0
+    ? existingInfo : analyze(uri, program, code);
+  return { uri, src: code, program, errors, info };
 }
 
 export interface Span {

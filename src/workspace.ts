@@ -8,10 +8,21 @@ import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
 import { magentoXml } from './core/magento';
 import { openDoc, Service, type Doc, type Span } from './core/service';
-import { mayMention, wordFilter } from './core/words';
+import type { FileInfo, Sym } from './core/symbols';
+import { mayMentionHash, wordFilter, wordHashes } from './core/words';
 import { archives, PHAR, pharUri } from './phar';
 
-const BATCH = 24;
+const CONCURRENCY = 24;
+/** Runs `fn` over `items` with at most `limit` in flight, without batch barriers. */
+async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>, stop?: () => boolean): Promise<void> {
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length && !stop?.()) {
+      await fn(items[next++]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
 /** What is read into the index: PHP files, and Magento's di.xml and extension_attributes.xml for the classes they stand for. */
 const INDEXED = '**/{*.php,di.xml,extension_attributes.xml}';
 const isMagentoXml = (key: string): boolean => /\/(di|extension_attributes)\.xml$/i.test(key);
@@ -22,18 +33,18 @@ const FOLDER_SETTLE_MS = 1000;
 const decoder = new TextDecoder();
 /** A file's text, which is all a range is worked out from. A `Doc` is one. */
 export type Text = Pick<Doc, 'src'>;
-const lineStarts = new WeakMap<Text, number[]>();
+const lineStarts = new WeakMap<Text, Int32Array>();
 
-/** A span of a file as an editor range. The file need not be open, or parsed. */
-export function rangeOf(doc: Text, span: Span): vscode.Range {
-  let starts = lineStarts.get(doc);
-  if (!starts) {
-    starts = [0];
-    for (let i = doc.src.indexOf('\n'); i >= 0; i = doc.src.indexOf('\n', i + 1)) {
-      starts.push(i + 1);
-    }
-    lineStarts.set(doc, starts);
+/** Offset of the start of each line in `src`. */
+export function lineStartsOf(src: string): Int32Array {
+  const starts: number[] = [0];
+  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
+    starts.push(i + 1);
   }
+  return Int32Array.from(starts);
+}
+
+function rangeFromLines(starts: ArrayLike<number>, span: Span): vscode.Range {
   const position = (offset: number): vscode.Position => {
     let low = 0;
     let high = starts.length - 1;
@@ -50,6 +61,16 @@ export function rangeOf(doc: Text, span: Span): vscode.Range {
   return new vscode.Range(position(span.start), position(span.end));
 }
 
+/** A span of a file as an editor range. The file need not be open, or parsed. */
+export function rangeOf(doc: Text, span: Span): vscode.Range {
+  let starts = lineStarts.get(doc);
+  if (!starts) {
+    starts = lineStartsOf(doc.src);
+    lineStarts.set(doc, starts);
+  }
+  return rangeFromLines(starts, span);
+}
+
 export class Workspace implements vscode.Disposable {
   readonly index = new Index();
   readonly service = new Service(this.index);
@@ -64,6 +85,8 @@ export class Workspace implements vscode.Disposable {
   private readonly stubs = new Set<string>();
   /** A word filter for each file indexed from disk; an open document is searched by its text. */
   private readonly words = new Map<string, Uint32Array>();
+  /** Line-start offsets for every indexed file so pointing into a closed file needs no disk read. */
+  private readonly lines = new Map<string, Int32Array>();
   /** How many times each file was read or forgotten: a read lands only if nothing came after it. */
   private readonly reads = new Map<string, number>();
   private readonly excludes = new Map<string, RegExp[]>();
@@ -71,7 +94,7 @@ export class Workspace implements vscode.Disposable {
   readonly onDidChange = this.changed.event;
   private readonly disposables: vscode.Disposable[] = [this.changed];
 
-  constructor(private readonly stubsFolder: vscode.Uri, private readonly log: vscode.LogOutputChannel) {
+  constructor(private readonly stubsFolder: vscode.Uri, private readonly log: vscode.LogOutputChannel, private readonly stubsCache?: vscode.Uri) {
     const watcher = vscode.workspace.createFileSystemWatcher(INDEXED);
     const fromDisk = (uri: vscode.Uri): void => {
       // An open document is indexed from its text, which may be ahead of the disk.
@@ -117,9 +140,7 @@ export class Workspace implements vscode.Disposable {
         if (stat && stat.type & vscode.FileType.Directory) {
           const maxSize = this.maxFileSize(uri);
           const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, INDEXED), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
-          for (let i = 0; i < files.length; i += BATCH) {
-            await Promise.all(files.slice(i, i + BATCH).map((file) => this.indexFile(file, maxSize)));
-          }
+          await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
           for (const archive of await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.phar'), this.excludeGlob())) {
             await this.indexArchive(archive, maxSize).catch(() => undefined);
           }
@@ -239,6 +260,9 @@ export class Workspace implements vscode.Disposable {
     }
     const doc = openDoc(key, document.getText());
     this.open.set(key, { version: document.version, doc });
+    const starts = lineStartsOf(doc.src);
+    lineStarts.set(doc, starts);
+    this.lines.set(key, starts);
     if (this.indexable(document.uri)) {
       this.index.set(doc.info);
     }
@@ -260,9 +284,7 @@ export class Workspace implements vscode.Disposable {
       }
     }
     const files = (await archives.list(archive)).filter(({ entry }) => entry.name.toLowerCase().endsWith('.php') && entry.size <= maxSize);
-    for (let i = 0; i < files.length; i += BATCH) {
-      await Promise.all(files.slice(i, i + BATCH).map(({ uri }) => (this.open.has(uri.toString()) ? undefined : this.indexFile(uri))));
-    }
+    await runPool(files, CONCURRENCY, ({ uri }) => (this.open.has(uri.toString()) ? Promise.resolve() : this.indexFile(uri)));
   }
 
   /** A parse of any indexed file, for answers that need the tree of a file that is not open. */
@@ -288,39 +310,60 @@ export class Workspace implements vscode.Disposable {
     }
   }
 
+  /** A span in an indexed file as an editor range, without reading the file from disk when its line starts are known. */
+  rangeAt(uri: string, span: Span): vscode.Range | undefined {
+    const starts = this.lines.get(uri);
+    return starts && rangeFromLines(starts, span);
+  }
+
   /**
    * Calls `visit` with a parse of every indexed file that mentions one of the
    * names. A file on disk is read only when its word filter lets a name
    * through, and parsed only when its text really holds one.
    */
-  async eachMentioning(names: string[], token: vscode.CancellationToken | undefined, visit: (doc: Doc) => void): Promise<void> {
+  async eachMentioning(names: string[], token: vscode.CancellationToken | undefined, visit: (doc: Doc) => void, includeStubs = true): Promise<void> {
     this.flush();
-    const wanted = names.map((name) => name.toLowerCase());
+    const wanted = [...new Set(names.map((name) => name.toLowerCase()))];
+    const hashes = wanted.map(wordHashes);
+    const ascii = wanted.filter((name) => /^\w+$/.test(name));
+    const nonAscii = wanted.filter((name) => !/^\w+$/.test(name));
+    const wordPattern = ascii.length > 0 ? new RegExp(`\\b(?:${ascii.join('|')})\\b`, 'i') : undefined;
+    const mentions = (src: string): boolean => {
+      if (wordPattern?.test(src)) {
+        return true;
+      }
+      if (nonAscii.length === 0) {
+        return false;
+      }
+      const lower = src.toLowerCase();
+      return nonAscii.some((name) => lower.includes(name));
+    };
     const open = new Map(vscode.workspace.textDocuments.map((document) => [document.uri.toString(), document]));
     const uris = [...this.index.files.keys()].filter((uri) => {
+      if (!includeStubs && this.stubs.has(uri)) {
+        return false;
+      }
       const filter = this.words.get(uri);
-      return open.has(uri) || !filter || wanted.some((name) => mayMention(filter, name));
+      return open.has(uri) || !filter || hashes.some((pair) => mayMentionHash(filter, pair));
     });
-    for (let i = 0; i < uris.length && !token?.isCancellationRequested; i += BATCH) {
-      await Promise.all(uris.slice(i, i + BATCH).map(async (uri) => {
-        const document = open.get(uri);
-        try {
-          const src = document ? document.getText() : decoder.decode(await this.bytes(vscode.Uri.parse(uri)));
-          const lower = src.toLowerCase();
-          if (wanted.some((name) => lower.includes(name))) {
-            visit(document && !document.isClosed ? this.doc(document) : openDoc(uri, src));
-          }
-        } catch (error) {
-          this.log.debug(`Not searched: ${uri}: ${String(error)}`);
+    await runPool(uris, CONCURRENCY, async (uri) => {
+      const document = open.get(uri);
+      try {
+        const src = document ? document.getText() : decoder.decode(await this.bytes(vscode.Uri.parse(uri)));
+        if (mentions(src)) {
+          visit(document && !document.isClosed ? this.doc(document) : openDoc(uri, src, this.index.files.get(uri)));
         }
-      }));
-    }
+      } catch (error) {
+        this.log.debug(`Not searched: ${uri}: ${String(error)}`);
+      }
+    }, () => token?.isCancellationRequested === true);
   }
 
   private forget(key: string): void {
     this.reads.set(key, (this.reads.get(key) ?? 0) + 1);
     this.index.delete(key);
     this.words.delete(key);
+    this.lines.delete(key);
   }
 
   private async indexFile(uri: vscode.Uri, maxSize = Infinity): Promise<void> {
@@ -340,12 +383,47 @@ export class Workspace implements vscode.Disposable {
       const src = decoder.decode(bytes);
       const xml = isMagentoXml(key) ? magentoXml(key, src) : undefined;
       this.index.set(xml ?? openDoc(key, src).info);
-      this.words.set(key, xml ? NO_WORDS : wordFilter(src));
+      this.words.set(key, xml || this.stubs.has(key) ? NO_WORDS : wordFilter(src));
+      this.lines.set(key, lineStartsOf(src));
     } catch (error) {
       if (this.reads.get(key) === read) {
         this.forget(key);
       }
       this.log.debug(`Not indexed: ${key}: ${String(error)}`);
+    }
+  }
+
+  /** Loads the prebuilt stub index when present, avoiding lexing and parsing the stubs at startup. */
+  private async loadStubsCache(): Promise<boolean> {
+    if (!this.stubsCache) {
+      return false;
+    }
+    try {
+      const entries = JSON.parse(decoder.decode(await this.bytes(this.stubsCache))) as { file: string; length: number; lines: number[]; symbols: Sym[] }[];
+      const stamp = (syms: Sym[], uri: string, byStart: Map<number, Sym>): void => {
+        for (const sym of syms) {
+          sym.uri = uri;
+          if (!byStart.has(sym.nameStart)) {
+            byStart.set(sym.nameStart, sym);
+          }
+          if (sym.members) {
+            stamp(sym.members, uri, byStart);
+          }
+        }
+      };
+      for (const entry of entries) {
+        const uri = vscode.Uri.joinPath(this.stubsFolder, entry.file).toString();
+        this.stubs.add(uri);
+        const byStart = new Map<number, Sym>();
+        stamp(entry.symbols, uri, byStart);
+        const info: FileInfo = { uri, length: entry.length, symbols: entry.symbols, contexts: [], byStart, keys: [] };
+        this.index.set(info);
+        this.words.set(uri, NO_WORDS);
+        this.lines.set(uri, Int32Array.from(entry.lines));
+      }
+      return entries.length > 0;
+    } catch {
+      return false;
     }
   }
 
@@ -360,13 +438,17 @@ export class Workspace implements vscode.Disposable {
           this.forget(key);
         }
       }
-      const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
-      stubs.forEach((uri) => this.stubs.add(uri.toString()));
-      const files = await vscode.workspace.findFiles(INDEXED, this.excludeGlob());
-      const pending = [...stubs, ...files.filter((uri) => !this.open.has(uri.toString()))];
+      const filesPromise = vscode.workspace.findFiles(INDEXED, this.excludeGlob());
+      const stubsLoaded = await this.loadStubsCache();
+      const files = (await filesPromise).filter((uri) => !this.open.has(uri.toString()));
       const maxSize = this.maxFileSize();
-      for (let i = 0; i < pending.length; i += BATCH) {
-        await Promise.all(pending.slice(i, i + BATCH).map((uri) => this.indexFile(uri, maxSize)));
+      // Workspace files go first when stubs must be parsed from PHP so cross-file project symbols arrive sooner.
+      if (stubsLoaded) {
+        await runPool(files, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+      } else {
+        const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
+        stubs.forEach((uri) => this.stubs.add(uri.toString()));
+        await runPool([...files, ...stubs], CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
       }
       // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
       for (const archive of await vscode.workspace.findFiles('**/*.phar', this.excludeGlob())) {

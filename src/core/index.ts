@@ -38,6 +38,8 @@ export class Index {
   /** Whether a file declares Magento's generator, and the classes it generates that were asked for; both go on any change. */
   private magento?: boolean;
   private generatedClasses = new Map<string, Sym[]>();
+  /** Flattened per-file symbols with lower-cased names for workspace symbol search; rebuilt on demand after a change. */
+  private searchIndex?: { uri: string; items: { sym: Sym; name: string; fqn: string }[] }[];
   /** The extension attributes Magento's extension_attributes.xml files give an interface, by its lower-case name. */
   private readonly extensionTable = new Map<string, ExtensionAttribute[]>();
   /** Every use of a hook or a route, by its kind and name, with the file it is in. */
@@ -66,6 +68,28 @@ export class Index {
 
   /** Adds a file, or replaces what the index held for it. */
   set(info: FileInfo): void {
+    const previous = this.files.get(info.uri);
+    if (previous && sameFileDeclarations(previous, info)) {
+      // Only offsets and/or body statements changed: update offsets on the existing Sym objects so every
+      // cross-file cache (memberCache, lineages, children, methodsByName, searchIndex) stays valid.
+      syncOffsets(previous.symbols, info.symbols);
+      const byStart = new Map<number, Sym>();
+      const record = (syms: Sym[]): void => {
+        for (const sym of syms) {
+          if (!byStart.has(sym.nameStart)) {
+            byStart.set(sym.nameStart, sym);
+          }
+          if (sym.members) {
+            record(sym.members);
+          }
+        }
+      };
+      record(previous.symbols);
+      info.symbols = previous.symbols;
+      info.byStart = byStart;
+      this.files.set(info.uri, info);
+      return;
+    }
     this.delete(info.uri);
     this.memberCache.clear();
     this.lineages = new Map();
@@ -74,6 +98,7 @@ export class Index {
     this.generatedClasses = new Map();
     this.children = undefined;
     this.methodsByName = undefined;
+    this.searchIndex = undefined;
     this.files.set(info.uri, info);
     for (const use of info.keys) {
       const key = `${use.kind}:${use.name}`;
@@ -121,6 +146,7 @@ export class Index {
     this.generatedClasses = new Map();
     this.children = undefined;
     this.methodsByName = undefined;
+    this.searchIndex = undefined;
     for (const key of new Set(info.keys.map((use) => `${use.kind}:${use.name}`))) {
       const rest = this.keyTable.get(key)?.filter((other) => other.uri !== uri);
       if (rest?.length) {
@@ -514,31 +540,126 @@ export class Index {
    * hold it, then the rest.
    */
   search(query: string, limit: number, skip?: (uri: string) => boolean): Sym[] {
+    if (!this.searchIndex) {
+      const built: { uri: string; items: { sym: Sym; name: string; fqn: string }[] }[] = [];
+      for (const [uri, info] of this.files) {
+        const items: { sym: Sym; name: string; fqn: string }[] = [];
+        const collect = (syms: Sym[]): void => {
+          for (const sym of syms) {
+            items.push({ sym, name: sym.name.toLowerCase(), fqn: sym.fqn.toLowerCase() });
+            if (sym.members) {
+              collect(sym.members);
+            }
+          }
+        };
+        collect(info.symbols);
+        built.push({ uri, items });
+      }
+      this.searchIndex = built;
+    }
     const needle = query.toLowerCase().replace(/\s+/g, '');
+    const len = needle.length;
+    if (len === 0) {
+      const out: Sym[] = [];
+      for (const file of this.searchIndex) {
+        if (skip?.(file.uri)) {
+          continue;
+        }
+        for (const item of file.items) {
+          out.push(item.sym);
+          if (out.length >= limit) {
+            return out;
+          }
+        }
+      }
+      return out;
+    }
     const full = /[\\:]/.test(needle);
+    const first = needle[0];
     const tiers: Sym[][] = [[], [], [], []];
-    const inOrder = (text: string): boolean => {
-      let at = 0;
-      for (let n = 0; n < text.length && at < needle.length; n++) {
+    const inOrder = (text: string, from: number): boolean => {
+      let at = 1;
+      for (let n = from; n < text.length && at < len; n++) {
         at += text.charCodeAt(n) === needle.charCodeAt(at) ? 1 : 0;
       }
-      return at === needle.length;
+      return at === len;
     };
-    const visit = (syms: Sym[]): void => {
-      for (const sym of syms) {
-        const text = (full ? sym.fqn : sym.name).toLowerCase();
-        const tier = text === needle ? 0 : text.startsWith(needle) ? 1 : text.includes(needle) ? 2 : inOrder(text) ? 3 : -1;
-        if (tier >= 0 && tiers[tier].length < limit) {
-          tiers[tier].push(sym);
-        }
-        visit(sym.members ?? []);
+    for (const file of this.searchIndex) {
+      if (skip?.(file.uri)) {
+        continue;
       }
-    };
-    for (const [uri, info] of this.files) {
-      if (!skip?.(uri)) {
-        visit(info.symbols);
+      for (const item of file.items) {
+        const text = full ? item.fqn : item.name;
+        if (text.length < len) {
+          continue;
+        }
+        const start = text.indexOf(first);
+        if (start < 0 || text.length - start < len) {
+          continue;
+        }
+        if (start === 0 && text.length === len && text === needle) {
+          tiers[0].push(item.sym);
+          if (tiers[0].length >= limit) {
+            return tiers[0];
+          }
+        } else if (start === 0 && tiers[0].length + tiers[1].length < limit && text.startsWith(needle)) {
+          tiers[1].push(item.sym);
+        } else if (tiers[0].length + tiers[1].length + tiers[2].length < limit && text.includes(needle, start)) {
+          tiers[2].push(item.sym);
+        } else if (tiers[0].length + tiers[1].length + tiers[2].length + tiers[3].length < limit && inOrder(text, start + 1)) {
+          tiers[3].push(item.sym);
+        }
       }
     }
     return tiers.flat().slice(0, limit);
+  }
+}
+
+const sameStrings = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((item, i) => item === b[i]));
+
+const sameJson = (a: unknown, b: unknown): boolean =>
+  a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b));
+
+function sameSym(a: Sym, b: Sym): boolean {
+  if (a.kind !== b.kind || a.name !== b.name || a.fqn !== b.fqn || a.uri !== b.uri
+    || a.summary !== b.summary || a.deprecated !== b.deprecated || a.type !== b.type
+    || a.returns !== b.returns || a.returnsRef !== b.returnsRef || a.value !== b.value
+    || a.container !== b.container || a.magic !== b.magic || a.table !== b.table
+    || a.facade !== b.facade || a.generated !== b.generated
+    || !sameStrings(a.modifiers, b.modifiers) || !sameStrings(a.extends, b.extends)
+    || !sameStrings(a.implements, b.implements) || !sameStrings(a.traits, b.traits)
+    || !sameStrings(a.mixins, b.mixins) || !sameStrings(a.templates, b.templates)
+    || !sameStrings(a.excludes, b.excludes)
+    || !sameJson(a.notes, b.notes) || !sameJson(a.params, b.params)
+    || !sameJson(a.supplies, b.supplies) || !sameJson(a.casts, b.casts)
+    || !sameJson(a.loads, b.loads) || !sameJson(a.aliasOf, b.aliasOf)) {
+    return false;
+  }
+  const am = a.members;
+  const bm = b.members;
+  if (am === bm) {
+    return true;
+  }
+  return am !== undefined && bm !== undefined && am.length === bm.length && am.every((member, i) => sameSym(member, bm[i]));
+}
+
+function sameFileDeclarations(a: FileInfo, b: FileInfo): boolean {
+  return a.symbols.length === b.symbols.length
+    && a.symbols.every((sym, i) => sameSym(sym, b.symbols[i]))
+    && (a.keys.length === 0 && b.keys.length === 0 || JSON.stringify(a.keys) === JSON.stringify(b.keys))
+    && ((a.columns?.length ?? 0) === 0 && (b.columns?.length ?? 0) === 0 || sameJson(a.columns, b.columns))
+    && ((a.extensions?.length ?? 0) === 0 && (b.extensions?.length ?? 0) === 0 || sameJson(a.extensions, b.extensions));
+}
+
+function syncOffsets(into: Sym[], from: Sym[]): void {
+  for (let i = 0; i < into.length; i++) {
+    into[i].start = from[i].start;
+    into[i].end = from[i].end;
+    into[i].nameStart = from[i].nameStart;
+    into[i].nameEnd = from[i].nameEnd;
+    if (into[i].members && from[i].members) {
+      syncOffsets(into[i].members!, from[i].members!);
+    }
   }
 }

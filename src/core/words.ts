@@ -51,10 +51,20 @@ export function wordFilter(src: string): Uint32Array {
   return bits;
 }
 
+/** The two hash positions a word probes in a filter, computed once per searched word. */
+export function wordHashes(word: string): readonly [number, number] {
+  const hash = hashOf(word);
+  return [hash, second(hash)];
+}
+
+/** Whether the filter holds both bits of a precomputed `wordHashes` pair. */
+export function mayMentionHash(filter: Uint32Array, hashes: readonly [number, number]): boolean {
+  const mask = filter.length * 32 - 1;
+  const [hash, other] = hashes;
+  return (filter[(hash & mask) >>> 5] & (1 << (hash & 31))) !== 0 && (filter[(other & mask) >>> 5] & (1 << (other & 31))) !== 0;
+}
+
 /** Whether the file the filter was made from may hold `word`, in any case. False means it does not. */
 export function mayMention(filter: Uint32Array, word: string): boolean {
-  const mask = filter.length * 32 - 1;
-  const hash = hashOf(word);
-  const other = second(hash);
-  return (filter[(hash & mask) >>> 5] & (1 << (hash & 31))) !== 0 && (filter[(other & mask) >>> 5] & (1 << (other & 31))) !== 0;
+  return mayMentionHash(filter, wordHashes(word));
 }
