@@ -358,3 +358,39 @@ No file made the engine throw, and no file had a syntax error.
   `*.api.php` doc examples, **2 too-few-arguments** in test stubs, and 1 each
   of `argument-type`, `unused-import`, `undefined-method`, and
   `unimplemented`.
+
+## Fourth run: MediaWiki
+
+On 2026-12-07 the harness was run over `wikimedia/mediawiki` at commit
+`5c9ad4e`: 5,727 PHP files, 37.0 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error.
+
+### Speed and memory
+
+| Measure                  | MediaWiki |
+| ------------------------ | --------: |
+| Index every file         |    3.21 s |
+| of which parsing         |    1.29 s |
+| Heap after indexing      |    123 MB |
+| Parse one file, p99      |   2.13 ms |
+| Check every file         |    4.93 s |
+| Check one file, p99      |   8.13 ms |
+| Hover, p99               |   0.03 ms |
+| Completion, p95          |   0.57 ms |
+| Completion, p99          |   1.07 ms |
+| Completion, slowest      |   3.75 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors.**
+- **2,197 undefined classes and 58 undefined functions** — all from uninstalled
+  `vendor/wikimedia/*` packages (`Wikimedia\Parsoid\*`,
+  `Wikimedia\TestingAccessWrapper`, `Wikimedia\IPUtils`,
+  `Wikimedia\ScopedCallback`, `Wikimedia\base_convert`) that share the
+  `Wikimedia\` vendor prefix with MediaWiki's own internal `Wikimedia\*`
+  libraries (`Wikimedia\Rdbms`, `Wikimedia\ObjectCache`, etc.).
+- **Real issues reported cleanly:** 5 duplicate array keys in
+  `includes/Languages/Data/ZhConversion.php`, 19 unused variables, 24 unused
+  private members, 6 unused imports, 1 unreachable statement
+  (`docs/config-vars.php`), and 1,751 deprecated hints.
