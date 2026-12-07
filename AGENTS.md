@@ -99,11 +99,17 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     fixtures/versions  snippets and the PHP version that first accepts each, which versions.test.ts replays
     fixtures/profile   a profile Xdebug 3.5 wrote of fixtures/workspace/public/debug.php
     fixtures/phar      an archive PHP wrote (scripts/phar-fixture.php), one file plain and one gzip
-    docs/              records of work on the engine: corpus-runs.md is the run over Laravel, Symfony
-                       and WordPress, which src/core/corpus.test.ts repeats when CORPUS names a folder
+    docs/              records of work on the engine: corpus-runs.md (detailed runs over Laravel, Symfony,
+                       WordPress, Magento 2, Drupal core and MediaWiki), corpus-summary.md (overview table
+                       and status), and comparison.md (editor speed and feature comparison)
 
 ## Conventions that carry weight
 
+- **Keep all documentation up to date.** Whenever a change adds or alters
+  features, settings, performance characteristics, corpus runs, or releases,
+  update `README.md`, `CHANGELOG.md`, `AGENTS.md`, and the relevant files in
+  `docs/` (`docs/corpus-runs.md`, `docs/corpus-summary.md`, `docs/comparison.md`)
+  in the same PR.
 - **The manifest's text is in `package.nls.json`.** A title, description or
   label in package.json is written as `%key%` and the text goes in
   package.nls.json, which a translation (`package.nls.<locale>.json`)
