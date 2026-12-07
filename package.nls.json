@@ -85,6 +85,7 @@
   "configuration.PHP.composer.executable.description": "The Composer executable used by the Composer commands.",
   "configuration.Index.title": "Index",
   "configuration.Index.index.exclude.description": "Glob patterns for PHP files left out of the index.",
+  "configuration.Index.index.include.description": "Extra folders or PHP files outside the workspace to index read-only, such as a WordPress core installation or shared stubs.",
   "configuration.Index.index.maxFileSize.description": "PHP files larger than this many bytes are not indexed.",
   "configuration.Problems.title": "Problems",
   "configuration.Problems.diagnostics.enable.markdownDescription": "Report problems in PHP files. Off turns every OpenPHP diagnostic off; `#openphp.diagnostics.scope#` says which files are checked.",

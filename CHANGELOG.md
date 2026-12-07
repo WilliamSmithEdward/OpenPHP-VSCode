@@ -85,6 +85,15 @@
   re-checks only the edited file unless its declarations changed; and the
   workspace index is persisted in VS Code's workspace storage by file mtime
   and size for faster cold reopens.
+- Dynamic WordPress hooks built with interpolated strings or `.`
+  concatenation (such as `do_action("save_post_{$post->post_type}")` or
+  `apply_filters('manage_' . $post_type . '_posts_columns')`) now resolve
+  bidirectionally against concrete listeners (`add_action('save_post_product')`)
+  in Go to Definition, Hover, Find All References, and completion.
+- Raised the default `openphp.index.maxFileSize` to 10 MB so large Composer
+  stub packages (such as `php-stubs/wordpress-stubs`) index out of the box,
+  and added `openphp.index.include` to index extra folders or PHP files
+  outside the workspace (such as a local WordPress core install).
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.

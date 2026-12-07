@@ -2,7 +2,7 @@
  * Keeps the index in step with the workspace: a scan at start, a watcher for
  * files changing on disk, and the open documents, whose unsaved text wins.
  */
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ColumnEvent } from './core/eloquent';
@@ -252,6 +252,11 @@ export class Workspace implements vscode.Disposable {
           fromDisk(document.uri);
         }
       }),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('openphp.index')) {
+          void this.scan();
+        }
+      }),
     );
   }
 
@@ -278,7 +283,62 @@ export class Workspace implements vscode.Disposable {
   }
 
   private maxFileSize(scope?: vscode.Uri): number {
-    return vscode.workspace.getConfiguration('openphp.index', scope).get<number>('maxFileSize', 1_000_000);
+    return vscode.workspace.getConfiguration('openphp.index', scope).get<number>('maxFileSize', 10_000_000);
+  }
+
+  /** Collects PHP files from extra folders or files listed in `openphp.index.include`. */
+  private async includedFiles(): Promise<vscode.Uri[]> {
+    const entries = vscode.workspace.getConfiguration('openphp.index').get<string[]>('include', []);
+    if (entries.length === 0) {
+      return [];
+    }
+    const base = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const found: vscode.Uri[] = [];
+    const seen = new Set<string>();
+    const walkDir = async (dir: string, depth: number): Promise<void> => {
+      if (depth > 32) {
+        return;
+      }
+      const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const item of items) {
+        if (item.name === '.git' || item.name === 'node_modules') {
+          continue;
+        }
+        const full = path.join(dir, item.name);
+        if (item.isDirectory()) {
+          await walkDir(full, depth + 1);
+        } else if (item.isFile() && item.name.toLowerCase().endsWith('.php')) {
+          const uri = vscode.Uri.file(full);
+          const key = uri.toString();
+          if (!seen.has(key) && !this.excluded(uri)) {
+            seen.add(key);
+            found.push(uri);
+          }
+        }
+      }
+    };
+    for (const raw of entries) {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const resolved = path.isAbsolute(trimmed) ? trimmed : base ? path.resolve(base, trimmed) : undefined;
+      if (!resolved) {
+        continue;
+      }
+      const st = await stat(resolved).catch(() => undefined);
+      if (st?.isDirectory()) {
+        await walkDir(resolved, 0);
+      } else if (st?.isFile() && resolved.toLowerCase().endsWith('.php')) {
+        const uri = vscode.Uri.file(resolved);
+        const key = uri.toString();
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push(uri);
+        }
+      }
+    }
+    return found;
   }
 
   /** The `openphp.index.exclude` setting as one glob for a file search. */
@@ -668,8 +728,16 @@ export class Workspace implements vscode.Disposable {
         }
       }
       const filesPromise = vscode.workspace.findFiles(INDEXED, this.excludeGlob());
-      const [stubsLoaded, cachedWorkspace] = await Promise.all([this.loadStubsCache(), this.loadWorkspaceCache()]);
-      const files = (await filesPromise).filter((uri) => !this.open.has(uri.toString()));
+      const [stubsLoaded, cachedWorkspace, extraFiles] = await Promise.all([this.loadStubsCache(), this.loadWorkspaceCache(), this.includedFiles()]);
+      const seen = new Set<string>();
+      const files = [...await filesPromise, ...extraFiles].filter((uri) => {
+        const key = uri.toString();
+        if (this.open.has(key) || seen.has(key)) {
+          return false;
+        }
+        seen.add(key);
+        return true;
+      });
       const maxSize = this.maxFileSize();
       const indexOrRestore = async (uri: vscode.Uri): Promise<void> => {
         const cached = cachedWorkspace?.[uri.toString()];
