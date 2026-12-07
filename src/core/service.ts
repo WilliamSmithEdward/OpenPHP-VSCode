@@ -1043,6 +1043,14 @@ export class Service {
     if (node.name === '$this') {
       return scope.classFqn ? at(this.index.lookup('class', scope.classFqn)) : undefined;
     }
+    // Inside a constructor, a variable matching a promoted parameter refers to that promoted property.
+    if (scope.fn.kind === 'Function' && scope.fn.name?.name.toLowerCase() === '__construct') {
+      const promoted = scope.fn.params.find((param) => param.modifiers.length > 0 && param.name.name === node.name);
+      const prop = promoted && doc.info.byStart.get(promoted.name.start);
+      if (prop) {
+        return { start: node.start, end: node.end, syms: [prop], type: prop.type };
+      }
+    }
     // On the left of an assignment the variable has the type being assigned.
     const offset = parent?.kind === 'Assign' && parent.target === node ? parent.end : node.end;
     return { start: node.start, end: node.end, syms: [], variable: { name: node.name, fn: scope.fn }, type: this.varType(scope, node.name, offset, 0) };

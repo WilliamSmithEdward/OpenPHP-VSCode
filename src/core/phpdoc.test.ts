@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { prose } from './phpdoc';
+import { parseDoc, prose } from './phpdoc';
 
 const lines = (...text: string[]): string => text.join('\n');
 
@@ -46,5 +46,13 @@ describe('prose', () => {
 
   it('leaves no angle bracket to be taken for a tag', () => {
     expect(prose('Returns array<int, string> or <option=value>, as `array<int>` says.')).toBe('Returns array&lt;int, string> or &lt;option=value>, as `array<int>` says.');
+  });
+
+  it('reads multiple block tags written on one line', () => {
+    const parsed = parseDoc('/** @param int $a @return string @deprecated use bar */');
+    expect(parsed.params.get('$a')).toBe('int');
+    expect(parsed.returns).toBe('string');
+    expect(parsed.deprecated).toBe(true);
+    expect(parsed.notes.deprecated).toBe('use bar');
   });
 });

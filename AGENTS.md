@@ -269,7 +269,6 @@ mangles them.
 - A variable's type is the last assignment before the caret in source order.
   Branches are not tracked, except that an `instanceof`, `is_*()` or null test
   narrows the code it guards.
-- A doc comment is read line by line: two tags on one line are one tag.
 - `<?php` opens PHP only before white space, as it does to PHP. `<?php(` is
   text when short tags are off and code when they are on; the lexer leaves it
   as text either way. The image has no php.ini, so short tags are on there:
@@ -283,8 +282,6 @@ mangles them.
   extension; a unit test cannot see it.
 - A debug or coverage test run passes Xdebug its settings in the environment.
   A container gets them only if the configured command hands them on (`-e`).
-- A promoted constructor parameter is a property to rename and references; its
-  uses as a plain variable inside the constructor are not linked to it.
 - A `class_alias()` or `define()` call declares a name only at the top level
   of a file, not inside a function.
 - PHP's parser runs out of stack ("memory exhausted") a few brackets sooner

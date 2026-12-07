@@ -94,6 +94,14 @@
   stub packages (such as `php-stubs/wordpress-stubs`) index out of the box,
   and added `openphp.index.include` to index extra folders or PHP files
   outside the workspace (such as a local WordPress core install).
+- Moving a file or renaming a namespace now also updates moved class names
+  inside PHPDoc type tags (`@param`, `@return`, `@var`, `@throws`, `@mixin`,
+  `@property`, `@extends`, `@implements`, `@use`), including generic types.
+- Promoted constructor parameter uses inside `__construct` are now linked to
+  the promoted property for Go to Definition, Find All References, Document
+  Highlight, and Rename.
+- PHPDoc comments with multiple block tags on one line (such as
+  `/** @param int $a @return string */`) are now parsed as separate tags.
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.

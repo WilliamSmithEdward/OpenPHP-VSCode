@@ -174,12 +174,12 @@ test('each namespace block of a file is edited for itself', () => {
   expect(moved({ 'B.php': '<?php\nclass B {}\n' })).toEqual(['<?php\nclass B {}\n']);
 });
 
-test('only code is edited: a string or a comment that names the class is left as written', () => {
+test('updates moved class names in PHPDoc type tags while leaving strings, HTML and line comments alone', () => {
   expect(moved({
     'B.php': '<?php\nnamespace Old;\n\n/** @property C $c */\nclass B {}\n?>\n<p>Old\\B</p>\n',
-    'u.php': '<?php\nnamespace App;\n\n/** @var \\Old\\B $b */\n$a = ["Old\\\\B", \'\\Old\\B\', \\Old\\B::class]; // \\Old\\B\n',
+    'u.php': '<?php\nnamespace App;\n\n/** @var \\Old\\B $b @return array<int, \\Old\\B> */\n$a = ["Old\\\\B", \'\\Old\\B\', \\Old\\B::class]; // \\Old\\B\n',
   })).toEqual([
     '<?php\nnamespace New;\n\n/** @property C $c */\nclass B {}\n?>\n<p>Old\\B</p>\n',
-    '<?php\nnamespace App;\n\n/** @var \\Old\\B $b */\n$a = ["Old\\\\B", \'\\Old\\B\', \\New\\B::class]; // \\Old\\B\n',
+    '<?php\nnamespace App;\n\n/** @var \\New\\B $b @return array<int, \\New\\B> */\n$a = ["Old\\\\B", \'\\Old\\B\', \\New\\B::class]; // \\Old\\B\n',
   ]);
 });
