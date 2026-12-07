@@ -2,9 +2,10 @@
  * Keeps the index in step with the workspace: a scan at start, a watcher for
  * files changing on disk, and the open documents, whose unsaved text wins.
  */
-import { mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { deserialize, serialize } from 'node:v8';
 import { Worker } from 'node:worker_threads';
 import * as vscode from 'vscode';
 import type { ColumnEvent } from './core/eloquent';
@@ -23,24 +24,19 @@ const CONCURRENCY = 24;
 const WORKER_THRESHOLD = 250;
 /** Maximum number of parsed closed-file ASTs kept in memory for repeated reference/call queries. */
 const CLOSED_DOC_CACHE = 64;
-const CACHE_SCHEMA = 'v2';
-
-interface CachedContext {
-  start: number;
-  namespace: string;
-  insertAt: number;
-  hasUses: boolean;
-  uses: { class: [string, string][]; function: [string, string][]; const: [string, string][] };
-}
+const CACHE_SCHEMA = 'v3';
+const CACHE_MAGIC = Buffer.from('OPHP');
+/** Number of files per serialized chunk so saving and loading yield to the event loop on huge workspaces. */
+const CACHE_CHUNK = 1024;
 
 interface CachedFileEntry {
   mtimeMs: number;
   size: number;
   length: number;
-  lines: number[];
-  words: string;
+  lines: Int32Array;
+  words: Uint32Array;
   symbols: Sym[];
-  contexts: CachedContext[];
+  contexts: NameContext[];
   keys: KeyUse[];
   columns?: ColumnEvent[];
   extensions?: ExtensionAttribute[];
@@ -48,10 +44,7 @@ interface CachedFileEntry {
   plugins?: MagentoPlugin[];
 }
 
-interface WorkspaceCacheFile {
-  version: string;
-  files: Record<string, CachedFileEntry>;
-}
+const yieldTick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 /** Runs `fn` over `items` with at most `limit` in flight, without batch barriers. */
 async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>, stop?: () => boolean): Promise<void> {
@@ -664,15 +657,50 @@ export class Workspace implements vscode.Disposable {
     }));
   }
 
-  /** Loads persisted workspace FileInfo/words/lines from storageDir when the schema version matches. */
-  private async loadWorkspaceCache(): Promise<Record<string, CachedFileEntry> | undefined> {
+  /** Loads persisted workspace FileInfo/words/lines from storageDir in chunks when the schema version matches. */
+  private async loadWorkspaceCache(): Promise<Map<string, CachedFileEntry> | undefined> {
     if (this.storageDir?.scheme !== 'file') {
       return undefined;
     }
     try {
-      const raw = await readFile(path.join(this.storageDir.fsPath, 'index-cache.json'), 'utf8');
-      const parsed = JSON.parse(raw) as WorkspaceCacheFile;
-      return parsed.version === this.cacheKey && parsed.files ? parsed.files : undefined;
+      const buf = await readFile(path.join(this.storageDir.fsPath, 'index-cache.bin'));
+      if (buf.length < 12 || !buf.subarray(0, 4).equals(CACHE_MAGIC)) {
+        return undefined;
+      }
+      let offset = 4;
+      const versionLen = buf.readUInt32LE(offset);
+      offset += 4;
+      if (offset + versionLen + 4 > buf.length) {
+        return undefined;
+      }
+      const version = buf.subarray(offset, offset + versionLen).toString('utf8');
+      offset += versionLen;
+      if (version !== this.cacheKey) {
+        return undefined;
+      }
+      const chunkCount = buf.readUInt32LE(offset);
+      offset += 4;
+      const files = new Map<string, CachedFileEntry>();
+      for (let c = 0; c < chunkCount; c++) {
+        if (offset + 4 > buf.length) {
+          return undefined;
+        }
+        const len = buf.readUInt32LE(offset);
+        offset += 4;
+        if (offset + len > buf.length) {
+          return undefined;
+        }
+        const chunk = deserialize(buf.subarray(offset, offset + len)) as [string, CachedFileEntry][];
+        offset += len;
+        for (let i = 0; i < chunk.length; i++) {
+          const [key, entry] = chunk[i];
+          files.set(key, entry);
+        }
+        if (c + 1 < chunkCount) {
+          await yieldTick();
+        }
+      }
+      return files;
     } catch {
       return undefined;
     }
@@ -688,18 +716,11 @@ export class Workspace implements vscode.Disposable {
     if (!st || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
       return false;
     }
-    const contexts: NameContext[] = entry.contexts.map((ctx) => ({
-      start: ctx.start,
-      namespace: ctx.namespace,
-      insertAt: ctx.insertAt,
-      hasUses: ctx.hasUses,
-      uses: { class: new Map(ctx.uses.class), function: new Map(ctx.uses.function), const: new Map(ctx.uses.const) },
-    }));
     const info: FileInfo = {
       uri: key,
       length: entry.length,
       symbols: entry.symbols,
-      contexts,
+      contexts: entry.contexts,
       byStart: new Map(),
       keys: entry.keys,
       ...(entry.columns ? { columns: entry.columns } : {}),
@@ -707,22 +728,20 @@ export class Workspace implements vscode.Disposable {
       ...(entry.preferences ? { preferences: entry.preferences } : {}),
       ...(entry.plugins ? { plugins: entry.plugins } : {}),
     };
-    const buf = Buffer.from(entry.words, 'base64');
-    const words = new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength >>> 2);
     this.index.set(info);
-    this.words.set(key, new Uint32Array(words));
-    this.lines.set(key, Int32Array.from(entry.lines));
+    this.words.set(key, entry.words);
+    this.lines.set(key, entry.lines);
     this.fileStats.set(key, { mtimeMs: st.mtimeMs, size: st.size });
     return true;
   }
 
-  /** Persists the current local workspace index to storageDir for faster subsequent startups. */
+  /** Persists the current local workspace index to storageDir in binary chunks, yielding between chunks. */
   private async saveWorkspaceCache(): Promise<void> {
     if (this.storageDir?.scheme !== 'file') {
       return;
     }
     try {
-      const files: Record<string, CachedFileEntry> = {};
+      const entries: [string, CachedFileEntry][] = [];
       for (const [key, st] of this.fileStats) {
         if (this.stubs.has(key) || this.open.has(key)) {
           continue;
@@ -733,31 +752,47 @@ export class Workspace implements vscode.Disposable {
         if (!info || !words || !lines) {
           continue;
         }
-        files[key] = {
+        entries.push([key, {
           mtimeMs: st.mtimeMs,
           size: st.size,
           length: info.length ?? 0,
-          lines: Array.from(lines),
-          words: Buffer.from(words.buffer, words.byteOffset, words.byteLength).toString('base64'),
+          lines,
+          words,
           symbols: info.symbols,
-          contexts: info.contexts.map((ctx) => ({
-            start: ctx.start,
-            namespace: ctx.namespace,
-            insertAt: ctx.insertAt,
-            hasUses: ctx.hasUses,
-            uses: { class: [...ctx.uses.class], function: [...ctx.uses.function], const: [...ctx.uses.const] },
-          })),
+          contexts: info.contexts,
           keys: info.keys,
           ...(info.columns ? { columns: info.columns } : {}),
           ...(info.extensions ? { extensions: info.extensions } : {}),
           ...(info.preferences ? { preferences: info.preferences } : {}),
           ...(info.plugins ? { plugins: info.plugins } : {}),
-        };
+        }]);
       }
       await mkdir(this.storageDir.fsPath, { recursive: true });
-      const target = path.join(this.storageDir.fsPath, 'index-cache.json');
+      const target = path.join(this.storageDir.fsPath, 'index-cache.bin');
       const temp = path.join(this.storageDir.fsPath, `index-cache.${process.pid}.tmp`);
-      await writeFile(temp, JSON.stringify({ version: this.cacheKey, files } satisfies WorkspaceCacheFile));
+      const versionBuf = Buffer.from(this.cacheKey, 'utf8');
+      const chunkCount = Math.ceil(entries.length / CACHE_CHUNK);
+      const header = Buffer.allocUnsafe(12 + versionBuf.length);
+      CACHE_MAGIC.copy(header, 0);
+      header.writeUInt32LE(versionBuf.length, 4);
+      versionBuf.copy(header, 8);
+      header.writeUInt32LE(chunkCount, 8 + versionBuf.length);
+      const lenBuf = Buffer.allocUnsafe(4);
+      const fh = await open(temp, 'w');
+      try {
+        await fh.write(header);
+        for (let i = 0; i < entries.length; i += CACHE_CHUNK) {
+          const payload = serialize(entries.slice(i, i + CACHE_CHUNK));
+          lenBuf.writeUInt32LE(payload.byteLength, 0);
+          await fh.write(lenBuf);
+          await fh.write(payload);
+          if (i + CACHE_CHUNK < entries.length) {
+            await yieldTick();
+          }
+        }
+      } finally {
+        await fh.close();
+      }
       await rename(temp, target);
     } catch (error) {
       this.log.debug(`Workspace cache not saved: ${String(error)}`);
@@ -821,7 +856,7 @@ export class Workspace implements vscode.Disposable {
       const uncachedOther: vscode.Uri[] = [];
       if (cachedWorkspace) {
         await runPool(files, CONCURRENCY, async (uri) => {
-          const cached = cachedWorkspace[uri.toString()];
+          const cached = cachedWorkspace.get(uri.toString());
           if (cached && await this.restoreCachedFile(uri, cached, maxSize)) {
             return;
           }

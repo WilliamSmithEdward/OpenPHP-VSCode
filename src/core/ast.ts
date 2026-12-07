@@ -127,11 +127,66 @@ export interface SyntaxError {
 /** A list this long is searched, not scanned, when one offset is looked for. */
 const LONG_LIST = 32;
 
+/** Child-holding properties of each node kind, so `eachChild` avoids megamorphic `for..in` over scalar fields. */
+const CHILD_FIELDS: Record<Node['kind'], readonly string[]> = {
+  Ident: [],
+  Name: [],
+  Missing: [],
+  Type: ['names'],
+  Variable: ['expr'],
+  Literal: ['parts'],
+  Array: ['items'],
+  Item: ['key', 'value'],
+  Arg: ['name', 'value'],
+  Call: ['callee', 'args'],
+  New: ['class', 'args'],
+  Member: ['object', 'name'],
+  Static: ['class', 'member'],
+  Index: ['object', 'index'],
+  Unary: ['operand', 'key'],
+  Binary: ['left', 'right'],
+  Assign: ['target', 'value'],
+  Ternary: ['cond', 'then', 'else'],
+  Cast: ['expr'],
+  Match: ['subject', 'arms'],
+  Arm: ['conds', 'body'],
+  Attr: ['name', 'args'],
+  Param: ['name', 'type', 'default', 'hooks', 'attrs'],
+  Function: ['name', 'params', 'uses', 'returnType', 'body', 'expr', 'attrs'],
+  Class: ['name', 'extends', 'implements', 'members', 'attrs', 'backing'],
+  Property: ['type', 'items', 'hooks', 'attrs'],
+  VarItem: ['name', 'default'],
+  Const: ['type', 'items', 'attrs'],
+  ConstItem: ['name', 'value'],
+  TraitUse: ['names', 'rules'],
+  TraitRule: ['trait', 'method', 'instead', 'alias'],
+  Case: ['name', 'value', 'attrs'],
+  Block: ['body'],
+  If: ['cond', 'then', 'else'],
+  Loop: ['init', 'cond', 'step', 'body'],
+  Foreach: ['subject', 'key', 'value', 'body'],
+  Switch: ['subject', 'cases'],
+  SwitchCase: ['test', 'body'],
+  Try: ['body', 'catches', 'finally'],
+  Catch: ['types', 'variable', 'body'],
+  Simple: ['exprs', 'body'],
+  StaticVars: ['items'],
+  Namespace: ['name', 'body'],
+  Use: ['items'],
+  UseItem: ['name', 'alias'],
+  Program: ['body'],
+};
+
 /** Calls `each` with every node directly under `node`, leaving out lists of `below` items or more. */
 export function eachChild(node: Node, each: (child: Node) => void, below = Infinity): void {
-  for (const key in node) {
-    const value = (node as unknown as Record<string, unknown>)[key];
-    if (typeof value !== 'object' || value === null) {
+  const fields = CHILD_FIELDS[node.kind];
+  if (fields.length === 0) {
+    return;
+  }
+  const rec = node as unknown as Record<string, unknown>;
+  for (let f = 0; f < fields.length; f++) {
+    const value = rec[fields[f]];
+    if (value === undefined || value === null) {
       continue;
     }
     if (Array.isArray(value)) {
@@ -139,12 +194,12 @@ export function eachChild(node: Node, each: (child: Node) => void, below = Infin
         continue;
       }
       for (let i = 0; i < value.length; i++) {
-        const item: unknown = value[i];
-        if (typeof item === 'object' && item !== null && typeof (item as Node).kind === 'string') {
-          each(item as Node);
+        const item = value[i] as Node | undefined;
+        if (item !== undefined && item !== null) {
+          each(item);
         }
       }
-    } else if (typeof (value as Node).kind === 'string') {
+    } else {
       each(value as Node);
     }
   }
@@ -186,9 +241,11 @@ export function pathAt(root: Node, offset: number): Node[] {
         }
       }
     };
-    const parent = path[path.length - 1] as unknown as Record<string, unknown>;
-    for (const key in parent) {
-      const value = parent[key];
+    const current = path[path.length - 1];
+    const fields = CHILD_FIELDS[current.kind];
+    const parent = current as unknown as Record<string, unknown>;
+    for (let f = 0; f < fields.length; f++) {
+      const value = parent[fields[f]];
       if (!Array.isArray(value) || value.length < LONG_LIST) {
         continue;
       }

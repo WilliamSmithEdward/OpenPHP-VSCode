@@ -17,6 +17,17 @@
     `byStart` maps on closed/cached/stub files (lazily populated when opened)
     and avoids allocating empty cache maps during bulk `Index.set()` inserts
     (saving ~26 MB heap on Moodle).
+  - **Chunked binary workspace cache (`index-cache.bin`):** replaces single-blob
+    `index-cache.json` with chunked `node:v8` serialization (`CACHE_CHUNK = 1024`)
+    that preserves `Int32Array`, `Uint32Array`, and `Map` natively and yields
+    between chunks via `setImmediate` (1.4x faster save and zero main-thread
+    stalls on large workspaces).
+  - **Faster AST walking and diagnostics (`CHILD_FIELDS` + fewer passes):**
+    replaces megamorphic `for..in` in `eachChild`/`pathAt` with a data-driven
+    `CHILD_FIELDS` table, skips comment re-lexing in `unusedImports()` when all
+    imports are used in code, guards `unreachable()`'s `goto` scan, and folds
+    `unusedVariables`/`undefinedVariables` into the main `check()` walk (~23–26%
+    faster diagnostics on 138–517 KB files).
 - More of PHP's own constants show the manual's description in hover and in
   completion: those of the core, such as `PHP_EOL` and `PHP_INT_MAX`, and
   those the manual lists in a table, such as the `PREG_` flags and PDO's

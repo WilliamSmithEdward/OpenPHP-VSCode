@@ -3,7 +3,7 @@
  * a name that resolves to nothing is reported only when it is written as a
  * plain name, never when a type had to be guessed to get there.
  */
-import { walk, type Assign, type Call, type ClassDecl, type Namespace, type New, type Node, type Use, type UseItem, type Variable } from './ast';
+import { walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Namespace, type New, type Node, type Use, type UseItem, type Variable } from './ast';
 import type { Index } from './index';
 import { lex } from './lexer';
 import { magentoGenerates } from './magento';
@@ -130,6 +130,9 @@ const importKey = (doc: Doc, offset: number, table: NameKind, name: string): str
 
 /** The imports of a file that nothing in it uses. */
 export function unusedImports(doc: Doc): Import[] {
+  if (!/\buse\b/i.test(doc.src)) {
+    return [];
+  }
   const imports: Import[] = [];
   const used = new Set<string>();
   walk(doc.program, (node) => {
@@ -148,21 +151,29 @@ export function unusedImports(doc: Doc): Import[] {
     }
     return true;
   });
-  if (imports.length === 0) {
-    return imports;
+  const remaining = imports.filter(({ key }) => !used.has(key));
+  if (remaining.length === 0) {
+    return remaining;
   }
   // Comments are where doc types live. They sit in the gaps between tokens, and a word there counts as a use.
-  const words = new Set<string>();
+  const wanted = new Set(remaining.map(({ key }) => key.slice(key.lastIndexOf(':') + 1).toLowerCase()));
+  const found = new Set<string>();
   let at = 0;
   for (const token of lex(doc.src)) {
     if (token.start > at + 1) {
       for (const word of doc.src.slice(at, token.start).match(/[A-Za-z_][\w]*/g) ?? []) {
-        words.add(word.toLowerCase());
+        const lower = word.toLowerCase();
+        if (wanted.has(lower)) {
+          found.add(lower);
+          if (found.size === wanted.size) {
+            return [];
+          }
+        }
       }
     }
     at = token.end;
   }
-  return imports.filter(({ key }) => !used.has(key) && !words.has(key.slice(key.lastIndexOf(':') + 1).toLowerCase()));
+  return remaining.filter(({ key }) => !found.has(key.slice(key.lastIndexOf(':') + 1).toLowerCase()));
 }
 
 /** The abstract and interface methods a concrete class inherits and does not implement. Empty when a parent is unknown. */
@@ -215,49 +226,44 @@ interface Unused {
  * could be dropped; a function that reaches variables by name is left alone.
  * The values assigned come along, since a value may matter by merely being held.
  */
-function unusedVariables(doc: Doc): Unused[] {
-  const out: Unused[] = [];
-  walk(doc.program, (fn) => {
-    if (fn.kind !== 'Function' || !fn.body) {
-      return true;
-    }
-    const assigned = new Map<string, Unused>();
-    const read = new Set<string>(['$this', ...fn.params.map((param) => param.name.name), ...(fn.uses ?? []).map((use) => use.name)]);
-    let byName = false;
-    for (const statement of fn.body) {
-      walk(statement, (node, ancestors) => {
-        if (node.kind === 'Class' || (node.kind === 'Function' && node.body)) {
-          // Another scope. What a closure takes with `use` is read here.
-          (node.kind === 'Function' ? node.uses ?? [] : []).forEach((use) => read.add(use.name));
-          return false;
-        }
-        if (node.kind === 'Variable') {
-          const parent = ancestors[ancestors.length - 1];
-          const grand = ancestors[ancestors.length - 2];
-          const dropped = parent?.kind === 'Assign' && parent.target === node && parent.op === '=' && !parent.byRef
-            && grand?.kind === 'Simple' && grand.keyword === 'expr';
-          if (!node.name) {
-            byName = true;
-          } else if (!dropped) {
-            read.add(node.name);
-          } else {
-            const unused = assigned.get(node.name) ?? { variable: node, values: [] };
-            unused.values.push((parent as Assign).value);
-            assigned.set(node.name, unused);
-          }
-        } else if ((node.kind === 'Call' && node.callee.kind === 'Name' && BY_NAME.has(node.callee.name.replace(/^\\/, '').toLowerCase()))
-          || (node.kind === 'Unary' && INCLUDES.has(node.op))) {
+function unusedVariablesIn(fn: FunctionDecl, out: Unused[]): void {
+  if (!fn.body) {
+    return;
+  }
+  const assigned = new Map<string, Unused>();
+  const read = new Set<string>(['$this', ...fn.params.map((param) => param.name.name), ...(fn.uses ?? []).map((use) => use.name)]);
+  let byName = false;
+  for (const statement of fn.body) {
+    walk(statement, (node, ancestors) => {
+      if (node.kind === 'Class' || (node.kind === 'Function' && node.body)) {
+        // Another scope. What a closure takes with `use` is read here.
+        (node.kind === 'Function' ? node.uses ?? [] : []).forEach((use) => read.add(use.name));
+        return false;
+      }
+      if (node.kind === 'Variable') {
+        const parent = ancestors[ancestors.length - 1];
+        const grand = ancestors[ancestors.length - 2];
+        const dropped = parent?.kind === 'Assign' && parent.target === node && parent.op === '=' && !parent.byRef
+          && grand?.kind === 'Simple' && grand.keyword === 'expr';
+        if (!node.name) {
           byName = true;
+        } else if (!dropped) {
+          read.add(node.name);
+        } else {
+          const unused = assigned.get(node.name) ?? { variable: node, values: [] };
+          unused.values.push((parent as Assign).value);
+          assigned.set(node.name, unused);
         }
-        return true;
-      });
-    }
-    if (!byName) {
-      out.push(...[...assigned].filter(([name]) => !read.has(name)).map(([, unused]) => unused));
-    }
-    return true;
-  });
-  return out;
+      } else if ((node.kind === 'Call' && node.callee.kind === 'Name' && BY_NAME.has(node.callee.name.replace(/^\\/, '').toLowerCase()))
+        || (node.kind === 'Unary' && INCLUDES.has(node.op))) {
+        byName = true;
+      }
+      return true;
+    });
+  }
+  if (!byName) {
+    out.push(...[...assigned].filter(([name]) => !read.has(name)).map(([, unused]) => unused));
+  }
 }
 
 /** What PHP gives every function without a word: `$this` where there is one, and the superglobals. */
@@ -275,112 +281,121 @@ const GIVEN = new Set(['$this', '$GLOBALS', '$_SERVER', '$_GET', '$_POST', '$_FI
  * a function that reaches variables by name, nor an arrow function, which
  * sees the variables of the code around it.
  */
+function undefinedVariablesIn(fn: FunctionDecl, out: Variable[]): void {
+  if (!fn.body) {
+    return;
+  }
+  const given = new Set([...fn.params.map((param) => param.name.name), ...(fn.uses ?? []).map((use) => use.name)]);
+  // A property's `set` hook has `$value` unless it names its parameter.
+  if (fn.name?.name.toLowerCase() === 'set' && fn.params.length === 0) {
+    given.add('$value');
+  }
+  const reads = new Map<string, Variable>();
+  let byName = false;
+  /** The variable at the bottom of `$a`, `$a[1]`, `$a->b`, `$a['x']['y']`: what an assignment to it gives a value. */
+  const base = (node: Node | undefined): Variable | undefined => {
+    while (node && (node.kind === 'Index' || node.kind === 'Member')) {
+      node = node.object;
+    }
+    return node?.kind === 'Variable' ? node : undefined;
+  };
+  /** Every variable an assignment's target gives a value, a list's included. */
+  const targets = (node: Node | undefined): void => {
+    if (node?.kind === 'Array') {
+      node.items.forEach((item) => targets(item.value));
+    } else if (base(node)) {
+      given.add(base(node)!.name);
+    }
+  };
+  for (const statement of fn.body) {
+    walk(statement, (node, ancestors) => {
+      if (node.kind === 'Class' || node.kind === 'Function') {
+        // Another scope. A closure's `use` reads what it takes, or makes it, by reference.
+        (node.kind === 'Function' ? node.uses ?? [] : []).forEach((use) => given.add(use.name));
+        return false;
+      }
+      switch (node.kind) {
+        case 'Assign':
+          targets(node.target);
+          if (node.byRef) {
+            targets(node.value);
+          }
+          break;
+        case 'Foreach':
+          targets(node.key);
+          targets(node.value);
+          break;
+        case 'Catch':
+          targets(node.variable);
+          break;
+        case 'VarItem':
+          targets(node.name);
+          break;
+        case 'Item':
+          if (node.byRef) {
+            targets(node.value);
+          }
+          break;
+        case 'Arg':
+          targets(node.value);
+          break;
+        case 'Unary':
+          // `$a++` and `--$a` count; `&$a` would not parse elsewhere.
+          if (/^(\+\+|--)/.test(node.op) || /(\+\+|--)$/.test(node.op)) {
+            targets(node.operand);
+          }
+          if (INCLUDES.has(node.op)) {
+            byName = true;
+          }
+          break;
+        case 'Simple':
+          // A function that returns by reference makes what it returns, as an assignment by reference would.
+          if (node.keyword === 'global' || node.keyword === 'static' || node.keyword === 'unset' || (node.keyword === 'return' && fn.byRef)) {
+            node.exprs.forEach(targets);
+          }
+          break;
+        case 'Call':
+          if (node.callee.kind === 'Name' && BY_NAME.has(node.callee.name.replace(/^\\/, '').toLowerCase())) {
+            byName = true;
+          }
+          break;
+        case 'Variable': {
+          // `X::$name` names a static property, not a variable.
+          const parent = ancestors[ancestors.length - 1];
+          if (parent?.kind === 'Static' && parent.member === node) {
+            break;
+          }
+          if (!node.name || node.expr || !/^\$\w+$/.test(node.name)) {
+            byName = true;
+            break;
+          }
+          if (given.has(node.name) || GIVEN.has(node.name) || reads.has(node.name)) {
+            break;
+          }
+          const quiet = ancestors.some((above) => (above.kind === 'Call' && above.callee.kind === 'Name' && /^(isset|empty|unset)$/i.test(above.callee.name))
+            || (above.kind === 'Binary' && above.op === '??') || (above.kind === 'Assign' && above.op === '??=')
+            || (above.kind === 'Simple' && above.keyword === 'unset') || (above.kind === 'Unary' && above.op === '@'));
+          if (!quiet) {
+            reads.set(node.name, node);
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      return true;
+    });
+  }
+  if (!byName) {
+    out.push(...[...reads].filter(([name]) => !given.has(name) && !GIVEN.has(name)).map(([, variable]) => variable));
+  }
+}
+
 export function undefinedVariables(doc: Doc): Variable[] {
   const out: Variable[] = [];
   walk(doc.program, (fn) => {
-    if (fn.kind !== 'Function' || !fn.body) {
-      return true;
-    }
-    const given = new Set([...fn.params.map((param) => param.name.name), ...(fn.uses ?? []).map((use) => use.name)]);
-    // A property's `set` hook has `$value` unless it names its parameter.
-    if (fn.name?.name.toLowerCase() === 'set' && fn.params.length === 0) {
-      given.add('$value');
-    }
-    const reads = new Map<string, Variable>();
-    let byName = false;
-    /** The variable at the bottom of `$a`, `$a[1]`, `$a->b`, `$a['x']['y']`: what an assignment to it gives a value. */
-    const base = (node: Node | undefined): Variable | undefined => {
-      while (node && (node.kind === 'Index' || node.kind === 'Member')) {
-        node = node.object;
-      }
-      return node?.kind === 'Variable' ? node : undefined;
-    };
-    /** Every variable an assignment's target gives a value, a list's included. */
-    const targets = (node: Node | undefined): void => {
-      if (node?.kind === 'Array') {
-        node.items.forEach((item) => targets(item.value));
-      } else if (base(node)) {
-        given.add(base(node)!.name);
-      }
-    };
-    for (const statement of fn.body) {
-      walk(statement, (node, ancestors) => {
-        if (node.kind === 'Class' || node.kind === 'Function') {
-          // Another scope. A closure's `use` reads what it takes, or makes it, by reference.
-          (node.kind === 'Function' ? node.uses ?? [] : []).forEach((use) => given.add(use.name));
-          return false;
-        }
-        switch (node.kind) {
-          case 'Assign':
-            targets(node.target);
-            if (node.byRef) {
-              targets(node.value);
-            }
-            break;
-          case 'Foreach':
-            targets(node.key);
-            targets(node.value);
-            break;
-          case 'Catch':
-            targets(node.variable);
-            break;
-          case 'VarItem':
-            targets(node.name);
-            break;
-          case 'Item':
-            if (node.byRef) {
-              targets(node.value);
-            }
-            break;
-          case 'Arg':
-            targets(node.value);
-            break;
-          case 'Unary':
-            // `$a++` and `--$a` count; `&$a` would not parse elsewhere.
-            if (/^(\+\+|--)/.test(node.op) || /(\+\+|--)$/.test(node.op)) {
-              targets(node.operand);
-            }
-            if (INCLUDES.has(node.op)) {
-              byName = true;
-            }
-            break;
-          case 'Simple':
-            // A function that returns by reference makes what it returns, as an assignment by reference would.
-            if (node.keyword === 'global' || node.keyword === 'static' || node.keyword === 'unset' || (node.keyword === 'return' && fn.byRef)) {
-              node.exprs.forEach(targets);
-            }
-            break;
-          case 'Call':
-            if (node.callee.kind === 'Name' && BY_NAME.has(node.callee.name.replace(/^\\/, '').toLowerCase())) {
-              byName = true;
-            }
-            break;
-          case 'Variable': {
-            // `X::$name` names a static property, not a variable.
-            const parent = ancestors[ancestors.length - 1];
-            if (parent?.kind === 'Static' && parent.member === node) {
-              break;
-            }
-            if (!node.name || node.expr || !/^\$\w+$/.test(node.name)) {
-              byName = true;
-              break;
-            }
-            const quiet = ancestors.some((above) => (above.kind === 'Call' && above.callee.kind === 'Name' && /^(isset|empty|unset)$/i.test(above.callee.name))
-              || (above.kind === 'Binary' && above.op === '??') || (above.kind === 'Assign' && above.op === '??=')
-              || (above.kind === 'Simple' && above.keyword === 'unset') || (above.kind === 'Unary' && above.op === '@'));
-            if (!quiet && !reads.has(node.name)) {
-              reads.set(node.name, node);
-            }
-            break;
-          }
-          default:
-            break;
-        }
-        return true;
-      });
-    }
-    if (!byName) {
-      out.push(...[...reads].filter(([name]) => !given.has(name) && !GIVEN.has(name)).map(([, variable]) => variable));
+    if (fn.kind === 'Function' && fn.body) {
+      undefinedVariablesIn(fn, out);
     }
     return true;
   });
@@ -450,10 +465,12 @@ function leaves(statement: Node): boolean {
 export function unreachable(doc: Doc): Span[] {
   const out: Span[] = [];
   let jumps = false;
-  walk(doc.program, (node) => {
-    jumps ||= node.kind === 'Simple' && node.keyword === 'goto';
-    return !jumps;
-  });
+  if (/\bgoto\b/i.test(doc.src)) {
+    walk(doc.program, (node) => {
+      jumps ||= node.kind === 'Simple' && node.keyword === 'goto';
+      return !jumps;
+    });
+  }
   if (jumps) {
     return out;
   }
@@ -492,6 +509,9 @@ const REACHES_PRIVATE = /__(call|callStatic|get|set|isset|unset|sleep|serialize|
  * starts with `__`.
  */
 export function unusedPrivates(doc: Doc): Span[] {
+  if (!/\bprivate\b/i.test(doc.src)) {
+    return [];
+  }
   const out: Span[] = [];
   // Code outside a class can still show its private properties: dumped, cast to an array, serialized or read through a bound closure.
   const shows = /var_dump|print_r|var_export|debug_zval_dump|serialize|\(array\)|get_object_vars|Closure::bind|bindTo|Reflection/i.test(doc.src);
@@ -618,15 +638,6 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
     const type = service.typeOf(doc, value);
     return type !== undefined && type.split('|').every((part) => PLAIN.test(part));
   };
-  for (const { variable, values } of intact ? unusedVariables(doc) : []) {
-    // What is written to `$_SESSION` or `$_ENV` is read by code the function never sees, and `$_` is intentionally discarded.
-    if (values.every(plain) && !GIVEN.has(variable.name) && variable.name !== '$_') {
-      report(variable, 'unused-variable', 'hint', `'${variable.name}' is assigned and never used`, 'unnecessary');
-    }
-  }
-  for (const variable of intact ? undefinedVariables(doc) : []) {
-    report(variable, 'undefined-variable', 'warning', `Undefined variable ${variable.name}`);
-  }
   for (const span of intact ? unreachable(doc) : []) {
     report(span, 'unreachable', 'hint', 'Unreachable code', 'unnecessary');
   }
@@ -817,6 +828,20 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
         return true;
       }
       case 'Function': {
+        if (intact && node.body) {
+          const unused: Unused[] = [];
+          unusedVariablesIn(node, unused);
+          for (const { variable, values } of unused) {
+            if (values.every(plain) && !GIVEN.has(variable.name) && variable.name !== '$_') {
+              report(variable, 'unused-variable', 'hint', `'${variable.name}' is assigned and never used`, 'unnecessary');
+            }
+          }
+          const undef: Variable[] = [];
+          undefinedVariablesIn(node, undef);
+          for (const variable of undef) {
+            report(variable, 'undefined-variable', 'warning', `Undefined variable ${variable.name}`);
+          }
+        }
         // A literal returned that the declared return type refuses, as PHP refuses it when the function returns.
         // A generator returns a Generator, whatever its `return` says; a closure has no name to report it by.
         const declared = node.returnType?.text;
