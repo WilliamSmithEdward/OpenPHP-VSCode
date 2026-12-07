@@ -4,42 +4,85 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
+    /**
+     * Orders results so that $matches[0] is an array of full pattern matches, $matches[1] is an array of strings matched by the first parenthesized subpattern, and so on. This flag is only used with preg_match_all().
+     */
     const PREG_PATTERN_ORDER = 1;
     /**
-     * Orders results so that $matches[0] is an array of first set of matches, $matches[1] is an array of second set of matches, and so on.
+     * Orders results so that $matches[0] is an array of first set of matches, $matches[1] is an array of second set of matches, and so on. This flag is only used with preg_match_all().
      */
     const PREG_SET_ORDER = 2;
     /**
-     * If this flag is passed, for every occurring match the appendant string offset (in bytes) will also be returned. Note that this changes the value of $matches into an array of arrays where every element is an array consisting of the matched string at offset 0 and its string offset into $subject at offset 1.
+     * If this flag is set, for every occurring match the appendant byte offset will also be returned. Note that this changes the return values in an array where every element is an array consisting of the matched string at offset 0 and its string offset within subject at offset 1.
      */
     const PREG_OFFSET_CAPTURE = 256;
     /**
-     * If this flag is passed, unmatched subpatterns are reported as null; otherwise they are reported as an empty string.
+     * This flag tells preg_match() and preg_match_all() to include unmatched subpatterns in $matches as null values. Without this flag, unmatched subpatterns are reported as empty strings, as if they were empty matches. Setting this flag allows to distinguish between these two cases. With preg_match(), trailing unmatched subpatterns are omitted from $matches entirely unless this flag is used; as of PHP 7.4.0 the flag reports them as null, so that $matches always has the same size.
      */
     const PREG_UNMATCHED_AS_NULL = 512;
+    /**
+     * This flag tells preg_split() to return only non-empty pieces.
+     */
     const PREG_SPLIT_NO_EMPTY = 1;
     /**
-     * If this flag is set, parenthesized expression in the delimiter pattern will be captured and returned as well.
+     * This flag tells preg_split() to capture parenthesized expression in the delimiter pattern as well.
      */
     const PREG_SPLIT_DELIM_CAPTURE = 2;
     /**
-     * If this flag is set, for every occurring match the appendant string offset will also be returned. Note that this changes the return value in an array where every element is an array consisting of the matched string at offset 0 and its string offset into $subject at offset 1.
+     * See the description of PREG_OFFSET_CAPTURE. This flag is only used for preg_split().
      */
     const PREG_SPLIT_OFFSET_CAPTURE = 4;
+    /**
+     * Return the elements that do not match a given pattern.
+     */
     const PREG_GREP_INVERT = 1;
+    /**
+     * Returned by preg_last_error() if there were no errors.
+     */
     const PREG_NO_ERROR = 0;
+    /**
+     * Returned by preg_last_error() if there was an internal PCRE error.
+     */
     const PREG_INTERNAL_ERROR = 1;
+    /**
+     * Returned by preg_last_error() if backtrack limit was exhausted.
+     */
     const PREG_BACKTRACK_LIMIT_ERROR = 2;
+    /**
+     * Returned by preg_last_error() if recursion limit was exhausted.
+     */
     const PREG_RECURSION_LIMIT_ERROR = 3;
+    /**
+     * Returned by preg_last_error() if the last error was caused by malformed UTF-8 data (only when running a regex in UTF-8 mode).
+     */
     const PREG_BAD_UTF8_ERROR = 4;
+    /**
+     * Returned by preg_last_error() if the offset didn't correspond to the begin of a valid UTF-8 code point (only when running a regex in UTF-8 mode).
+     */
     const PREG_BAD_UTF8_OFFSET_ERROR = 5;
+    /**
+     * Returned by preg_last_error() if the last PCRE function failed due to limited JIT stack space.
+     */
     const PREG_JIT_STACKLIMIT_ERROR = 6;
+    /**
+     * PCRE version and release date (e.g. "7.0 18-Dec-2006").
+     */
     const PCRE_VERSION = '10.44 2024-06-07';
+    /**
+     * PCRE major version number.
+     */
     const PCRE_VERSION_MAJOR = 10;
+    /**
+     * PCRE minor version number.
+     */
     const PCRE_VERSION_MINOR = 44;
+    /**
+     * Indicates whether PCRE JIT support is available.
+     */
     const PCRE_JIT_SUPPORT = true;
     /**
      * Perform a regular expression match

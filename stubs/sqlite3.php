@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -76,39 +77,141 @@ namespace
          * Returned from an authorizer callback to disallow the specific action while still allowing the SQL statement to be compiled. See SQLite3::setAuthorizer() for the effect on each action.
          */
         public const int IGNORE = 2;
+        /**
+         * The statement creates an index. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_INDEX = 1;
+        /**
+         * The statement creates a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_TABLE = 2;
+        /**
+         * The statement creates a temporary index. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_TEMP_INDEX = 3;
+        /**
+         * The statement creates a temporary table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_TEMP_TABLE = 4;
+        /**
+         * The statement creates a temporary trigger. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_TEMP_TRIGGER = 5;
+        /**
+         * The statement creates a temporary view. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_TEMP_VIEW = 6;
+        /**
+         * The statement creates a trigger. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_TRIGGER = 7;
+        /**
+         * The statement creates a view. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_VIEW = 8;
+        /**
+         * The statement deletes rows from a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DELETE = 9;
+        /**
+         * The statement drops an index. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_INDEX = 10;
+        /**
+         * The statement drops a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_TABLE = 11;
+        /**
+         * The statement drops a temporary index. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_TEMP_INDEX = 12;
+        /**
+         * The statement drops a temporary table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_TEMP_TABLE = 13;
+        /**
+         * The statement drops a temporary trigger. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_TEMP_TRIGGER = 14;
+        /**
+         * The statement drops a temporary view. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_TEMP_VIEW = 15;
+        /**
+         * The statement drops a trigger. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_TRIGGER = 16;
+        /**
+         * The statement drops a view. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_VIEW = 17;
+        /**
+         * The statement inserts a row into a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int INSERT = 18;
+        /**
+         * The statement is a PRAGMA. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int PRAGMA = 19;
+        /**
+         * The statement reads a column of a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int READ = 20;
+        /**
+         * The statement is a SELECT. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int SELECT = 21;
+        /**
+         * The statement begins, commits or rolls back a transaction. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int TRANSACTION = 22;
+        /**
+         * The statement updates a column of a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int UPDATE = 23;
+        /**
+         * The statement attaches a database. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int ATTACH = 24;
+        /**
+         * The statement detaches a database. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DETACH = 25;
+        /**
+         * The statement alters a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int ALTER_TABLE = 26;
+        /**
+         * The statement rebuilds an index. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int REINDEX = 27;
+        /**
+         * The statement analyzes a table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int ANALYZE = 28;
+        /**
+         * The statement creates a virtual table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int CREATE_VTABLE = 29;
+        /**
+         * The statement drops a virtual table. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int DROP_VTABLE = 30;
+        /**
+         * The statement calls an SQL function. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int FUNCTION = 31;
+        /**
+         * The statement begins, releases or rolls back to a savepoint. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int SAVEPOINT = 32;
+        /**
+         * An action SQLite no longer reports.
+         */
         public const int COPY = 0;
+        /**
+         * The statement runs a recursive query. Passed to the callback of SQLite3::setAuthorizer().
+         */
         public const int RECURSIVE = 33;
         /**
          * Instantiates an SQLite3 object and opens an SQLite 3 database
@@ -425,6 +528,9 @@ namespace
          * @return array|false Returns a result row as an associatively or numerically indexed array or both. Alternately will return false if there are no more rows.
          */
         public function fetchArray(int $mode = SQLITE3_BOTH): array|false {}
+        /**
+         * Fetches every remaining row of the result, as an array of rows.
+         */
         public function fetchAll(int $mode = SQLITE3_BOTH): array|false {}
         /**
          * Resets the result set back to the first row

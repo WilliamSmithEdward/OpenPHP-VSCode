@@ -48,6 +48,8 @@ export interface Completion {
   label: string;
   kind: SymKind | 'variable' | 'keyword';
   detail?: string;
+  /** A variable: its detail, with its type, worked out when the editor asks for it, once the item is chosen in the list. */
+  detailOf?: () => string;
   /** The declaration offered, whose documentation the editor asks for once the item is chosen in the list. */
   sym?: Sym;
   /** The text to insert when it differs from the label. */
@@ -1127,6 +1129,12 @@ export class Service {
 
   // Editor answers ----------------------------------------------------------------
 
+  /** A variable as a hover and a completion show it: whether the function takes it as a parameter, its type where one is known, its name. */
+  private variableText({ fn }: { fn: Node }, name: string, type: string | undefined): string {
+    const parameter = fn.kind === 'Function' && fn.params.some((param) => param.name.name === name);
+    return `(${parameter ? 'parameter' : 'local variable'}) ${type ? `${brief(type)} ` : ''}${name}`;
+  }
+
   /** A hover: the declaration as PHP, then what its doc comment says. */
   hover(doc: Doc, offset: number): { span: Span; code: string; docs?: Docs; sym?: Sym } | undefined {
     const found = this.resolveAt(doc, offset);
@@ -1134,9 +1142,7 @@ export class Service {
       return this.literalHover(doc, offset) ?? this.compiledHover(doc, offset) ?? this.constructHover(doc, offset);
     }
     if (found.variable) {
-      const { fn, name } = found.variable;
-      const parameter = fn.kind === 'Function' && fn.params.some((param) => param.name.name === name);
-      return { span: found, code: `(${parameter ? 'parameter' : 'local variable'}) ${found.type ? `${brief(found.type)} ` : ''}${name}` };
+      return { span: found, code: this.variableText(found.variable, found.variable.name, found.type) };
     }
     const [sym] = found.syms;
     return { span: found, code: describe(sym), docs: this.docsOf(sym), sym };
@@ -1831,7 +1837,11 @@ export class Service {
     }
     if (/\$\w*$/.test(before)) {
       const names = this.eventsOf(scope).filter((event) => event.at <= offset).map((event) => event.name);
-      return [...new Set([...names, ...(scope.classFqn ? ['$this'] : []), ...SUPERGLOBALS])].map((label) => ({ label, kind: 'variable' as const }));
+      // A variable of the function says what it is as its hover does; a superglobal is not one.
+      const own = new Set([...names, ...(scope.classFqn ? ['$this'] : [])]);
+      return [...new Set([...own, ...SUPERGLOBALS])].map((label) => ({
+        label, kind: 'variable' as const, detailOf: own.has(label) ? () => this.variableText(scope, label, this.varType(scope, label, offset, 0)) : undefined,
+      }));
     }
     // compact('name') takes variables by name: inside one of its strings, the variables the function has so far.
     if (/['"]\w*$/.test(before)) {

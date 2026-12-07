@@ -4,16 +4,41 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
+    /**
+     * If there is a collision, overwrite the existing variable.
+     */
     const EXTR_OVERWRITE = 0;
+    /**
+     * If there is a collision, don't overwrite the existing variable.
+     */
     const EXTR_SKIP = 1;
+    /**
+     * If there is a collision, prefix the variable name with $prefix.
+     */
     const EXTR_PREFIX_SAME = 2;
+    /**
+     * Prefix all variable names with $prefix.
+     */
     const EXTR_PREFIX_ALL = 3;
+    /**
+     * Only prefix invalid/numeric variable names with $prefix.
+     */
     const EXTR_PREFIX_INVALID = 4;
+    /**
+     * Only create prefixed variable names if the non-prefixed version of the same variable exists in the current symbol table.
+     */
     const EXTR_PREFIX_IF_EXISTS = 5;
+    /**
+     * Only overwrite the variable if it already exists in the current symbol table, otherwise do nothing. This is useful for defining a list of valid variables and then extracting only those variables you have defined out of $_REQUEST, for example.
+     */
     const EXTR_IF_EXISTS = 6;
+    /**
+     * Extracts variables as references. This effectively means that the values of the imported variables are still referencing the values of the $array parameter. You can use this flag on its own or combine it with any other flag by OR'ing the $flags.
+     */
     const EXTR_REFS = 256;
     /**
      * SORT_ASC is used with array_multisort() to sort in ascending order.
@@ -55,7 +80,13 @@ namespace
      * CASE_UPPER is used with array_change_key_case() and is used to convert array keys to upper case. As of PHP 8.2.0, only ASCII characters will be converted.
      */
     const CASE_UPPER = 1;
+    /**
+     * Counts only the elements of the array itself. For count().
+     */
     const COUNT_NORMAL = 0;
+    /**
+     * Counts the elements of the arrays inside the array too. For count().
+     */
     const COUNT_RECURSIVE = 1;
     /**
      * ARRAY_FILTER_USE_BOTH is used with array_filter() to pass both value and key to the given callback function.
@@ -95,8 +126,17 @@ namespace
      * @deprecated
      */
     const ASSERT_EXCEPTION = 5;
+    /**
+     * The client has disconnected. A result of connection_status().
+     */
     const CONNECTION_ABORTED = 1;
+    /**
+     * The connection is running normally. A result of connection_status().
+     */
     const CONNECTION_NORMAL = 0;
+    /**
+     * The script ran past its time limit. A result of connection_status().
+     */
     const CONNECTION_TIMEOUT = 2;
     /**
      * Entry can be set in user scripts (like with ini_set()) or in the Windows registry. Entry can be set in
@@ -126,6 +166,9 @@ namespace
      * Typed INI scanner mode.
      */
     const INI_SCANNER_TYPED = 2;
+    /**
+     * Makes parse_url() return only the scheme of the URL.
+     */
     const PHP_URL_SCHEME = 0;
     /**
      * Outputs the hostname of the URL parsed.
@@ -255,6 +298,9 @@ namespace
      * Round halves to odd numbers
      */
     const PHP_ROUND_HALF_ODD = 4;
+    /**
+     * The length of the longest salt crypt() takes on this system.
+     */
     const CRYPT_SALT_LENGTH = 123;
     /**
      * Indicates whether standard DES-based hashes are supported in crypt(). Always 1.
@@ -340,17 +386,53 @@ namespace
      * Iteratively query the name server for each available record type.
      */
     const DNS_ALL = 251721779;
+    /**
+     * The table htmlspecialchars() uses. For get_html_translation_table().
+     */
     const HTML_SPECIALCHARS = 0;
+    /**
+     * The table htmlentities() uses. For get_html_translation_table().
+     */
     const HTML_ENTITIES = 1;
+    /**
+     * Converts double quotes and leaves single quotes alone.
+     */
     const ENT_COMPAT = 2;
+    /**
+     * Converts both double and single quotes.
+     */
     const ENT_QUOTES = 3;
+    /**
+     * Leaves both double and single quotes unconverted.
+     */
     const ENT_NOQUOTES = 0;
+    /**
+     * Discards invalid code unit sequences without a word, where an empty string would be returned. Discouraged, as it may have security implications.
+     */
     const ENT_IGNORE = 4;
+    /**
+     * Replaces invalid code unit sequences with the Unicode replacement character U+FFFD, where an empty string would be returned.
+     */
     const ENT_SUBSTITUTE = 8;
+    /**
+     * Replaces code points that are invalid for the document type with the Unicode replacement character U+FFFD, where they would be left as they are.
+     */
     const ENT_DISALLOWED = 128;
+    /**
+     * Handles the text as HTML 4.01.
+     */
     const ENT_HTML401 = 0;
+    /**
+     * Handles the text as XML 1.
+     */
     const ENT_XML1 = 16;
+    /**
+     * Handles the text as XHTML.
+     */
     const ENT_XHTML = 32;
+    /**
+     * Handles the text as HTML 5.
+     */
     const ENT_HTML5 = 48;
     /**
      * Image type constant used by the image_type_to_mime_type() and image_type_to_extension() functions.
@@ -632,13 +714,25 @@ namespace
      * Open the connection to the logger immediately.
      */
     const LOG_NDELAY = 8;
+    /**
+     * Does not wait for child processes that may have been created while logging the message. For openlog().
+     */
     const LOG_NOWAIT = 16;
     /**
      * Additionally log messages to STDERR.
      */
     const LOG_PERROR = 32;
+    /**
+     * Pads on the left. For str_pad().
+     */
     const STR_PAD_LEFT = 0;
+    /**
+     * Pads on the right. For str_pad().
+     */
     const STR_PAD_RIGHT = 1;
+    /**
+     * Pads on both sides. For str_pad().
+     */
     const STR_PAD_BOTH = 2;
     /**
      * The path of the directory or file.
@@ -660,6 +754,9 @@ namespace
      * All parts of the pathinfo returned as an associative array.
      */
     const PATHINFO_ALL = 15;
+    /**
+     * The largest value of a C char. localeconv() gives it for a number the locale does not set.
+     */
     const CHAR_MAX = 127;
     /**
      * Character classification and conversion affected by locale setting.
@@ -945,7 +1042,13 @@ namespace
      * Returns 1 if a space separates CURRENCY_SYMBOL from a negative value.
      */
     const N_SEP_BY_SPACE = 262156;
+    /**
+     * Where the sign of a positive amount of money goes. For nl_langinfo().
+     */
     const P_SIGN_POSN = 262157;
+    /**
+     * Where the sign of a negative amount of money goes. For nl_langinfo().
+     */
     const N_SIGN_POSN = 262158;
     /**
      * Decimal point character.
@@ -963,6 +1066,9 @@ namespace
      * Same value as THOUSANDS_SEP.
      */
     const THOUSEP = 65537;
+    /**
+     * How the digits of a number that is not money are grouped. For nl_langinfo().
+     */
     const GROUPING = 65538;
     /**
      * Regex string for matching "yes" input.
@@ -984,12 +1090,33 @@ namespace
      * Return a string with the name of the character encoding.
      */
     const CODESET = 14;
+    /**
+     * Sets the position to the given offset, counted from the start of the file. For fseek().
+     */
     const SEEK_SET = 0;
+    /**
+     * Sets the position to the given offset, counted from the current position. For fseek().
+     */
     const SEEK_CUR = 1;
+    /**
+     * Sets the position to the given offset, counted from the end of the file. For fseek().
+     */
     const SEEK_END = 2;
+    /**
+     * Takes a shared lock, for reading. For flock().
+     */
     const LOCK_SH = 1;
+    /**
+     * Takes an exclusive lock, for writing. For flock().
+     */
     const LOCK_EX = 2;
+    /**
+     * Releases a lock. For flock().
+     */
     const LOCK_UN = 3;
+    /**
+     * Added to LOCK_SH or LOCK_EX, makes flock() return at once when another holds the lock, where it would wait.
+     */
     const LOCK_NB = 4;
     /**
      * A connection with an external resource has been established.
@@ -1255,6 +1382,9 @@ namespace
      * Append content to existing file.
      */
     const FILE_APPEND = 8;
+    /**
+     * Don't use the default context.
+     */
     const FILE_NO_DEFAULT_CONTEXT = 16;
     /**
      * Text mode.
@@ -1328,6 +1458,9 @@ namespace
      * PASSWORD_ARGON2ID is used to create new password hashes using the Argon2id algorithm. It supports the same options as PASSWORD_ARGON2I.
      */
     const PASSWORD_ARGON2ID = 'argon2id';
+    /**
+     * Which implementation provides Argon2 to password_hash() in this build.
+     */
     const PASSWORD_ARGON2_PROVIDER = 'standard';
     /**
      * Default amount of memory in kibibytes (KiB) that will be used to compute a hash.
@@ -1341,6 +1474,9 @@ namespace
      * Default number of threads that Argon2lib will use. Not available with libsodium implementation.
      */
     const PASSWORD_ARGON2_DEFAULT_THREADS = 1;
+    /**
+     * The character that separates folders in a path on this system: a slash on Unix, a backslash on Windows.
+     */
     const DIRECTORY_SEPARATOR = '/';
     /**
      * Semicolon on Windows, colon otherwise.
@@ -1378,8 +1514,17 @@ namespace
      * All GLOB_* flags combined. Equivalent to 0 | GLOB_BRACE | GLOB_MARK | GLOB_NOSORT | GLOB_NOCHECK | GLOB_NOESCAPE | GLOB_ERR | GLOB_ONLYDIR
      */
     const GLOB_AVAILABLE_FLAGS = 1073746108;
+    /**
+     * Sorts the names in ascending alphabetical order. For scandir().
+     */
     const SCANDIR_SORT_ASCENDING = 0;
+    /**
+     * Sorts the names in descending alphabetical order. For scandir().
+     */
     const SCANDIR_SORT_DESCENDING = 1;
+    /**
+     * Leaves the names in the order the file system gives them. For scandir().
+     */
     const SCANDIR_SORT_NONE = 2;
     /**
      * Flag indicating that relative paths should use the include path to locate the resource.
@@ -1429,6 +1574,9 @@ namespace
      * Set write file buffering on a stream.
      */
     const STREAM_OPTION_WRITE_BUFFER = 3;
+    /**
+     * No buffering: what is written goes out at once.
+     */
     const STREAM_BUFFER_NONE = 0;
     /**
      * Line buffering.
@@ -5541,14 +5689,43 @@ namespace
      */
     enum RoundingMode
     {
+        /**
+         * Round to the nearest integer. If the decimal part is 5, round to the integer with the larger absolute value.
+         */
         case HalfAwayFromZero;
+        /**
+         * Round to the nearest integer. If the decimal part is 5, round to the integer with the smaller absolute value.
+         */
         case HalfTowardsZero;
+        /**
+         * Round to the nearest integer. If the decimal part is 5, round to the even integer.
+         */
         case HalfEven;
+        /**
+         * Round to the nearest integer. If the decimal part is 5, round to the odd integer.
+         */
         case HalfOdd;
+        /**
+         * Round to the nearest integer with a smaller or equal absolute value.
+         */
         case TowardsZero;
+        /**
+         * Round to the nearest integer with a greater or equal absolute value.
+         */
         case AwayFromZero;
+        /**
+         * Round to the largest integer that is smaller or equal.
+         */
         case NegativeInfinity;
+        /**
+         * Round to the smallest integer that is greater or equal.
+         */
         case PositiveInfinity;
+        /**
+         * Generates a list of cases on an enum
+         *
+         * @return array An array of all defined cases of this enumeration, in order of declaration.
+         */
         public static function cases(): array {}
     }
     /**
@@ -5556,8 +5733,17 @@ namespace
      */
     class php_user_filter
     {
+        /**
+         * Name of the filter registered by stream_filter_append().
+         */
         public string $filtername;
+        /**
+         * The parameters passed to stream_filter_append() or stream_filter_prepend() for this filter.
+         */
         public mixed $params;
+        /**
+         * The stream being filtered.
+         */
         public $stream;
         /**
          * Called when applying the filter
@@ -5585,9 +5771,21 @@ namespace
      */
     final class StreamBucket
     {
+        /**
+         * A userfilter.bucket resource.
+         */
         public $bucket;
+        /**
+         * The current string in the bucket.
+         */
         public string $data;
+        /**
+         * The length of the string in the bucket. Deprecated as of PHP 8.4 in favor of StreamBucket::$dataLength.
+         */
         public int $datalen;
+        /**
+         * The length of the string in the bucket.
+         */
         public int $dataLength;
     }
     /**
@@ -5595,7 +5793,13 @@ namespace
      */
     final class Directory
     {
+        /**
+         * The directory that was opened.
+         */
         public readonly string $path;
+        /**
+         * Can be used with other directory functions such as readdir(), rewinddir() and closedir().
+         */
         public readonly mixed $handle;
         /**
          * Close directory handle

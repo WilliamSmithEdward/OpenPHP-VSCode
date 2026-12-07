@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -117,6 +118,9 @@ namespace Random
      */
     final class Randomizer
     {
+        /**
+         * The low-level source of randomness for the Random\Randomizer’s methods.
+         */
         public readonly \Random\Engine $engine;
         /**
          * Constructs a new Randomizer
@@ -204,10 +208,27 @@ namespace Random
      */
     enum IntervalBoundary
     {
+        /**
+         * A right-open interval. The lower boundary is included in the interval, the upper boundary is not.
+         */
         case ClosedOpen;
+        /**
+         * A closed interval. Both boundary values are included in the interval.
+         */
         case ClosedClosed;
+        /**
+         * A left-open interval. The upper boundary is included in the interval, the lower boundary is not.
+         */
         case OpenClosed;
+        /**
+         * An open interval. Neither boundary value is included in the interval.
+         */
         case OpenOpen;
+        /**
+         * Generates a list of cases on an enum
+         *
+         * @return array An array of all defined cases of this enumeration, in order of declaration.
+         */
         public static function cases(): array {}
     }
 }

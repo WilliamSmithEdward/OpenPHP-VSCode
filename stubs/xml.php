@@ -4,34 +4,113 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
+    /**
+     * No error. A result of xml_get_error_code().
+     */
     const XML_ERROR_NONE = 0;
+    /**
+     * The parser ran out of memory. A result of xml_get_error_code().
+     */
     const XML_ERROR_NO_MEMORY = 1;
+    /**
+     * A syntax error. A result of xml_get_error_code().
+     */
     const XML_ERROR_SYNTAX = 2;
+    /**
+     * No element was found. A result of xml_get_error_code().
+     */
     const XML_ERROR_NO_ELEMENTS = 3;
+    /**
+     * The document is not well-formed: an invalid token. A result of xml_get_error_code().
+     */
     const XML_ERROR_INVALID_TOKEN = 4;
+    /**
+     * A token was not closed. A result of xml_get_error_code().
+     */
     const XML_ERROR_UNCLOSED_TOKEN = 5;
+    /**
+     * A character is incomplete. A result of xml_get_error_code().
+     */
     const XML_ERROR_PARTIAL_CHAR = 6;
+    /**
+     * A closing tag does not match its opening tag. A result of xml_get_error_code().
+     */
     const XML_ERROR_TAG_MISMATCH = 7;
+    /**
+     * An attribute is given twice on one element. A result of xml_get_error_code().
+     */
     const XML_ERROR_DUPLICATE_ATTRIBUTE = 8;
+    /**
+     * There is text after the root element. A result of xml_get_error_code().
+     */
     const XML_ERROR_JUNK_AFTER_DOC_ELEMENT = 9;
+    /**
+     * A parameter entity is referred to where that is not allowed. A result of xml_get_error_code().
+     */
     const XML_ERROR_PARAM_ENTITY_REF = 10;
+    /**
+     * An entity is not defined. A result of xml_get_error_code().
+     */
     const XML_ERROR_UNDEFINED_ENTITY = 11;
+    /**
+     * An entity refers to itself. A result of xml_get_error_code().
+     */
     const XML_ERROR_RECURSIVE_ENTITY_REF = 12;
+    /**
+     * An entity is not properly nested in the markup around it. A result of xml_get_error_code().
+     */
     const XML_ERROR_ASYNC_ENTITY = 13;
+    /**
+     * A character reference names an invalid character number. A result of xml_get_error_code().
+     */
     const XML_ERROR_BAD_CHAR_REF = 14;
+    /**
+     * A binary entity is referred to. A result of xml_get_error_code().
+     */
     const XML_ERROR_BINARY_ENTITY_REF = 15;
+    /**
+     * An attribute refers to an external entity. A result of xml_get_error_code().
+     */
     const XML_ERROR_ATTRIBUTE_EXTERNAL_ENTITY_REF = 16;
+    /**
+     * The XML or text declaration is not at the start of its entity. A result of xml_get_error_code().
+     */
     const XML_ERROR_MISPLACED_XML_PI = 17;
+    /**
+     * The encoding is not known. A result of xml_get_error_code().
+     */
     const XML_ERROR_UNKNOWN_ENCODING = 18;
+    /**
+     * The encoding the XML declaration names is not the one of the document. A result of xml_get_error_code().
+     */
     const XML_ERROR_INCORRECT_ENCODING = 19;
+    /**
+     * A CDATA section was not closed. A result of xml_get_error_code().
+     */
     const XML_ERROR_UNCLOSED_CDATA_SECTION = 20;
+    /**
+     * An external entity reference could not be processed. A result of xml_get_error_code().
+     */
     const XML_ERROR_EXTERNAL_ENTITY_HANDLING = 21;
+    /**
+     * Whether the names of elements are folded to upper case. On by default. For xml_parser_set_option().
+     */
     const XML_OPTION_CASE_FOLDING = 1;
+    /**
+     * The encoding of the text passed to the handlers: ISO-8859-1, US-ASCII or UTF-8. For xml_parser_set_option().
+     */
     const XML_OPTION_TARGET_ENCODING = 2;
+    /**
+     * How many characters to skip at the start of a tag name. For xml_parser_set_option().
+     */
     const XML_OPTION_SKIP_TAGSTART = 3;
+    /**
+     * Whether to skip values that are white space only. For xml_parser_set_option().
+     */
     const XML_OPTION_SKIP_WHITE = 4;
     /**
      * Available as of PHP 8.4.0. When libxml2 < 2.7.0 is used (e.g. on PHP 7.x), this option is enabled by default and cannot be disabled.
