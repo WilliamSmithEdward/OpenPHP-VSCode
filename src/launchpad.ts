@@ -4,7 +4,7 @@
  */
 import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
-import { classSource, composerKeys, composerScripts, installedPackage, namespaceFor, requireProblem, type ClassKind } from './core/psr4';
+import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, type ClassKind } from './core/psr4';
 import { lowestVersion } from './core/versions';
 import type { Workspace } from './workspace';
 
@@ -269,6 +269,17 @@ async function composer(subcommand?: string, script?: string, manifest?: vscode.
 export async function namespaceOf(folder: vscode.Uri): Promise<string | undefined> {
   const manifest = await composerOf(folder);
   return manifest && namespaceFor(folder.path.slice(manifest.at.path.length), manifest.json);
+}
+
+/**
+ * The file the PSR-4 map of the nearest composer.json gives a class that a file in `folder` names, when it is
+ * not there yet. Undefined when no map holds the name or the file exists.
+ */
+export async function classFileOf(folder: vscode.Uri, fqn: string): Promise<vscode.Uri | undefined> {
+  const manifest = await composerOf(folder);
+  const relative = manifest && fileFor(fqn, manifest.json);
+  const file = relative ? vscode.Uri.joinPath(manifest.at, relative) : undefined;
+  return file && !(await exists(file)) ? file : undefined;
 }
 
 /**

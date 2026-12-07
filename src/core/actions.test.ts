@@ -97,11 +97,11 @@ describe('did you mean', () => {
   test('a name a letter or two from a class or function offers it, imported when it has to be', async () => {
     const lib = '<?php\nnamespace App\\Model; class Customer {} class Costumer {}';
     const near = await fixesAt(lib, '<?php\nnamespace App\\Model; class Order {}', '<?php\nnamespace App\\Model;\n\nnew Ordr|();\n');
-    expect(near.titles).toEqual(["Change to 'Order'"]);
+    expect(near.titles).toEqual(["Change to 'Order'", 'Create class App\\Model\\Ordr']);
     expect(near.apply("Change to 'Order'")).toBe('<?php\nnamespace App\\Model;\n\nnew Order();\n');
     const far = await fixesAt(lib, '<?php\nnamespace App;\n\nnew Custmer|();\n');
     // Nearest first: Customer is one letter away, Costumer two.
-    expect(far.titles).toEqual(["Change to 'Customer' (App\\Model\\Customer)", "Change to 'Costumer' (App\\Model\\Costumer)"]);
+    expect(far.titles).toEqual(["Change to 'Customer' (App\\Model\\Customer)", "Change to 'Costumer' (App\\Model\\Costumer)", 'Create class App\\Custmer']);
     expect(far.apply("Change to 'Customer' (App\\Model\\Customer)")).toBe('<?php\nnamespace App;\n\nuse App\\Model\\Customer;\n\nnew Customer();\n');
     // A function in another namespace is out of reach of the short name; a global one is not.
     const fn = await fixesAt('<?php\nnamespace Lib; function strlen2() {}', '<?php\nfunction str_len() {}', '<?php\nnamespace App;\n\nstrlen|2x();\n');
@@ -143,8 +143,28 @@ describe('did you mean', () => {
   });
 
   test('nothing is guessed for a short name or one far from any', async () => {
-    expect((await fixesAt('<?php\nclass Ab {}', '<?php\nnew A|c;\n')).titles).toEqual([]);
-    expect((await fixesAt('<?php\nclass Order {}', '<?php\nnew Invo|ice;\n')).titles).toEqual([]);
+    expect((await fixesAt('<?php\nclass Ab {}', '<?php\nnew A|c;\n')).titles).toEqual(['Create class Ac']);
+    expect((await fixesAt('<?php\nclass Order {}', '<?php\nnew Invo|ice;\n')).titles).toEqual(['Create class Invoice']);
+  });
+
+  test('a class no file declares can be created: an interface after implements, a trait where one is used', async () => {
+    const declared = async (src: string) => {
+      const index = new Index();
+      const doc = openDoc('file:///src/0.php', unmark(src));
+      index.set(doc.info);
+      const at = src.indexOf('|');
+      return (await actions(new Service(index), doc, { start: at, end: at }, async () => undefined)).find((action) => action.declares)?.declares;
+    };
+    expect(await declared('<?php\nnamespace App\\Http;\n\nuse App\\Model\\Invoice;\n\nnew Invo|ice;\n')).toEqual({ fqn: 'App\\Model\\Invoice', kind: 'class' });
+    expect(await declared('<?php\nnamespace App;\n\nnew Billing\\Invo|ice;\n')).toEqual({ fqn: 'App\\Billing\\Invoice', kind: 'class' });
+    expect(await declared('<?php\nnamespace App;\n\nclass A implements Pay|able {}\n')).toEqual({ fqn: 'App\\Payable', kind: 'interface' });
+    expect(await declared('<?php\nnamespace App;\n\ninterface A extends Pay|able {}\n')).toEqual({ fqn: 'App\\Payable', kind: 'interface' });
+    expect(await declared('<?php\nnamespace App;\n\nclass A extends Ba|se {}\n')).toEqual({ fqn: 'App\\Base', kind: 'class' });
+    expect(await declared('<?php\nnamespace App;\n\nclass A { use Tim|ed; }\n')).toEqual({ fqn: 'App\\Timed', kind: 'trait' });
+    // A class that is declared, a keyword that stands for one, and a name an import would bring in are not created.
+    expect(await declared('<?php\nnamespace App;\n\nclass A { function f() { return new se|lf; } }\n')).toBeUndefined();
+    expect(await declared('<?php\nnamespace App;\n\nclass A {}\nnew |A;\n')).toBeUndefined();
+    expect((await fixesAt('<?php\nnamespace Lib; class Client {}', '<?php\nnamespace App;\n\nnew Cli|ent;\n')).titles).toEqual(['Import Lib\\Client']);
   });
 });
 

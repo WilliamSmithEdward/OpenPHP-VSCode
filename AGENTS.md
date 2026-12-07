@@ -10,7 +10,9 @@ what works and what is planned. This file is what to know before editing.
   source and documentation text do not appear here.
 - **No third-party code at run time.** The lexer, parser and stubs were
   written for this project. Build and test tooling is exempt. If a runtime
-  dependency looks necessary, write the subset and say why in the code.
+  dependency looks necessary, write the subset and say why in the code. The
+  one thing that is someone else's is text: the stubs' doc comments are the
+  PHP manual's words, under CC BY 3.0, credited in README.md and in each stub.
 - **More code is a liability.** Add a mechanism once and drive it from data:
   the AST walker is generic (`children`, `walk`, `pathAt`), every name lookup
   goes through `Service.resolve`, and the launchpad tree and its commands share
@@ -80,7 +82,8 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     src/move.ts        file and folder moves in the Explorer: namespaces from composer.json, asks, edits
     assets/blade/      Blade's grammar and language configuration, written for this project
     src/test/          the integration suite (needs the VS Code host)
-    stubs/             PHP declarations for built-ins, parsed like any file;
+    stubs/             PHP declarations for built-ins, parsed like any file, with the
+                       PHP manual's description of each as its doc comment;
                        generated, never edited (npm run generate:stubs)
     scripts/           the stub generator and the pinned PHP image it runs in;
                        icon.js draws assets/openphp.png (256 px) from the activity bar mark;

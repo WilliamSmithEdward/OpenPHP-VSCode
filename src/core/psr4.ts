@@ -29,6 +29,27 @@ export function namespaceFor(folder: string, composerJson: unknown): string | un
   return [best.prefix.replace(/\\+$/, ''), ...rest.split('/')].filter((part) => part !== '').join('\\');
 }
 
+/**
+ * The file composer.json's PSR-4 maps give a class, relative to composer.json: the reverse of `namespaceFor`.
+ * The longest prefix that holds the name wins, and of several folders the first, as Composer looks there first.
+ * Returns undefined when no prefix holds the name.
+ */
+export function fileFor(fqn: string, composerJson: unknown): string | undefined {
+  let best: { prefix: string; base: string } | undefined;
+  for (const section of ['autoload', 'autoload-dev']) {
+    const map = (composerJson as Record<string, { 'psr-4'?: Record<string, string | string[]> } | undefined> | null)?.[section]?.['psr-4'];
+    for (const [written, paths] of Object.entries(map ?? {})) {
+      const prefix = written.replace(/\\+$/, '');
+      const [base] = [paths].flat();
+      if (typeof base === 'string' && (prefix === '' || fqn.startsWith(`${prefix}\\`)) && (!best || prefix.length > best.prefix.length)) {
+        best = { prefix, base: base.replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '') };
+      }
+    }
+  }
+  const rest = best && fqn.slice(best.prefix.length).replace(/^\\/, '');
+  return best && rest && /^\w+(\\\w+)*$/.test(rest) ? [best.base, ...rest.split('\\')].filter((part) => part !== '').join('/') + '.php' : undefined;
+}
+
 /** Composer's rule for a package name: lower case, `vendor/package`, with `.`, `_` and `-` between the parts. */
 // Runs of letters and digits joined by separators: the same names as Composer's own pattern, written so that no run
 // can be split two ways, which would make a long name of one character take exponential time to refuse.

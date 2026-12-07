@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- PHP's own functions, methods, classes and constants show the PHP manual's
+  description of them in hover, in completion and in signature help: what
+  each is for, what each parameter means and what is returned. The text is
+  the PHP Documentation Group's, under the Creative Commons Attribution 3.0
+  License; README.md credits it.
+- Hover and a completion's documentation list what a doc comment says of
+  each parameter, under `Parameters:`.
+- Completion names the parameters a call has yet to be given, as `name:`,
+  where an argument starts, in projects for PHP 8.0 and later.
+- Completion offers the keys of an array shape inside the brackets after an
+  array of that type.
+- A quick fix on an undefined class creates it: a class, an interface after
+  `implements` or a trait where one is used, in the file composer.json's
+  PSR-4 map gives the name.
+- **Remove and Sort Imports** in the editor's context menu sorts the `use`
+  lines and drops the unused ones, as Organize Imports does.
+
 ## 1.0.0
 
 The first release. README.md describes each feature and how it was checked.

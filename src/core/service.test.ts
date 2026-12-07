@@ -79,6 +79,49 @@ beforeEach(() => {
 });
 
 describe('completion', () => {
+  test('names the parameters a call has yet to be given, where an argument starts', () => {
+    const head = '<?php\nnamespace App\\Model;\n';
+    expect(labels(`${head}find_user(|);`)).toEqual(['id:']);
+    expect(labels(`${head}new User(|);`)).toEqual(['name:', 'manager:']);
+    // What was passed is left out: by position, and by name.
+    expect(labels(`${head}new User('Ann', |);`)).toEqual(['manager:']);
+    expect(labels(`${head}new User(manager: null, |);`)).toEqual(['name:']);
+    expect(labels(`${head}function f(User $u) { $u->rename('x', |); }`)).toEqual(['notify:']);
+    expect(labels(`${head}User::create(|);`)).toEqual(['name:']);
+    // With a word typed, the names are offered among everything else the word could be.
+    const typed = labels(`${head}new User('Ann', ma|);`);
+    expect(typed).toContain('manager:');
+    expect(typed).not.toContain('name:');
+    const { doc, at } = file('test.php', `${head}find_user(|);`);
+    expect(service.complete(doc, at)[0]).toMatchObject({ insert: 'id: ', detail: 'int $id' });
+    // PHP 7 passes no argument by name.
+    expect(service.complete(doc, at, '7.4')).toEqual([]);
+    expect(service.complete(doc, at, '8.0')).toHaveLength(1);
+  });
+
+  test('names no parameter inside an argument, after a spread, or for a call it cannot resolve', () => {
+    const head = '<?php\nnamespace App\\Model;\n';
+    expect(labels(`${head}find_user([|]);`)).toEqual([]);
+    expect(labels(`${head}find_user(1 + i|);`)).not.toContain('id:');
+    expect(labels(`${head}find_user(...$all, |);`)).toEqual([]);
+    expect(labels(`${head}nowhere(|);`)).toEqual([]);
+    // Every parameter is given already.
+    expect(labels(`${head}find_user(1, |);`)).toEqual([]);
+    // A variadic parameter takes any name, so it has none to offer.
+    expect(labels(`${head}function all(int ...$ids) {}\nall(|);`)).toEqual([]);
+  });
+
+  test('offers the keys of an array shape inside the brackets', () => {
+    const head = '<?php\nnamespace App\\Model;\n/** @return array{id: int, user: User, \'full name\'?: string} */\nfunction row(): array { return []; }\n$row = row();\n';
+    expect(labels(`${head}$row['|'];`)).toEqual(['id', 'user', 'full name']);
+    expect(labels(`${head}$row["u|"];`)).toEqual(['id', 'user', 'full name']);
+    const { doc, at } = file('test.php', `${head}$row['|'];`);
+    expect(service.complete(doc, at)[1]).toMatchObject({ label: 'user', detail: '\\App\\Model\\User' });
+    // A list's entries have no names, and an array that is no shape has no keys to give.
+    expect(labels(`${head}/** @var list{int, string} $pair */\n$pair = [];\n$pair['|'];`)).toEqual([]);
+    expect(labels(`${head}/** @var User[] $users */\n$users = [];\n$users['|'];`)).toEqual([]);
+  });
+
   test('offers what a class inherits after `function`, as its signature', () => {
     const { doc, at } = file('Kid.php', `<?php
 namespace App\\Kid;
@@ -1174,5 +1217,22 @@ class Square implements Shape {
     // A method with words of its own keeps them; one with none, and nothing above it, has none.
     expect(signature(`${shape}(new Square)->side(|);`)!.docs).toEqual({ summary: 'One side.', notes: undefined, deprecated: undefined });
     expect(signature(`${shape}(new Square)->corners(|);`)!.docs).toEqual({ summary: undefined, notes: undefined, deprecated: undefined });
+  });
+
+  test("PHP's own functions, methods, classes and constants carry the manual's words", () => {
+    const docs = (marked: string) => {
+      const { doc, at } = file('test.php', marked);
+      return service.hover(doc, at)?.docs;
+    };
+    const fn = docs('<?php str_rep|lace("a", "b", "c");')!;
+    expect(fn.summary).toBe('Replace all occurrences of the search string with the replacement string');
+    expect(fn.notes?.params?.$search).toMatch(/^The value being searched for/);
+    expect(fn.notes?.returns).toBe('This function returns a string or an array with the replaced values.');
+    expect(docs('<?php (new DateTime)->mod|ify("+1 day");')?.summary).toBe('Alters the timestamp');
+    expect(docs('<?php new Date|Time;')?.summary).toBe('Representation of date and time.');
+    expect(docs('<?php echo JSON_ERROR_DE|PTH;')?.summary).toBe('The maximum stack depth has been exceeded.');
+    // The words change no type: a tag repeats the declared one.
+    expect(typeAt('<?php $out = str_replace("a", "b", "c"); $o|ut;')).toBe('array|string');
+    expect(typeAt('<?php $at = (new DateTime)->modify("+1 day"); $a|t;')).toBe('DateTime');
   });
 });

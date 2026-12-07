@@ -67,6 +67,7 @@
   "commands.openSettings.title": "Open Settings",
   "commands.showLog.title": "Show Log",
   "commands.copyQualifiedName.title": "Copy Fully Qualified Name",
+  "commands.organizeImports.title": "Remove and Sort Imports",
   "commands.showDependencies.title": "Show Dependencies",
   "commands.showDependants.title": "Show Dependants",
   "commands.profileFile.title": "Profile Current File",

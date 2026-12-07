@@ -2,6 +2,8 @@
 
 // Declarations of PHP's `tokenizer` extension, generated from PHP 8.5.13 by scripts/generate-stubs.php.
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
+// The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
+// Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
 
 namespace
 {
@@ -158,20 +160,75 @@ namespace
     const T_AMPERSAND_NOT_FOLLOWED_BY_VAR_OR_VARARG = 410;
     const T_BAD_CHARACTER = 411;
     const T_DOUBLE_COLON = 402;
+    /**
+     * Recognises the ability to use reserved words in specific contexts.
+     */
     const TOKEN_PARSE = 1;
+    /**
+     * Split given source into PHP tokens
+     *
+     * @param string $code The PHP source to parse.
+     * @param int $flags Valid flags:
+     * @return array An array of token identifiers. Each individual token identifier is either a single character (i.e.: ;, ., >, !, etc...), or a three element array containing the token index in element 0, the string content of the original token in element 1 and the line number in element 2.
+     */
     function token_get_all(string $code, int $flags = 0): array {}
+    /**
+     * Get the symbolic name of a given PHP token
+     *
+     * @param int $id The token value.
+     * @return string The symbolic name of the given $id.
+     */
     function token_name(int $id): string {}
+    /**
+     * This class provides an alternative to token_get_all(). While the function returns tokens either as a single-character string, or an array with a token ID, token text and line number, PhpToken::tokenize() normalizes all tokens into PhpToken objects, which makes code operating on tokens more memory efficient and readable.
+     */
     class PhpToken implements \Stringable
     {
         public int $id;
         public string $text;
         public int $line;
         public int $pos;
+        /**
+         * Splits given source into PHP tokens, represented by PhpToken objects.
+         *
+         * @param string $code The PHP source to parse.
+         * @param int $flags Valid flags:
+         * @return array An array of PHP tokens represented by instances of PhpToken or its descendants. This method returns static[] so that PhpToken can be seamlessly extended.
+         */
         public static function tokenize(string $code, int $flags = 0): array {}
+        /**
+         * Returns a new PhpToken object
+         *
+         * @param int $id One of the T_* constants (see ), or an ASCII codepoint representing a single-char token.
+         * @param string $text The textual content of the token.
+         * @param int $line The starting line number (1-based) of the token.
+         * @param int $pos The starting position (0-based) in the tokenized string (the number of bytes).
+         */
         final public function __construct(int $id, string $text, int $line = -1, int $pos = -1) {}
+        /**
+         * Tells whether the token is of given kind.
+         *
+         * @param mixed $kind Either a single value to match the token's id or textual content, or an array thereof.
+         * @return bool A boolean value whether the token is of given kind.
+         */
         public function is($kind): bool {}
+        /**
+         * Tells whether the token would be ignored by the PHP parser.
+         *
+         * @return bool A boolean value whether the token would be ignored by the PHP parser (such as whitespace or comments).
+         */
         public function isIgnorable(): bool {}
+        /**
+         * Returns the name of the token.
+         *
+         * @return ?string An ASCII character for single-char tokens, or one of T_* constant names for known tokens (see ), or null for unknown tokens.
+         */
         public function getTokenName(): ?string {}
+        /**
+         * Returns the textual content of the token.
+         *
+         * @return string A textual content of the token.
+         */
         public function __toString(): string {}
     }
 }

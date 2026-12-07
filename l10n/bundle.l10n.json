@@ -134,6 +134,7 @@
   "PHP's built-in web server is starting on {0}, each request debugged.": "PHP's built-in web server is starting on {0}, each request debugged.",
   "PHP's built-in web server is starting on {0}.": "PHP's built-in web server is starting on {0}.",
   "Packages to require, each as vendor/package or vendor/package:^1.0, and any flags such as --dev": "Packages to require, each as vendor/package or vendor/package:^1.0, and any flags such as --dev",
+  "Parameters:": "Parameters:",
   "Paste with imports": "Paste with imports",
   "Paused on {0}": "Paused on {0}",
   "Port {0} is in use, so Xdebug cannot reach OpenPHP. Stop the other debug session or set \"port\" in the launch configuration.": "Port {0} is in use, so Xdebug cannot reach OpenPHP. Stop the other debug session or set \"port\" in the launch configuration.",

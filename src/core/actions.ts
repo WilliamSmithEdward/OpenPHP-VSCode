@@ -24,6 +24,8 @@ export interface Action {
   created?: { name: string; text: string };
   /** A guess at what was meant: offered only where the problem it fixes is reported. */
   guess?: boolean;
+  /** A class to write in a file of its own, where composer.json's PSR-4 map puts it; the editor works out where, and offers nothing when no map does. */
+  declares?: { fqn: string; kind: 'class' | 'interface' | 'trait' };
 }
 
 /** How many single-letter edits, a swap of two neighbours counting as one, turn one name into the other, ignoring case. */
@@ -1405,6 +1407,16 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
       });
       out.push({ title: `Import ${sure.length} missing classes`, edits, fixes: 'undefined-class' });
     }
+  }
+  // A class no file declares, and that no import would bring in, can be written: an interface after `implements`,
+  // a trait where a class uses one, and a class anywhere else. It is offered only where the name is reported missing.
+  const above = path[path.length - 2];
+  if (node.kind === 'Name' && node.as === 'class' && above?.kind !== 'UseItem' && !/^\\?(self|static|parent)$/i.test(node.name)
+    && !service.resolve(doc, path) && !out.some((action) => action.title.startsWith('Import '))) {
+    const fqn = resolveName(contextAt(doc.info, node.start), node.name, 'class');
+    const kind = above?.kind === 'TraitUse' ? 'trait'
+      : above?.kind === 'Class' && (above.implements.includes(node) || (above.classKind === 'interface' && above.extends.includes(node))) ? 'interface' : 'class';
+    out.push({ title: `Create ${kind} ${fqn}`, edits: [], fixes: 'undefined-class', guess: true, declares: { fqn, kind } });
   }
 
   // A function no file declares: the functions a letter or two from it that the name would reach, in its

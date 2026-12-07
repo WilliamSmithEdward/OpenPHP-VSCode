@@ -11,6 +11,7 @@ import { dumped, foldLiteral, foldText } from './fold';
 import { lex } from './lexer';
 import { parse } from './parser';
 import { parseDoc, splitTop, type DocNotes } from './phpdoc';
+import { versionNumber } from './versions';
 import { analyze, contextAt, importEdit, resolveName, resolveType, tableOf, type FileInfo, type NameContext, type NameKind, type Sym, type SymKind } from './symbols';
 
 export interface Doc {
@@ -283,6 +284,18 @@ function classParts(type: string | undefined): string[] {
 }
 
 /**
+ * The entries of an array shape, `array{id: int, user: User}`, or undefined for a type that is not one. Entries are
+ * `name: Type`, `'quoted key': Type`, `name?: Type` when it may be missing, or a bare `Type` keyed 0, 1, ...
+ */
+function shapeEntries(part: string): { name: string; type: string; named: boolean }[] | undefined {
+  const shape = /^\??(?:array|list)\{(.*)\}$/s.exec(part);
+  return shape ? splitTop(shape[1], ',').map((entry, n) => {
+    const named = /^(?:'([^']*)'|"([^"]*)"|([\w-]+))\s*\??\s*:\s*(.+)$/s.exec(entry);
+    return named ? { name: named[1] ?? named[2] ?? named[3], type: named[4].trim(), named: true } : { name: String(n), type: entry, named: false };
+  }) : undefined;
+}
+
+/**
  * The type of one element of an array or iterable type. In an array shape, `array{id: int, user: User}`, `key`
  * picks its entry; without a key any entry's type will do, and a key the shape lacks has none.
  */
@@ -291,13 +304,8 @@ function elementOf(type: string | undefined, key?: string): string | undefined {
     if (part.endsWith('[]')) {
       return part.slice(0, -2);
     }
-    const shape = /^\??(?:array|list)\{(.*)\}$/s.exec(part);
-    if (shape) {
-      // Entries are `name: Type`, `'quoted key': Type`, `name?: Type` when it may be missing, or a bare `Type` keyed 0, 1, ...
-      const entries = splitTop(shape[1], ',').map((entry, n) => {
-        const named = /^(?:'([^']*)'|"([^"]*)"|([\w-]+))\s*\??\s*:\s*(.+)$/s.exec(entry);
-        return named ? { name: named[1] ?? named[2] ?? named[3], type: named[4].trim() } : { name: String(n), type: entry };
-      });
+    const entries = shapeEntries(part);
+    if (entries) {
       return key === undefined ? union(...entries.map((entry) => entry.type)) : entries.find((entry) => entry.name === key)?.type;
     }
     const generic = /<(.*)>$/.exec(part);
@@ -1715,7 +1723,8 @@ export class Service {
     return out;
   }
 
-  complete(doc: Doc, offset: number): Completion[] {
+  /** What may be typed at `offset`. `phpVersion` is the version the project is for, when known: before 8.0 no argument is passed by name. */
+  complete(doc: Doc, offset: number, phpVersion?: string): Completion[] {
     const before = doc.src.slice(Math.max(0, offset - 200), offset);
     const scope = this.scopeAt(doc, offset);
     const item = (sym: Sym, extra: Partial<Completion> = {}): Completion => ({
@@ -1749,6 +1758,15 @@ export class Service {
         const names = this.eventsOf(scope).filter((event) => event.at <= offset && event.name !== '$this').map((event) => event.name.slice(1));
         return [...new Set(names)].map((label) => ({ label, kind: 'variable' as const }));
       }
+      // Inside the brackets after an array whose type is a shape, the keys the shape names.
+      const indexed = path[path.length - 2];
+      if (literal?.kind === 'Literal' && literal.type === 'string' && !literal.parts && literal.start < offset && indexed?.kind === 'Index' && indexed.index === literal) {
+        const keys = new Map(splitTop(this.typeOf(doc, indexed.object) ?? '', '|').flatMap((part) => shapeEntries(part) ?? [])
+          .filter((entry) => entry.named).map((entry) => [entry.name, entry.type]));
+        if (keys.size > 0) {
+          return [...keys].map(([label, detail]) => ({ label, kind: 'property' as const, detail }));
+        }
+      }
     }
     const word = /[A-Za-z_\\][\w\\]*$/.exec(before)?.[0];
     const prior = before.slice(0, before.length - (word?.length ?? 0));
@@ -1766,15 +1784,20 @@ export class Service {
       return this.overridable(doc, offset, word ?? '', item);
     }
     // After these keywords a new name is being chosen, so there is nothing to suggest.
-    if (!word || /\b(function|class|interface|trait|enum|namespace|const|as)\s+$/i.test(prior)) {
+    if (/\b(function|class|interface|trait|enum|namespace|const|as)\s+$/i.test(prior)) {
       return [];
+    }
+    // Where an argument starts, the parameters the call has yet to be given, to pass by name.
+    const parameters = phpVersion && versionNumber(phpVersion) < 800 ? [] : this.namedArguments(doc, offset - (word?.length ?? 0));
+    if (!word) {
+      return parameters;
     }
     const classOnly = /\b(new|extends|implements|instanceof|use|catch\s*\()\s*$/i.test(prior);
     const qualified = word.includes('\\');
     const needle = word.replace(/^\\/, '').toLowerCase();
     const { context } = scope;
-    const out: Completion[] = [];
-    const collect = (table: NameKind, make: (sym: Sym) => Completion): void => {
+    const out: Completion[] = qualified ? [] : parameters.filter((parameter) => fuzzy(parameter.label, needle));
+    const collect =(table: NameKind, make: (sym: Sym) => Completion): void => {
       let count = 0;
       this.index.each(table, (sym) => {
         if (qualified ? sym.fqn.toLowerCase().startsWith(needle) : fuzzy(sym.name, needle)) {
@@ -1803,6 +1826,32 @@ export class Service {
       }
     }
     return out;
+  }
+
+  /**
+   * The parameters a call may still be given by name, as `name:`, when `at` is where one of its arguments starts.
+   * Left out are those passed already, by position or by name, and a variadic one, which takes any name. A call
+   * that spreads an argument, or whose function is not known, has none.
+   */
+  private namedArguments(doc: Doc, at: number): Completion[] {
+    if (!/[(,]\s*$/.test(doc.src.slice(Math.max(0, at - 200), at))) {
+      return [];
+    }
+    const path = pathAt(doc.program, at);
+    const depth = path.findLastIndex((node) => (node.kind === 'Call' || node.kind === 'New') && node.argsStart !== undefined && node.argsStart < at
+      && !(at >= node.end && doc.src[node.end - 1] === ')'));
+    const call = path[depth];
+    const inner = path[depth + 1];
+    // Directly in the parentheses, or at the start of an argument already there; not inside one.
+    if ((call?.kind !== 'Call' && call?.kind !== 'New') || (inner && (inner.kind !== 'Arg' || inner.start !== at || inner.name)) || call.args.some((arg) => arg.spread)) {
+      return [];
+    }
+    const sym = this.callee(doc, path.slice(0, depth + 1));
+    const before = call.args.filter((arg) => arg.start < at);
+    const given = new Set(call.args.flatMap((arg) => (arg.name ? [arg.name.name] : [])));
+    return (sym?.params ?? []).slice(before.filter((arg) => !arg.name).length)
+      .filter((param) => !param.variadic && !given.has(param.name.slice(1)))
+      .map((param) => ({ label: `${param.name.slice(1)}:`, insert: `${param.name.slice(1)}: `, kind: 'variable' as const, detail: paramLabel(param) }));
   }
 
   /** Classes that `@throws` can name: those whose hierarchy reaches Throwable, as they are written here. */
