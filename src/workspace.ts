@@ -11,6 +11,8 @@ import { mayMention, wordFilter } from './core/words';
 import { archives, PHAR, pharUri } from './phar';
 
 const BATCH = 24;
+/** How long creation must be quiet before new folders are searched, so a copy or an install is searched once, whole. */
+const NEW_FOLDER_SETTLE_MS = 1000;
 const decoder = new TextDecoder();
 const lineStarts = new WeakMap<Doc, number[]>();
 
@@ -75,7 +77,48 @@ export class Workspace implements vscode.Disposable {
         void this.indexArchive(archive, this.maxFileSize(archive)).catch(() => undefined).then(() => this.changed.fire());
       }
     };
+    // On Linux the watcher can miss a file written into a folder made a moment before, so a new folder is
+    // searched for what it holds once creation has settled. A file found both ways is read twice, to no harm.
+    const created = new Set<string>();
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const searchNewFolders = async (): Promise<void> => {
+      const uris = new Set(created);
+      created.clear();
+      // A folder inside another new one is searched with it.
+      const within = (uri: string): boolean => {
+        for (let slash = uri.lastIndexOf('/'); slash > 0; slash = uri.lastIndexOf('/', slash - 1)) {
+          if (uris.has(uri.slice(0, slash))) {
+            return true;
+          }
+        }
+        return false;
+      };
+      for (const uri of [...uris].filter((text) => !within(text)).map((text) => vscode.Uri.parse(text))) {
+        const stat = await Promise.resolve(vscode.workspace.fs.stat(uri)).catch(() => undefined);
+        if (stat && stat.type & vscode.FileType.Directory) {
+          const maxSize = this.maxFileSize(uri);
+          const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.php'), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
+          for (let i = 0; i < files.length; i += BATCH) {
+            await Promise.all(files.slice(i, i + BATCH).map((file) => this.indexFile(file, maxSize)));
+          }
+          for (const archive of await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.phar'), this.excludeGlob())) {
+            await this.indexArchive(archive, maxSize).catch(() => undefined);
+          }
+        }
+      }
+      this.changed.fire();
+    };
+    const anyWatcher = vscode.workspace.createFileSystemWatcher('**', false, true, true);
     this.disposables.push(
+      anyWatcher,
+      anyWatcher.onDidCreate((uri) => {
+        if (!/\.(php|phar)$/i.test(uri.path) && !this.excluded(uri)) {
+          created.add(uri.toString());
+          clearTimeout(settle);
+          settle = setTimeout(() => void searchNewFolders().catch((error) => this.log.debug(`New folders not searched: ${String(error)}`)), NEW_FOLDER_SETTLE_MS);
+        }
+      }),
+      { dispose: () => clearTimeout(settle) },
       pharWatcher,
       pharWatcher.onDidCreate(archiveChanged),
       pharWatcher.onDidChange(archiveChanged),
@@ -126,6 +169,12 @@ export class Workspace implements vscode.Disposable {
 
   private maxFileSize(scope?: vscode.Uri): number {
     return vscode.workspace.getConfiguration('openphp.index', scope).get<number>('maxFileSize', 1_000_000);
+  }
+
+  /** The `openphp.index.exclude` setting as one glob for a file search. */
+  private excludeGlob(): string | null {
+    const exclude = vscode.workspace.getConfiguration('openphp.index').get<string[]>('exclude', []);
+    return exclude.length > 0 ? `{${exclude.join(',')}}` : null;
   }
 
   /** Whether the `openphp.index.exclude` setting leaves a workspace file out. */
@@ -271,18 +320,16 @@ export class Workspace implements vscode.Disposable {
           this.forget(key);
         }
       }
-      const config = vscode.workspace.getConfiguration('openphp.index');
-      const exclude = config.get<string[]>('exclude', []);
       const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
       stubs.forEach((uri) => this.stubs.add(uri.toString()));
-      const files = await vscode.workspace.findFiles('**/*.php', exclude.length > 0 ? `{${exclude.join(',')}}` : null);
+      const files = await vscode.workspace.findFiles('**/*.php', this.excludeGlob());
       const pending = [...stubs, ...files.filter((uri) => !this.open.has(uri.toString()))];
       const maxSize = this.maxFileSize();
       for (let i = 0; i < pending.length; i += BATCH) {
         await Promise.all(pending.slice(i, i + BATCH).map((uri) => this.indexFile(uri, maxSize)));
       }
       // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
-      for (const archive of await vscode.workspace.findFiles('**/*.phar', exclude.length > 0 ? `{${exclude.join(',')}}` : null)) {
+      for (const archive of await vscode.workspace.findFiles('**/*.phar', this.excludeGlob())) {
         await this.indexArchive(archive, maxSize);
       }
       this.indexing = false;
