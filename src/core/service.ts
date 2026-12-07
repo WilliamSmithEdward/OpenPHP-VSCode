@@ -23,6 +23,31 @@ export interface Doc {
   info: FileInfo;
 }
 
+/** Files that need function/method bodies parsed during indexing (hooks, routes, bindings, gates, events, migrations, facades, CodeIgniter loads). */
+const NEEDS_BODIES = /_action|_filter|Route|generateUrl|app\b|App::|resolve\(|getFacadeAccessor|Gate::|authorize|->\s*dispatch\s*\(|Schema::|->load->|\bcasts\s*\(/i;
+
+function populateByStart(syms: Sym[], byStart: Map<number, Sym>): void {
+  for (const sym of syms) {
+    if (!byStart.has(sym.nameStart)) {
+      byStart.set(sym.nameStart, sym);
+    }
+    if (sym.members) {
+      populateByStart(sym.members, byStart);
+    }
+  }
+}
+
+/**
+ * Indexes a closed file without retaining its syntax tree. When the file contains none of the constructs that
+ * require inspecting function/method bodies during indexing, it uses the parser's fast outline mode.
+ */
+export function indexDoc(uri: string, src: string): FileInfo {
+  const blade = /\.blade\.php$/i.test(uri);
+  const code = blade ? bladeCode(src) : src;
+  const { program } = parse(code, blade, !NEEDS_BODIES.test(code));
+  return analyze(uri, program, code, true);
+}
+
 /**
  * A file parsed and analyzed. A Blade template is read through its PHP (`bladeCode`), which keeps every offset.
  * When `existingInfo` was already analyzed from the same source text (same length and non-empty contexts),
@@ -34,8 +59,15 @@ export function openDoc(uri: string, src: string, existingInfo?: FileInfo): Doc 
   const { program, errors: found } = parse(code, blade);
   // A template's statements end where the next piece of Blade starts, and its last one ends with the template.
   const errors = blade ? found.filter((error) => error.message !== "Expected ';'" || code.slice(error.start).trim() !== '') : found;
-  const info = existingInfo && existingInfo.length === code.length && existingInfo.contexts.length > 0
-    ? existingInfo : analyze(uri, program, code);
+  let info: FileInfo;
+  if (existingInfo && existingInfo.length === code.length && existingInfo.contexts.length > 0) {
+    if (existingInfo.byStart.size === 0 && existingInfo.symbols.length > 0) {
+      populateByStart(existingInfo.symbols, existingInfo.byStart);
+    }
+    info = existingInfo;
+  } else {
+    info = analyze(uri, program, code);
+  }
   return { uri, src: code, program, errors, info };
 }
 

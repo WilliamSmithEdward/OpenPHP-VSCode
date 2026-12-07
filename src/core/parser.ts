@@ -86,10 +86,14 @@ export interface ParseResult {
   errors: ast.SyntaxError[];
 }
 
-/** Parses a file, or, with `inPhp`, code that is PHP from its first character, as a Blade template's is. */
-export function parse(src: string, inPhp = false): ParseResult {
+/**
+ * Parses a file, or, with `inPhp`, code that is PHP from its first character, as a Blade template's is.
+ * With `outline`, function, method and property-hook bodies are skipped as balanced `{ ... }` blocks so
+ * workspace indexing avoids building ASTs it immediately discards.
+ */
+export function parse(src: string, inPhp = false, outline = false): ParseResult {
   const tokens = lex(src, 0, src.length, inPhp);
-  const parser = new Parser(src, tokens);
+  const parser = new Parser(src, tokens, outline);
   try {
     return { program: parser.program(), errors: parser.errors };
   } catch (error) {
@@ -148,7 +152,7 @@ class Parser {
     }
   }
 
-  constructor(private readonly src: string, private readonly tokens: Token[]) {}
+  constructor(private readonly src: string, private readonly tokens: Token[], private readonly outline = false) {}
 
   // Token access ------------------------------------------------------------
 
@@ -272,6 +276,23 @@ class Parser {
     const body = this.statements(() => this.is('}'), top);
     this.expect('}');
     return body;
+  }
+
+  /** Skips a balanced `{ ... }` block in outline mode without allocating statement or expression nodes. */
+  private skipBlock(): ast.Stmt[] {
+    this.expect('{');
+    let depth = 1;
+    while (!this.eof && depth > 0) {
+      const t = this.tokens[this.i++];
+      if (t.kind === 'op') {
+        if (t.text === '{') {
+          depth++;
+        } else if (t.text === '}') {
+          depth--;
+        }
+      }
+    }
+    return [];
   }
 
   /** A statement body, in braces or in the `: ... endwhile;` form. */
@@ -932,7 +953,7 @@ class Parser {
     const returnType = this.eat(':') ? this.type() : undefined;
     let body: ast.Stmt[] | undefined;
     if (this.is('{')) {
-      body = this.block();
+      body = this.outline ? this.skipBlock() : this.block();
     } else if (method) {
       this.semi();
     } else {
@@ -1136,7 +1157,7 @@ class Parser {
         expr = this.expr();
         this.semi();
       } else if (this.is('{')) {
-        body = this.block();
+        body = this.outline ? this.skipBlock() : this.block();
       } else {
         this.semi();
       }

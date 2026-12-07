@@ -28,6 +28,14 @@ const second = (hash: number): number => (hash >>> 16) | (hash << 16);
 const third = (hash: number, other: number): number => Math.imul(hash ^ (other >>> 5), FNV_PRIME);
 
 export function wordFilter(src: string): Uint32Array {
+  return wordFilterAndLines(src, false).words;
+}
+
+/**
+ * Computes a file's word Bloom filter and line-start offsets in a single pass over `src`,
+ * halving string scans during workspace indexing.
+ */
+export function wordFilterAndLines(src: string, collectLines = true): { words: Uint32Array; lines: Int32Array } {
   let size = 256;
   const target = src.length * 2;
   while (size < target) {
@@ -35,10 +43,15 @@ export function wordFilter(src: string): Uint32Array {
   }
   const bits = new Uint32Array(size >>> 5);
   const mask = size - 1;
+  const starts: number[] = collectLines ? [0] : [];
   let hash = FNV_OFFSET;
   let inWord = false;
   for (let i = 0; i <= src.length; i++) {
-    const code = i < src.length ? wordCode(src.charCodeAt(i), inWord) : 0;
+    const ch = i < src.length ? src.charCodeAt(i) : 0;
+    if (collectLines && ch === 10) {
+      starts.push(i + 1);
+    }
+    const code = ch !== 0 ? wordCode(ch, inWord) : 0;
     if (code !== 0) {
       hash = Math.imul(hash ^ code, FNV_PRIME);
       inWord = true;
@@ -52,7 +65,7 @@ export function wordFilter(src: string): Uint32Array {
       inWord = false;
     }
   }
-  return bits;
+  return { words: bits, lines: Int32Array.from(starts) };
 }
 
 /** The three hash positions a word probes in a filter, computed once per searched word. */

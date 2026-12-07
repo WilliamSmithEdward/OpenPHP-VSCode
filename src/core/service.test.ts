@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { Index } from './index';
-import { manualPage, openDoc, Service, type Doc } from './service';
+import { indexDoc, manualPage, openDoc, Service, type Doc } from './service';
 import { fieldNames, readIdeJson } from './idejson';
 
 const USER = `<?php
@@ -1335,5 +1335,30 @@ class Square implements Shape {
     expect(service.complete(doc, at).find((item) => item.label === 'isset')).toMatchObject({ kind: 'function', detail: 'bool isset(mixed $var, mixed ...$vars)' });
     const echo = file('test.php', '<?php ech|');
     expect(service.complete(echo.doc, echo.at).filter((item) => item.label === 'echo')).toEqual([{ label: 'echo', kind: 'keyword' }]);
+  });
+
+  test('indexDoc produces the same declarations and keys as openDoc and lazily fills byStart', () => {
+    const zoo = readFileSync(join(__dirname, '../../fixtures/workspace/src/Syntax/Zoo.php'), 'utf8');
+    const indexedZoo = indexDoc('file:///Zoo.php', zoo);
+    const fullZoo = openDoc('file:///Zoo.php', zoo).info;
+    expect(indexedZoo.symbols).toEqual(fullZoo.symbols);
+    expect(indexedZoo.keys).toEqual(fullZoo.keys);
+    expect(indexedZoo.byStart.size).toBe(0);
+
+    // Reusing an indexed FileInfo in openDoc lazily populates byStart.
+    const reopened = openDoc('file:///Zoo.php', zoo, indexedZoo);
+    expect(reopened.info.byStart.size).toBe(fullZoo.byStart.size);
+
+    // A file that mentions framework hooks/casts still parses bodies so keys and casts match.
+    const framework = `<?php
+namespace App\\Models;
+class Order {
+    protected function casts(): array { return ['total' => 'int']; }
+    public function boot(): void { do_action('order_saved', $this); }
+}`;
+    const indexedFw = indexDoc('file:///Order.php', framework);
+    const fullFw = openDoc('file:///Order.php', framework).info;
+    expect(indexedFw.symbols).toEqual(fullFw.symbols);
+    expect(indexedFw.keys).toEqual(fullFw.keys);
   });
 });

@@ -119,6 +119,30 @@ export class Index {
     });
   }
 
+  /** Clears derived cross-file caches without allocating fresh maps/objects when already empty. */
+  private resetCaches(): void {
+    if (this.memberCache.size > 0) {
+      this.memberCache.clear();
+    }
+    if (this.lineages.size > 0) {
+      this.lineages.clear();
+    }
+    this.roots = undefined;
+    this.magento = undefined;
+    if (this.generatedClasses.size > 0) {
+      this.generatedClasses.clear();
+    }
+    this.children = undefined;
+    this.methodsByName = undefined;
+    this.searchIndex = undefined;
+    if (this.byInitial.class || this.byInitial.function || this.byInitial.const) {
+      this.byInitial = {};
+    }
+    if (this.byRoot.class || this.byRoot.function || this.byRoot.const) {
+      this.byRoot = {};
+    }
+  }
+
   /** Adds a file, or replaces what the index held for it. Returns true when declarations changed, false on a body-only edit. */
   set(info: FileInfo): boolean {
     const previous = this.files.get(info.uri);
@@ -144,16 +168,7 @@ export class Index {
       return false;
     }
     this.delete(info.uri);
-    this.memberCache.clear();
-    this.lineages = new Map();
-    this.roots = undefined;
-    this.magento = undefined;
-    this.generatedClasses = new Map();
-    this.children = undefined;
-    this.methodsByName = undefined;
-    this.searchIndex = undefined;
-    this.byInitial = {};
-    this.byRoot = {};
+    this.resetCaches();
     this.files.set(info.uri, info);
     for (const use of info.keys) {
       const key = `${use.kind}:${use.name}`;
@@ -228,16 +243,7 @@ export class Index {
       return;
     }
     this.files.delete(uri);
-    this.memberCache.clear();
-    this.lineages = new Map();
-    this.roots = undefined;
-    this.magento = undefined;
-    this.generatedClasses = new Map();
-    this.children = undefined;
-    this.methodsByName = undefined;
-    this.searchIndex = undefined;
-    this.byInitial = {};
-    this.byRoot = {};
+    this.resetCaches();
     for (const key of new Set(info.keys.map((use) => `${use.kind}:${use.name}`))) {
       const rest = this.keyTable.get(key)?.filter((other) => other.uri !== uri);
       if (rest?.length) {

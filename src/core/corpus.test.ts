@@ -9,7 +9,7 @@ import { check } from './checks';
 import { compile } from './compile';
 import { Index } from './index';
 import { magentoXml } from './magento';
-import { openDoc, Service } from './service';
+import { indexDoc, openDoc, Service } from './service';
 import type { Sym } from './symbols';
 
 const root = process.env.CORPUS ? resolve(process.env.CORPUS) : '';
@@ -41,21 +41,13 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
   const isStub = (uri: string): boolean => uri.startsWith('file:///stubs/');
   const uriOf = (file: string): string => `file:///w/${file}`;
 
-  // Pass one: parse and index everything, as the workspace does on start.
-  const parseTimes: { file: string; ms: number; kb: number }[] = [];
-  const syntax: { file: string; line: number; message: string }[] = [];
+  // Pass one: outline-index everything, as the workspace does on start.
   let bytes = 0;
   const indexStart = performance.now();
   for (const file of files) {
     const src = readFileSync(join(root, file), 'utf8');
     bytes += src.length;
-    const start = performance.now();
-    const doc = openDoc(uriOf(file), src);
-    parseTimes.push({ file, ms: performance.now() - start, kb: Math.round(src.length / 1024) });
-    for (const error of doc.errors.slice(0, 3)) {
-      syntax.push({ file, line: src.slice(0, error.start).split('\n').length, message: error.message });
-    }
-    index.set(doc.info);
+    index.set(indexDoc(uriOf(file), src));
   }
   // Magento's di.xml and extension_attributes.xml files, as the workspace reads them.
   let virtual = 0;
@@ -93,6 +85,8 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
     byCode.set(code, entry);
   };
   const undefinedNames: string[] = [];
+  const parseTimes: { file: string; ms: number; kb: number }[] = [];
+  const syntax: { file: string; line: number; message: string }[] = [];
   const checkTimes: { file: string; ms: number; kb: number }[] = [];
   const hoverTimes: number[] = [];
   const completeTimes: number[] = [];
@@ -102,8 +96,13 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
   let hoversAnswered = 0;
   for (const [n, file] of files.entries()) {
     const src = readFileSync(join(root, file), 'utf8');
+    const parseStart = performance.now();
     const doc = openDoc(uriOf(file), src);
+    parseTimes.push({ file, ms: performance.now() - parseStart, kb: Math.round(src.length / 1024) });
     const lineOf = (offset: number): number => src.slice(0, offset).split('\n').length;
+    for (const error of doc.errors.slice(0, 3)) {
+      syntax.push({ file, line: lineOf(error.start), message: error.message });
+    }
     const start = performance.now();
     try {
       for (const problem of check(service, doc, { undefinedNames: true, builtin: isStub })) {

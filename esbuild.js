@@ -67,7 +67,7 @@ async function buildStubsCache() {
 
 async function main() {
   const context = await esbuild.context({
-    entryPoints: ['src/extension.ts', ...(production ? [] : ['src/test/integration.test.ts'])],
+    entryPoints: ['src/extension.ts', 'src/index-worker.ts', ...(production ? [] : ['src/test/integration.test.ts'])],
     bundle: true,
     format: 'cjs',
     platform: 'node',

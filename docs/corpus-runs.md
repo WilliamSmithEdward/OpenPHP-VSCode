@@ -500,3 +500,30 @@ No file made the engine throw, and no file had a syntax error.
   4 unused imports, 2 too-few-arguments (in `.phpstorm.meta.php` placeholder
   calls), 2 unused variables (in test fixtures), 1 undefined method (in a test
   fixture), and 2,482 deprecated hints.
+
+## Cold indexing optimization (Moodle & Shopware 6)
+
+To cut cold workspace index time on very large codebases (10,000–56,000+ files):
+
+1. **Outline parse mode (`parse(..., outline = true)` / `indexDoc`):** skips
+   balanced `{ ... }` function, method, and property-hook bodies during
+   background indexing unless the file mentions framework hooks, container
+   calls, routes, `casts()`, `getFacadeAccessor()`, `Schema::`, or `->load->`.
+2. **Parallel cold indexing (`src/index-worker.ts` -> `out/index-worker.js`):**
+   fans out uncached local files (>= 250) across up to 4 `node:worker_threads`
+   workers with automatic fallback to the in-process pool.
+3. **Single-pass `wordFilterAndLines` and single-open I/O:** computes the
+   3-probe word Bloom filter and line-start offsets in one scan over `src`, and
+   reads local files through a single `open()` -> `fh.stat()` + `fh.readFile()`
+   handle.
+4. **Lean closed-file `FileInfo` and `Index.resetCaches()`:** omits eager
+   `byStart` maps on closed/cached/stub files (populated lazily on `openDoc`)
+   and avoids allocating fresh empty cache maps during bulk `Index.set()`.
+
+Measured on the same desktop (Windows 11, Node 24) against the Shopware 6 and
+Moodle clones:
+
+| Project    | Files  | Single-thread baseline | 1 worker (outline + single-open) | 4 workers (`index-worker.js`) | Speedup | Heap after index |
+| ---------- | -----: | ---------------------: | -------------------------------: | ----------------------------: | ------: | ---------------: |
+| Shopware 6 | 12,986 |                 6.60 s |                           2.49 s |                    **1.31 s** |    5.0x | 197 MB -> 193 MB |
+| Moodle     | 56,356 |                26.46 s |                          11.56 s |                    **5.78 s** |    4.6x | 952 MB -> 926 MB |

@@ -43,6 +43,7 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
     vscode.Uri.joinPath(context.extensionUri, 'out', 'stubs.json'),
     context.storageUri,
     version,
+    vscode.Uri.joinPath(context.extensionUri, 'out', 'index-worker.js').fsPath,
   );
   const testing = registerTesting(workspace);
   const todos = registerTodos();

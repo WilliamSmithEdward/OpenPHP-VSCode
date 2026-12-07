@@ -41,3 +41,6 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
   - Added top-level namespace buckets (`Index.eachRoot`) for qualified completion and switched `@throws` completion to `Index.descendants('Throwable')`, cutting completion p99 on Moodle from **3.89 ms to 0.83 ms** (4.7x faster).
 - **Shopware 6 (PR #37):**
   - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 12,986 modern PHP 8 files (57.7 MB), with 1.97 ms p99 completion and 0.03 ms p99 hover.
+- **Cold indexing optimization (Moodle & Shopware 6):**
+  - Added outline parse mode (`indexDoc`), `node:worker_threads` parallel cold indexing (`out/index-worker.js`), single-pass `wordFilterAndLines` + single-open `fh.stat()`/`fh.readFile()`, and lazy `byStart` on closed files + lean `Index.resetCaches()`.
+  - Cut cold workspace indexing on **Shopware 6** (12,986 files) from **6.60 s to 1.31 s** (5.0x faster; 197 MB -> 193 MB heap) and on **Moodle** (56,356 files) from **26.46 s to 5.78 s** (4.6x faster; 952 MB -> 926 MB heap).

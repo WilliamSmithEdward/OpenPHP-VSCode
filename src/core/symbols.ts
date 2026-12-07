@@ -184,7 +184,7 @@ function excerpt(src: string, node: Node | undefined): string | undefined {
   return text.length > 40 ? `${text.slice(0, 37)}...` : text;
 }
 
-export function analyze(uri: string, program: Program, src: string): FileInfo {
+export function analyze(uri: string, program: Program, src: string, indexed = false): FileInfo {
   const newContext = (start: number, namespace: string, insertAt: number): NameContext => ({
     start, namespace, insertAt, hasUses: false, uses: { class: new Map(), function: new Map(), const: new Map() },
   });
@@ -200,7 +200,7 @@ export function analyze(uri: string, program: Program, src: string): FileInfo {
       ...(Object.keys(doc.notes).length > 0 ? { notes: doc.notes } : {}), ...rest,
     };
     (container ? container.members! : info.symbols).push(made);
-    if (!info.byStart.has(made.nameStart)) {
+    if (!indexed && !info.byStart.has(made.nameStart)) {
       info.byStart.set(made.nameStart, made);
     }
     return made;
