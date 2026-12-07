@@ -69,6 +69,25 @@ export function generatedClass(declared: Declared, fqn: string, attributes: Attr
   return made;
 }
 
+/** One `<preference for type>` of a di.xml, binding an interface or base class to its concrete implementation. */
+export interface MagentoPreference {
+  for: string;
+  type: string;
+  uri: string;
+  start: number;
+  end: number;
+}
+
+/** One `<type name><plugin name type/></type>` of a di.xml, intercepting methods of `target` via `before*`/`after*`/`around*` on `plugin`. */
+export interface MagentoPlugin {
+  target: string;
+  plugin: string;
+  name: string;
+  uri: string;
+  start: number;
+  end: number;
+}
+
 /** One `<attribute code type>` of an extension_attributes.xml, for the interface its `<extension_attributes for>` names. */
 export interface ExtensionAttribute {
   for: string;
@@ -158,20 +177,21 @@ export function magentoXml(uri: string, xml: string): FileInfo | undefined {
 }
 
 /**
- * The virtual types a di.xml declares, as the classes they are to the code: `<virtualType name="A" type="B">` is
- * a `B` that the object manager builds with other arguments, so `A` has everything `B` has. Each stands at its
- * name in the file. One without a type says too little to be a class.
+ * Reads a Magento `di.xml`:
+ * - `<virtualType name="A" type="B">`: declares a generated class `A` extending `B`.
+ * - `<preference for="I" type="C">`: binds interface/class `I` to implementation `C`.
+ * - `<type name="T"><plugin name="p" type="P"/></type>`: links interceptor plugin `P` to target `T` (unless disabled).
  */
 export function virtualTypes(uri: string, xml: string): FileInfo {
   const info = emptyInfo(uri);
   const live = uncommented(xml);
+  const attrOf = (tag: string, offset: number, wanted: string): { value: string; start: number } | undefined => {
+    const found = new RegExp(`\\s${wanted}\\s*=\\s*(["'])\\\\?([A-Za-z_][\\w\\\\]*)\\1`).exec(tag);
+    return found ? { value: found[2], start: offset + found.index + found[0].length - 1 - found[2].length } : undefined;
+  };
   for (const tag of live.matchAll(/<virtualType\b[^>]*>/g)) {
-    const attribute = (wanted: string): { value: string; start: number } | undefined => {
-      const found = new RegExp(`\\s${wanted}\\s*=\\s*(["'])\\\\?([A-Za-z_][\\w\\\\]*)\\1`).exec(tag[0]);
-      return found ? { value: found[2], start: tag.index + found.index + found[0].length - 1 - found[2].length } : undefined;
-    };
-    const name = attribute('name');
-    const type = attribute('type');
+    const name = attrOf(tag[0], tag.index, 'name');
+    const type = attrOf(tag[0], tag.index, 'type');
     if (!name || !type || info.symbols.some((sym) => sym.fqn.toLowerCase() === name.value.toLowerCase())) {
       continue;
     }
@@ -183,6 +203,35 @@ export function virtualTypes(uri: string, xml: string): FileInfo {
     };
     info.symbols.push(made);
     info.byStart.set(made.nameStart, made);
+  }
+  const preferences: MagentoPreference[] = [];
+  for (const tag of live.matchAll(/<preference\b[^>]*>/g)) {
+    const target = attrOf(tag[0], tag.index, 'for');
+    const type = attrOf(tag[0], tag.index, 'type');
+    if (target && type) {
+      preferences.push({ for: target.value, type: type.value, uri, start: type.start, end: type.start + type.value.length });
+    }
+  }
+  if (preferences.length > 0) {
+    info.preferences = preferences;
+  }
+  const plugins: MagentoPlugin[] = [];
+  for (const block of live.matchAll(/<type\b[^>]*\bname\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([\s\S]*?)<\/type>/g)) {
+    const target = block[2];
+    const inner = block.index + block[0].indexOf(block[3], block[0].indexOf('>'));
+    for (const tag of block[3].matchAll(/<plugin\b[^>]*>/g)) {
+      if (/\sdisabled\s*=\s*(["'])true\1/i.test(tag[0])) {
+        continue;
+      }
+      const type = attrOf(tag[0], inner + tag.index, 'type');
+      const name = /\sname\s*=\s*(["'])([^"']+)\1/.exec(tag[0])?.[2] ?? '';
+      if (type) {
+        plugins.push({ target, plugin: type.value, name, uri, start: type.start, end: type.start + type.value.length });
+      }
+    }
+  }
+  if (plugins.length > 0) {
+    info.plugins = plugins;
   }
   return info;
 }

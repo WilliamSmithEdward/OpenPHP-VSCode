@@ -52,6 +52,10 @@
 - A virtual type that a Magento `di.xml` declares is a class with
   everything its type has, and Go to Definition on it goes to its name in
   the `di.xml`.
+- Magento `di.xml` `<preference>` bindings and `<plugin>` interceptors are
+  now indexed: Go to Implementation on an interface or method finds preferred
+  implementations and active `before*`/`after*`/`around*` plugin methods, and
+  Go to Declaration on a plugin method jumps to the intercepted target method.
 - Magento's extension attributes have types: each `<attribute>` of an
   `extension_attributes.xml` is a getter and a setter on the generated
   `ProductExtensionInterface` and `ProductExtension`, and Go to Definition

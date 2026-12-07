@@ -4,7 +4,7 @@ import { loadCalls, type Load } from './codeigniter';
 import { schemaColumns, type ColumnEvent } from './eloquent';
 import { foldLiteral } from './fold';
 import { keyUses, type KeyUse } from './keys';
-import type { ExtensionAttribute } from './magento';
+import type { ExtensionAttribute, MagentoPlugin, MagentoPreference } from './magento';
 import { BUILTIN_TYPES } from './parser';
 import { parseDoc, splitTop, type DocInfo, type DocNotes } from './phpdoc';
 
@@ -104,6 +104,10 @@ export interface FileInfo {
   columns?: ColumnEvent[];
   /** The extension attributes a Magento extension_attributes.xml gives interfaces. */
   extensions?: ExtensionAttribute[];
+  /** The `<preference for type>` bindings declared in a Magento di.xml. */
+  preferences?: MagentoPreference[];
+  /** The `<type name><plugin type/></type>` interceptors declared in a Magento di.xml. */
+  plugins?: MagentoPlugin[];
 }
 
 export const tableOf = (kind: SymKind | NameKind): NameKind => (kind === 'function' || kind === 'const' ? kind : 'class');

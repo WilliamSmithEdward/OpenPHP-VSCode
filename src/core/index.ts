@@ -1,7 +1,7 @@
 /** Every declaration the workspace and the stubs hold, by fully qualified name. */
 import { castType, MODEL, modelTable, type ColumnEvent } from './eloquent';
 import type { KeyKind, KeyUse } from './keys';
-import { generatedClass, MAGENTO_GENERATOR, type ExtensionAttribute } from './magento';
+import { generatedClass, MAGENTO_GENERATOR, type ExtensionAttribute, type MagentoPlugin, type MagentoPreference } from './magento';
 import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbols';
 
 const NONE: Sym[] = [];
@@ -44,10 +44,30 @@ export class Index {
   private byInitial: Partial<Record<NameKind, Map<number, Sym[]>>> = {};
   /** The extension attributes Magento's extension_attributes.xml files give an interface, by its lower-case name. */
   private readonly extensionTable = new Map<string, ExtensionAttribute[]>();
+  /** Magento DI `<preference for type>` bindings, keyed by lower-case `for`. */
+  private readonly preferenceTable = new Map<string, MagentoPreference[]>();
+  /** Magento DI `<plugin>` registrations, keyed by lower-case target class and by lower-case plugin class. */
+  private readonly pluginsByTarget = new Map<string, MagentoPlugin[]>();
+  private readonly pluginsByClass = new Map<string, MagentoPlugin[]>();
   /** Every use of a hook or a route, by its kind and name, with the file it is in. */
   private readonly keyTable = new Map<string, { uri: string; use: KeyUse }[]>();
   /** What every migration adds to a table and drops from it, by the table's name, with the file it is in. */
   private readonly columnTable = new Map<string, { uri: string; event: ColumnEvent }[]>();
+
+  /** Magento DI preferences bound to `fqn`. */
+  preferences(fqn: string): readonly MagentoPreference[] {
+    return this.preferenceTable.get(fqn.toLowerCase()) ?? [];
+  }
+
+  /** Magento DI plugins intercepting `targetFqn`. */
+  pluginsFor(targetFqn: string): readonly MagentoPlugin[] {
+    return this.pluginsByTarget.get(targetFqn.toLowerCase()) ?? [];
+  }
+
+  /** Magento DI target classes intercepted by `pluginFqn`. */
+  pluginTargets(pluginFqn: string): readonly MagentoPlugin[] {
+    return this.pluginsByClass.get(pluginFqn.toLowerCase()) ?? [];
+  }
 
   /** Where a hook or a route is defined and used. Its name is matched exactly, as WordPress and Symfony match it. */
   keys(kind: KeyKind, name: string): readonly { uri: string; use: KeyUse }[] {
@@ -124,6 +144,31 @@ export class Index {
       const key = attribute.for.toLowerCase();
       this.extensionTable.set(key, [...this.extensionTable.get(key) ?? [], attribute]);
     }
+    for (const pref of info.preferences ?? []) {
+      const key = pref.for.toLowerCase();
+      const list = this.preferenceTable.get(key);
+      if (list) {
+        list.push(pref);
+      } else {
+        this.preferenceTable.set(key, [pref]);
+      }
+    }
+    for (const plugin of info.plugins ?? []) {
+      const targetKey = plugin.target.toLowerCase();
+      const byTarget = this.pluginsByTarget.get(targetKey);
+      if (byTarget) {
+        byTarget.push(plugin);
+      } else {
+        this.pluginsByTarget.set(targetKey, [plugin]);
+      }
+      const classKey = plugin.plugin.toLowerCase();
+      const byClass = this.pluginsByClass.get(classKey);
+      if (byClass) {
+        byClass.push(plugin);
+      } else {
+        this.pluginsByClass.set(classKey, [plugin]);
+      }
+    }
     for (const sym of info.symbols) {
       const table = this.tables[tableOf(sym.kind)];
       const key = keyOf(tableOf(sym.kind), sym.fqn);
@@ -174,6 +219,30 @@ export class Index {
         this.extensionTable.set(key, rest);
       } else {
         this.extensionTable.delete(key);
+      }
+    }
+    for (const key of new Set((info.preferences ?? []).map((pref) => pref.for.toLowerCase()))) {
+      const rest = this.preferenceTable.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.preferenceTable.set(key, rest);
+      } else {
+        this.preferenceTable.delete(key);
+      }
+    }
+    for (const key of new Set((info.plugins ?? []).map((plugin) => plugin.target.toLowerCase()))) {
+      const rest = this.pluginsByTarget.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.pluginsByTarget.set(key, rest);
+      } else {
+        this.pluginsByTarget.delete(key);
+      }
+    }
+    for (const key of new Set((info.plugins ?? []).map((plugin) => plugin.plugin.toLowerCase()))) {
+      const rest = this.pluginsByClass.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.pluginsByClass.set(key, rest);
+      } else {
+        this.pluginsByClass.delete(key);
       }
     }
     for (const sym of info.symbols) {
@@ -679,7 +748,9 @@ function sameFileDeclarations(a: FileInfo, b: FileInfo): boolean {
     && a.symbols.every((sym, i) => sameSym(sym, b.symbols[i]))
     && (a.keys.length === 0 && b.keys.length === 0 || JSON.stringify(a.keys) === JSON.stringify(b.keys))
     && ((a.columns?.length ?? 0) === 0 && (b.columns?.length ?? 0) === 0 || sameJson(a.columns, b.columns))
-    && ((a.extensions?.length ?? 0) === 0 && (b.extensions?.length ?? 0) === 0 || sameJson(a.extensions, b.extensions));
+    && ((a.extensions?.length ?? 0) === 0 && (b.extensions?.length ?? 0) === 0 || sameJson(a.extensions, b.extensions))
+    && ((a.preferences?.length ?? 0) === 0 && (b.preferences?.length ?? 0) === 0 || sameJson(a.preferences, b.preferences))
+    && ((a.plugins?.length ?? 0) === 0 && (b.plugins?.length ?? 0) === 0 || sameJson(a.plugins, b.plugins));
 }
 
 function syncOffsets(into: Sym[], from: Sym[]): void {
