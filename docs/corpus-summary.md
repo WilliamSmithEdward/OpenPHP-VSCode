@@ -1,6 +1,6 @@
 # Open-source corpus review summary
 
-OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **fourteen major open-source PHP codebases** totaling **160,190 PHP files (834.2 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
+OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **fifteen major open-source PHP codebases** totaling **163,598 PHP files (868.8 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
 
 ## Projects reviewed
 
@@ -19,8 +19,9 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
 | **PrestaShop** | `PrestaShop/PrestaShop` (`29e9d56d`) | 8,169 | 29.1 MB | 4.29 s | 114 MB | 1.40 ms | 5.77 ms | 0.04 ms | 1.00 ms | 0 / 0 | Complete (PR #40) |
 | **Joomla! CMS** | `joomla/joomla-cms` (`ec85369`) | 3,313 | 16.1 MB | 1.73 s | 58 MB | 1.21 ms | 4.48 ms | 0.04 ms | 0.37 ms | 0 / 0 | Complete (PR #41) |
 | **Matomo** | `matomo-org/matomo` (`86c9238`) | 3,895 | 23.5 MB | 2.10 s | 82 MB | 1.60 ms | 5.82 ms | 0.03 ms | 0.52 ms | 0 / 0 | Complete (PR #42) |
-| **CakePHP** | `cakephp/cakephp` (`1ef94cb`) | 1,741 | 12.3 MB | 1.05 s | 53 MB | 2.54 ms | 12.79 ms | 0.04 ms | 0.42 ms | 0 / 0 | Complete |
-| **Total** | **14 projects** | **160,190** | **834.2 MB** | — | — | **0.8–3.3 ms** | **3.9–12.8 ms** | **0.02–0.05 ms** | **0.37–6.3 ms** | **0 / 0** | **All complete** |
+| **CakePHP** | `cakephp/cakephp` (`1ef94cb`) | 1,741 | 12.3 MB | 1.05 s | 53 MB | 2.54 ms | 12.79 ms | 0.04 ms | 0.42 ms | 0 / 0 | Complete (PR #43) |
+| **GLPI** | `glpi-project/glpi` (`ac850d9`) | 3,408 | 34.6 MB | 2.03 s | 85 MB | 2.89 ms | 11.39 ms | 0.04 ms | 0.37 ms | 0 / 0 | Complete |
+| **Total** | **15 projects** | **163,598** | **868.8 MB** | — | — | **0.8–3.3 ms** | **3.9–12.8 ms** | **0.02–0.05 ms** | **0.37–6.3 ms** | **0 / 0** | **All complete** |
 
 *Note: All runs were performed on shallow clones without `vendor/` installed. Drupal core, MediaWiki, Nextcloud Server, Moodle, and Shopware 6 were run after the hot-path engine optimizations in PR #23 and PR #25.*
 
@@ -57,5 +58,7 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
   - Verified 0 crashes and 0 syntax errors across 3,313 PHP files (16.1 MB), with 0.37 ms p99 completion (2.29 ms max across 4,772 queries) and 0.04 ms p99 hover. Caught real issues in Joomla's source: a PHP 8.3+ duplicate `static $replace` compile error in `build/psr12/phpcs.joomla.report.php` and a `return null` from a `: \Traversable` mock in `LdapPluginTest.php` (submitted upstream in `joomla/joomla-cms#49040`), plus 4 duplicate test-case array keys in `HtmlStringTest.php`.
 - **Matomo (PR #42):**
   - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 3,895 PHP files (23.5 MB), with 0.52 ms p99 completion (2.66 ms max across 5,052 queries) and 0.03 ms p99 hover. Zero false positives; caught a duplicate `'config_resolution'` array key in `LogHelper.php` and genuine unused variables/private members.
-- **CakePHP:**
+- **CakePHP (PR #43):**
   - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 1,741 strict-typed PHP 8 files (12.3 MB), with 0.42 ms p99 completion (3.81 ms max across 2,381 queries), 0.04 ms p99 hover, and only 9 non-deprecated warnings across the entire repo (all in `tests/`).
+- **GLPI:**
+  - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 3,408 PHP files (34.6 MB, including 441 KB `CommonITILObject.php` and 741 KB `.phpstan-baseline.php`), with 0.37 ms p99 completion (2.34 ms max across 5,607 queries) and 0.04 ms p99 hover. Zero false positives; caught 4 genuine duplicate array keys in tests, 37 unused variables, 4 unreachable statements, and 1 unused private method.

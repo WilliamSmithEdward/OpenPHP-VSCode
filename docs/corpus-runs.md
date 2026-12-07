@@ -716,3 +716,40 @@ No file made the engine throw, and no file had a syntax error or compile error.
   (`RouterTest.php:3533`), and 1 `argument-type` (`XmlTest.php:259`), plus 91
   deprecated hints. Zero `unused-variable`, `unused-private`, `unreachable`,
   or `duplicate-key` warnings.
+
+## Thirteenth run: GLPI
+
+On 2026-12-07 the harness was run over `glpi-project/glpi` at commit `ac850d9`:
+3,408 PHP files, 34.6 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error or compile error.
+
+### Speed and memory
+
+| Measure                  | GLPI     |
+| ------------------------ | -------: |
+| Index every file         |   2.03 s |
+| Heap after indexing      |    85 MB |
+| Parse one file, p99      |  2.89 ms |
+| Parse one file, slowest  | 19.85 ms |
+| Check every file         |   3.59 s |
+| Check one file, p99      | 11.39 ms |
+| Hover, p99               |  0.04 ms |
+| Completion, p95          |  0.25 ms |
+| Completion, p99          |  0.37 ms |
+| Completion, slowest      |  2.34 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors** across 3,408 PHP files
+  (including 741 KB `.phpstan-baseline.php`, 504 KB `TicketTest.php`, and
+  441 KB `CommonITILObject.php`); all 5,607 sampled completions finished under
+  2.34 ms (0.37 ms p99).
+- **261 undefined classes:** 146 from uninstalled `glpi-project/inventory_format`
+  (`Glpi\Inventory\Converter` / `FilesToJSON`), 113 from uninstalled `twig/twig`
+  (`Twig\*`), and 2 test references (`tests\units\*`).
+- **Other reports:** 4 genuine duplicate array keys in test files
+  (`HasRemoteManagementCapacityTest.php:250`, `MonitorTest.php:1193`,
+  `OperatingSystemTest.php:171`, `ITILTemplateTest.php:248`), 37 unused
+  variables, 5 unused imports, 4 unreachable statements, 1 unused private
+  method (`LegacyFileLoadController::getRequest`), and 68 deprecated hints.
