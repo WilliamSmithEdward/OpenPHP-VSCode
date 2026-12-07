@@ -7,6 +7,23 @@
   each is for, what each parameter means and what is returned. The text is
   the PHP Documentation Group's, under the Creative Commons Attribution 3.0
   License; README.md credits it.
+- Hover describes the constructs written like functions, from the manual
+  too: `array(`, `list(`, `isset(`, `unset(`, `empty(`, `echo`, `print`,
+  `eval(`, `clone`, and `include` and `require` with their `_once` forms.
+- Hover on a magic constant or on `Name::class` says what it holds, with the
+  value PHP compiles in where the file settles it: `__CLASS__`,
+  `__METHOD__`, `__FUNCTION__`, `__NAMESPACE__`, `__TRAIT__`, `__LINE__`.
+- Fixed: `self::assertSame()` and every other inherited method were reported
+  as undefined, and had no hover or completion, in a project where a class
+  above was declared twice, as when a tool in `vendor` ships its own empty
+  `PHPUnit\Framework\TestCase`. A class declared more than once is now all
+  of its declarations, and no member of a class below it is called missing.
+- A doc comment's words are laid out for a hover. A line of `=====` or
+  `-----` no longer turns the line above it into a heading, a banner such as
+  `===== Title =====` and a Markdown heading are bold at the size of the
+  words around them, a table drawn with `+---+` keeps its columns, and
+  `<b>`, `<code>`, `<pre>`, lists, `{@see}` and `{@link}` are shown as what
+  they mean. Markdown tables, lists and code are shown as before.
 - Hover and a completion's documentation list what a doc comment says of
   each parameter, under `Parameters:`.
 - Completion names the parameters a call has yet to be given, as `name:`,
@@ -16,6 +33,12 @@
 - A quick fix on an undefined class creates it: a class, an interface after
   `implements` or a trait where one is used, in the file composer.json's
   PSR-4 map gives the name.
+- **Add missing match arms**, a refactoring on a `match` over an enum, adds
+  an arm for each case the match leaves out.
+- **Go to Test or Tested Class** opens `UserTest.php` from `User.php` and
+  back, and offers to create a test that is not there, for PHPUnit or Pest.
+- The launchpad's groups start collapsed. A group stays as it was left, open
+  or closed.
 - **Remove and Sort Imports** in the editor's context menu sorts the `use`
   lines and drops the unused ones, as Organize Imports does.
 

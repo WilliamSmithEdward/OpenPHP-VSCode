@@ -58,7 +58,7 @@ the same steps.
 | Feature | Notes |
 | --- | --- |
 | Completion | Members after `->` and `::`, inherited, from traits and from `@property`, `@method` and `@mixin`; variables in scope; classes, functions, constants and keywords. A class from another namespace adds its `use` line. Where an argument starts, the parameters the call has yet to be given, as `name:`, for PHP 8.0 and later. Inside `$row['']`, the keys of an array shape. After `function` in a class, the methods it may override, written out with a body that calls the parent. In a doc comment, its tags; `/**` above a declaration writes one. |
-| Hover | One line in the layout of Visual Studio's Quick Info, `string User::getName()`, then the doc comment's summary, `Parameters:`, `Returns:` and `Exceptions:`. A method without a doc comment shows the one it overrides. PHP's own functions, methods, classes and constants show the PHP manual's description of them, and link to their page there. A literal shows its value as `var_dump` prints it. |
+| Hover | One line in the layout of Visual Studio's Quick Info, `string User::getName()`, then the doc comment's summary, `Parameters:`, `Returns:` and `Exceptions:`. A method without a doc comment shows the one it overrides. PHP's own functions, methods, classes and constants show the PHP manual's description of them, and link to their page there, and so do the constructs written like functions: `array(`, `isset(`, `echo`, `require`. A doc comment's Markdown is kept, tables and lists and code; a rule of `=====` or `-----` makes no heading, a banner or a heading is bold at the size of the words around it, and `<b>`, `<code>`, `<pre>`, `{@see}` and `{@link}` are shown as what they mean. A literal shows its value as `var_dump` prints it, and so do `Name::class` and the magic constants the file settles, such as `__CLASS__` and `__METHOD__`; `__FILE__`, `__DIR__` and `static::class` show no value, since the file does not hold it. |
 | Signature help | The parameters of a function, method or constructor, with the one being typed marked and its `@param` text; for PHP's own, what the manual says of the parameter. |
 | Inlay hints | Parameter names before literal arguments, or before all; double-click makes a named argument. Optionally, inferred variable types, closure parameter types and return types; double-click writes a return type PHP can enforce. |
 | Semantic colors | A name is colored by what it resolves to, with declarations, static, abstract, read-only, built-in and deprecated names marked for the theme. A name that does not resolve keeps the grammar's color. |
@@ -82,6 +82,7 @@ the same steps.
 | Links | `require` paths and `@see` targets link to the file or declaration. |
 | Folding, Smart Select | Brackets, comments, multi-line strings, `use` blocks and `#region` markers fold. Expand Selection grows through expressions and statements. |
 | PHAR archives | PHP files inside a `.phar` are indexed and open read-only. **Browse PHAR...** lists an archive's files. Archives in PHP's own format are read, stored plain or gzip. |
+| Go to Test or Tested Class | From `User.php` to `UserTest.php` and back, by file name, so Pest's tests are found too; of several, the one in matching folders. A class with no test is offered one, PHPUnit's or Pest's as the project has, where its place in its namespace puts it. In the editor's context menu and the launchpad. |
 | Copy Fully Qualified Name | `App\User`, `App\User::save()` or `App\User::$name`, from the editor's context menu. |
 
 ### Problems and fixes
@@ -135,6 +136,9 @@ Each is offered only where PHP gives the result the same meaning.
   `isset($a) ? $a : $b` to `??`, `$a ? $a : $b` to `?:`, `$a = $a + $b` to
   `+=`, a concatenation to `"Hi {$name}!"`, `Closure::fromCallable()` to
   `strlen(...)`, and a `switch` to `match` where `==` and `===` agree.
+- Add the arms a `match` over an enum leaves out, one for each missing case,
+  each throwing until it is written. Offered where every arm is a case of the
+  enum and there is no `default`.
 - Fully qualify a function or constant, and remove a closing `?>` that ends
   the file.
 

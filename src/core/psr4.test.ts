@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem } from './psr4';
+import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, testFileFor } from './psr4';
 
 const composer = {
   autoload: { 'psr-4': { 'App\\': 'src/', 'App\\Admin\\': ['admin/src', 'legacy/'] } },
@@ -26,6 +26,16 @@ test('maps a class to the file PSR-4 gives it', () => {
   expect(fileFor('Application\\User', composer)).toBeUndefined();
   expect(fileFor('App', composer)).toBeUndefined();
   expect(fileFor('App\\User', null)).toBeUndefined();
+});
+
+test("puts a class's test under the tests folder, at the class's place in its namespace", () => {
+  expect(testFileFor('src/User.php', composer)).toBe('tests/UserTest.php');
+  expect(testFileFor('src/Model/Billing/Invoice.php', composer)).toBe('tests/Model/Billing/InvoiceTest.php');
+  expect(testFileFor('admin/src/Users/Role.php', composer)).toBe('tests/Users/RoleTest.php');
+  // Without a mapped tests folder it is `tests`, and a file outside every source folder goes at its top.
+  expect(testFileFor('src/Model/User.php', { autoload: { 'psr-4': { 'App\\': 'src/' } } })).toBe('tests/Model/UserTest.php');
+  expect(testFileFor('lib/Model/User.php', composer)).toBe('tests/UserTest.php');
+  expect(testFileFor('User.php', null)).toBe('tests/UserTest.php');
 });
 
 test('has no namespace for a folder outside every mapped path', () => {

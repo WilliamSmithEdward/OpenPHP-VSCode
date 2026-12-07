@@ -68,6 +68,7 @@
   "commands.showLog.title": "Show Log",
   "commands.copyQualifiedName.title": "Copy Fully Qualified Name",
   "commands.organizeImports.title": "Remove and Sort Imports",
+  "commands.goToTest.title": "Go to Test or Tested Class",
   "commands.showDependencies.title": "Show Dependencies",
   "commands.showDependants.title": "Show Dependants",
   "commands.profileFile.title": "Profile Current File",

@@ -60,6 +60,13 @@ final class Manual
                 $this->read($this->expanded((string) file_get_contents($page)));
             }
         }
+        // `include` and its kind are statements, each with a page that is prose under a title.
+        foreach (['include', 'include-once', 'require', 'require-once'] as $statement) {
+            $xml = $this->expanded((string) file_get_contents("$folder/language/control-structures/$statement.xml"));
+            if (preg_match('/<title>\s*(\w+)\s*<\/title>/', $xml, $title)) {
+                $this->callables[$title[1]] ??= ['summary' => $this->firstParagraph($xml), 'params' => [], 'returns' => ''];
+            }
+        }
     }
 
     /** A page with its comments gone and its entities replaced by what they stand for. One nothing defines is dropped. */
@@ -171,6 +178,44 @@ function callableComment(Manual $manual, string $name, ReflectionFunctionAbstrac
         $tags[] = '@deprecated';
     }
     return comment($indent, $entry['summary'], $tags);
+}
+
+/**
+ * What PHP's grammar has in place of a function, which reflection therefore does not list: its parameters and
+ * what it gives, as the manual's synopsis has them. No file may declare one, and none is called: the stubs hold
+ * them so that the editor finds the manual's words for `array(` as it does for `count(`.
+ */
+const CONSTRUCTS = [
+    'array' => ['mixed ...$values', 'array'],
+    'list' => ['mixed $var, mixed ...$vars', 'array'],
+    'isset' => ['mixed $var, mixed ...$vars', 'bool'],
+    'unset' => ['mixed $var, mixed ...$vars', 'void'],
+    'empty' => ['mixed $var', 'bool'],
+    'echo' => ['string ...$expressions', 'void'],
+    'print' => ['string $expression', 'int'],
+    'eval' => ['string $code', 'mixed'],
+    'include' => ['string $path', 'mixed'],
+    'include_once' => ['string $path', 'mixed'],
+    'require' => ['string $path', 'mixed'],
+    'require_once' => ['string $path', 'mixed'],
+    '__halt_compiler' => ['', 'void'],
+];
+
+/** A construct as a function's declaration, under the manual's words for it. */
+function constructText(Manual $manual, string $name, string $params, string $return): string
+{
+    $entry = $manual->callables[$name] ?? ['summary' => '', 'params' => [], 'returns' => ''];
+    $tags = [];
+    preg_match_all('/(\S+) ((?:\.\.\.)?\$(\w+))/', $params, $found, PREG_SET_ORDER);
+    foreach ($found as [, $type, $written, $param]) {
+        if (($entry['params'][$param] ?? '') !== '') {
+            $tags[] = "@param $type $written {$entry['params'][$param]}";
+        }
+    }
+    if ($return !== 'void' && $entry['returns'] !== '') {
+        $tags[] = "@return $return {$entry['returns']}";
+    }
+    return comment('    ', $entry['summary'], $tags) . "    function $name($params): $return {}\n";
 }
 
 const BUILTIN = [
@@ -332,6 +377,9 @@ foreach (get_defined_functions()['internal'] as $name) {
     $function = new ReflectionFunction($name);
     $extension = strtolower((string) $function->getExtensionName());
     $files[$extension][$function->getNamespaceName()][] = callableComment($manual, $name, $function, '    ') . '    ' . signature($function) . " {}\n";
+}
+foreach (CONSTRUCTS as $name => [$params, $return]) {
+    $files['core'][''][] = constructText($manual, $name, $params, $return);
 }
 foreach ([...get_declared_interfaces(), ...get_declared_classes(), ...get_declared_traits()] as $name) {
     $class = new ReflectionClass($name);

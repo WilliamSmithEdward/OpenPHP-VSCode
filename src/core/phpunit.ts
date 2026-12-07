@@ -137,3 +137,40 @@ export function parseTeamCity(line: string): TeamCityMessage | undefined {
   const dataSet = (/ with data set (.+)$/s.exec(hint?.[1] ?? '') ?? / with data set (.+)$/s.exec(attrs.name ?? ''))?.[1];
   return { event: message[1], attrs, id: hint?.[1].replace(/ with data set .*$/s, ''), dataSet };
 }
+
+/** The file a class and its test answer to each other by: `UserTest` is the test of `User`. */
+export function counterpart(name: string): { name: string; isTest: boolean } {
+  return /.Test$/.test(name) ? { name: name.slice(0, -4), isTest: false } : { name: `${name}Test`, isTest: true };
+}
+
+/**
+ * Of several files with the name looked for, those nearest the file asked from: the ones that share the most
+ * trailing folders with it, as `src/Model/User.php` does with `tests/Unit/Model/UserTest.php`. More than one may tie.
+ */
+export function nearest(from: string, candidates: string[]): string[] {
+  const folders = (path: string): string[] => path.split('/').slice(0, -1).reverse();
+  const mine = folders(from);
+  const shared = (path: string): number => {
+    const theirs = folders(path);
+    let count = 0;
+    while (count < mine.length && count < theirs.length && mine[count].toLowerCase() === theirs[count].toLowerCase()) {
+      count++;
+    }
+    return count;
+  };
+  const best = Math.max(...candidates.map(shared));
+  return candidates.filter((path) => shared(path) === best);
+}
+
+/**
+ * A new test file named `name`, such as `UserTest`: a PHPUnit test case whose one test is marked incomplete, or for
+ * Pest a test that is still to do. Either runs, and says that nothing is tested yet.
+ */
+export function testSource(name: string, namespace: string | undefined, pest: boolean): string {
+  const subject = name.replace(/Test$/, '');
+  if (pest) {
+    return `<?php\n\ntest('${subject}')->todo();\n`;
+  }
+  return `<?php\n\ndeclare(strict_types=1);\n\n${namespace ? `namespace ${namespace};\n\n` : ''}use PHPUnit\\Framework\\TestCase;\n\n`
+    + `final class ${name} extends TestCase\n{\n    public function test${subject}(): void\n    {\n        self::markTestIncomplete('Not written yet.');\n    }\n}\n`;
+}

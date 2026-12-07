@@ -50,6 +50,21 @@ export function fileFor(fqn: string, composerJson: unknown): string | undefined 
   return best && rest && /^\w+(\\\w+)*$/.test(rest) ? [best.base, ...rest.split('\\')].filter((part) => part !== '').join('/') + '.php' : undefined;
 }
 
+/**
+ * Where the test of a class goes, relative to composer.json: the class's path under its PSR-4 folder, repeated
+ * under the first folder `autoload-dev` maps, or under `tests` when it maps none. `file` is the class's file,
+ * relative to composer.json, with forward slashes.
+ */
+export function testFileFor(file: string, composerJson: unknown): string {
+  const maps = (section: string): string[] => Object.values((composerJson as Record<string, { 'psr-4'?: Record<string, string | string[]> } | undefined> | null)?.[section]?.['psr-4'] ?? {})
+    .flatMap((paths) => [paths].flat()).filter((path): path is string => typeof path === 'string').map((path) => path.replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, ''));
+  const clean = file.replace(/\\/g, '/').replace(/^\.?\/+/, '');
+  // The longest source folder that holds the file; what follows it is the class's place in its namespace.
+  const base = maps('autoload').filter((path) => path === '' || clean.startsWith(`${path}/`)).sort((a, b) => b.length - a.length)[0];
+  const rest = base === undefined ? clean.slice(clean.lastIndexOf('/') + 1) : clean.slice(base.length).replace(/^\//, '');
+  return [maps('autoload-dev')[0] ?? 'tests', rest.replace(/\.php$/i, 'Test.php')].filter((part) => part !== '').join('/');
+}
+
 /** Composer's rule for a package name: lower case, `vendor/package`, with `.`, `_` and `-` between the parts. */
 // Runs of letters and digits joined by separators: the same names as Composer's own pattern, written so that no run
 // can be split two ways, which would make a long name of one character take exponential time to refuse.

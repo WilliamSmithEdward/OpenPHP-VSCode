@@ -1,5 +1,5 @@
 /** Quick fixes and refactorings: the edits that settle a problem the checks report, or rewrite code on request. Offsets in, edits out. */
-import { pathAt, walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Node, type Property, type Switch, type Ternary, type Use } from './ast';
+import { pathAt, walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Match, type Node, type Property, type Switch, type Ternary, type Use } from './ast';
 import { unimplemented, unusedImports, type Import, type ProblemCode } from './checks';
 import { lex } from './lexer';
 import { openDoc, paramsEnd, paramType, stored, type Doc, type Service, type Span } from './service';
@@ -745,6 +745,55 @@ function extractFunction(service: Service, doc: Doc, span: Span): Action | undef
  * that no arm takes throws, so the `switch` must have a `default`. Comments
  * inside would be lost, so a switch with any is left alone.
  */
+/**
+ * A `match` whose subject is an enum and whose arms are cases of it, with no `default`: an arm for each case it
+ * leaves out, which throws until it is written. The enum is named as the arms name it. A subject that may be null,
+ * or an arm that is anything but a case of the enum, leaves what is missing unknown, and nothing is offered.
+ */
+function missingArms(service: Service, doc: Doc, match: Match): Action | undefined {
+  const { src } = doc;
+  const type = service.typeOf(doc, match.subject);
+  const fqn = type && /^\\[\w\\]+$/.test(type) ? type.slice(1) : undefined;
+  if (!fqn || service.index.lookup('class', fqn)[0]?.kind !== 'enum') {
+    return undefined;
+  }
+  const cases = service.index.members(fqn).filter((member) => member.kind === 'case');
+  const context = contextAt(doc.info, match.start);
+  const named = new Set<string>();
+  let written: string | undefined;
+  for (const cond of match.arms.flatMap((arm) => (arm.conds.length > 0 ? arm.conds : [undefined]))) {
+    const cls = cond?.kind === 'Static' && !cond.braced && cond.class.kind === 'Name' && cond.member.kind === 'Ident' ? cond.class : undefined;
+    const member = cond?.kind === 'Static' && cond.member.kind === 'Ident' ? cond.member.name : '';
+    if (!cls || resolveName(context, cls.name, 'class').toLowerCase() !== fqn.toLowerCase() || !cases.some((each) => each.name === member)) {
+      return undefined;
+    }
+    named.add(member);
+    written ??= cls.name;
+  }
+  const missing = cases.filter((each) => !named.has(each.name));
+  if (missing.length === 0) {
+    return undefined;
+  }
+  const short = fqn.slice(fqn.lastIndexOf('\\') + 1);
+  const cls = written ?? (resolveName(context, short, 'class').toLowerCase() === fqn.toLowerCase() ? short : `\\${fqn}`);
+  const arms = missing.map((each) => `${cls}::${each.name} => throw new \\LogicException('Not implemented.')`);
+  const eol = eolOf(src);
+  const indentAt = (offset: number): string => /^[ \t]*/.exec(src.slice(src.lastIndexOf('\n', offset - 1) + 1))![0];
+  const close = match.end - 1;
+  const last = match.arms.at(-1);
+  if (!last) {
+    const outer = indentAt(match.start);
+    const open = src.lastIndexOf('{', close);
+    return { title: 'Add missing match arms', edits: [{ start: open + 1, end: close, text: `${arms.map((arm) => `${eol}${outer}    ${arm},`).join('')}${eol}${outer}` }], refactor: 'rewrite' };
+  }
+  // After the last arm, and its comma when it has one. On one line with the brace, the arms stay on that line.
+  const comma = /^\s*,/.exec(src.slice(last.end, close));
+  const at = last.end + (comma?.[0].length ?? 0);
+  const oneLine = !src.slice(last.end, close).includes('\n');
+  const text = oneLine ? `${comma ? '' : ','} ${arms.join(', ')}` : `${comma ? '' : ','}${arms.map((arm) => `${eol}${indentAt(last.start)}${arm},`).join('')}`;
+  return { title: 'Add missing match arms', edits: [{ start: at, end: at, text }], refactor: 'rewrite' };
+}
+
 function switchToMatch(service: Service, doc: Doc, sw: Switch): Action | undefined {
   const { src } = doc;
   const type = service.typeOf(doc, sw.subject);
@@ -985,6 +1034,13 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
   const converted = sw && span.start < (sw.cases[0]?.start ?? sw.end) ? switchToMatch(service, doc, sw) : undefined;
   if (converted) {
     out.push(converted);
+  }
+
+  // A match over an enum, from its first line, with an arm for each case it leaves out.
+  const match = path.findLast((candidate): candidate is Match => candidate.kind === 'Match');
+  const filled = match && span.start < (match.arms[0]?.start ?? match.end) ? missingArms(service, doc, match) : undefined;
+  if (filled) {
+    out.push(filled);
   }
 
   // `isset($a) ? $a : $b` as `$a ?? $b`.

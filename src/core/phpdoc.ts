@@ -74,6 +74,75 @@ function leadingType(text: string): [type: string, rest: string] {
   return [type, text.slice(end).trim()];
 }
 
+/** A line that is nothing but a rule: `=====`, `-----`, `*****`. Under a line of words, Markdown reads the first two as "make that a heading". */
+const RULE = /^\s*(?:=+|-{2,}|([*_#~])\1{2,})\s*$/;
+/** Words between two rules on one line, `===== Title =====`, and a Markdown heading, `## Title`. */
+const BANNER = /^\s*([=\-#])\1{2,}\s*(.*?\S)\s*\1{3,}\s*$/;
+const HEADING = /^ {0,3}#{1,6}\s+(.*?\S)\s*#*\s*$/;
+/** The border of a table drawn with characters, `+----+----+`, and the row that tells Markdown the lines around it are a table. */
+const BOX = /^\s*\+[-=+]{2,}\+\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+/** The HTML doc comments are written with, as the Markdown that means the same. */
+const HTML: [RegExp, string][] = [
+  [/<code>(.*?)<\/code>/gi, '`$1`'], [/<\/?(?:b|strong)>/gi, '**'], [/<\/?(?:i|em)>/gi, '*'], [/<br\s*\/?>/gi, '  \n'],
+  [/<\/?p>/gi, '\n\n'], [/<li>/gi, '\n- '], [/<\/li>|<\/?[uo]l>/gi, '\n'],
+];
+
+/** The words of one line outside its code spans: HTML as Markdown, inline tags as what they name, and no `<` left to be taken for a tag. */
+function inline(line: string): string {
+  const converted = HTML.reduce((text, [from, to]) => text.replace(from, to), line);
+  return converted.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 === 1 ? part : part
+    .replace(/\{@inheritdoc\}/gi, '')
+    .replace(/\{@link\s+(https?:\/\/\S+?)(?:\s+([^}]+))?\}/gi, (_, url: string, label?: string) => `[${label?.trim() || url}](${url})`)
+    .replace(/\{@\w+\s+([^}\s]+)(?:\s+([^}]+))?\}/g, (_, name: string, label?: string) => label?.trim() || `\`${name}\``)
+    .replace(/<(?!https?:\/\/)/g, '&lt;'))).join('');
+}
+
+/**
+ * A doc comment's words as the Markdown a hover shows. Markdown a comment means is kept: lists, tables, code, links.
+ * What a comment draws for the eye is kept from meaning something else: a rule of `=` or `-` under a line would make
+ * the line a heading, and a heading in a hover is larger than everything around it, so rules are dropped and
+ * headings are bold. A table drawn with `+---+` keeps its columns as code.
+ */
+export function prose(text: string): string {
+  const out: string[] = [];
+  // `<pre>` is a code fence by another name.
+  const lines = text.replace(/<pre>\n?/gi, '\n```\n').replace(/\n?<\/pre>/gi, '\n```\n').split('\n');
+  /** The fence that opened the code being read. */
+  let fence: string | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      out.push(line);
+      fence = mark?.startsWith(fence) ? undefined : fence;
+    } else if (RULE.test(line)) {
+      out.push('');
+    } else if (BANNER.test(line) || HEADING.test(line)) {
+      out.push('', `**${inline((BANNER.exec(line)?.[2] ?? HEADING.exec(line)![1]))}**`, '');
+    } else if (mark) {
+      fence = mark;
+      out.push(line);
+    } else if (BOX.test(line)) {
+      let end = i;
+      while (end + 1 < lines.length && /^\s*[+|]/.test(lines[end + 1])) {
+        end++;
+      }
+      out.push('', '```', ...lines.slice(i, end + 1), '```', '');
+      i = end;
+    } else {
+      if (TABLE_RULE.test(lines[i + 1] ?? '') && line.includes('|') && out.length > 0 && out[out.length - 1] !== '') {
+        out.push('');
+      }
+      out.push(inline(line));
+    }
+  }
+  if (fence) {
+    out.push('```');
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function parseDoc(doc: string | undefined): DocInfo {
   const info: DocInfo = {
     summary: '', params: new Map(), deprecated: false, properties: [], methods: [], templates: [], mixins: [], supplies: [], aliases: new Map(), imports: [], notes: {},

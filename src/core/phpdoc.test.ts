@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { prose } from './phpdoc';
+
+const lines = (...text: string[]): string => text.join('\n');
+
+describe('prose', () => {
+  it('keeps a rule under a line from making the line a heading', () => {
+    expect(prose(lines('Title', '=====', 'Words.'))).toBe(lines('Title', '', 'Words.'));
+    expect(prose(lines('Title', '-----', 'Words.'))).toBe(lines('Title', '', 'Words.'));
+    expect(prose(lines('==========', 'my text', '==========', 'Words.'))).toBe(lines('my text', '', 'Words.'));
+    expect(prose(lines('Words.', '=', 'More.'))).toBe(lines('Words.', '', 'More.'));
+  });
+
+  it('shows a banner and a heading in bold, at the size of the words around them', () => {
+    expect(prose('=====my text=======')).toBe('**my text**');
+    expect(prose(lines('----- Usage -----', 'Call it.'))).toBe(lines('**Usage**', '', 'Call it.'));
+    expect(prose(lines('# Usage', 'Call it.', '## More ##', 'Twice.'))).toBe(lines('**Usage**', '', 'Call it.', '', '**More**', '', 'Twice.'));
+  });
+
+  it('leaves Markdown a comment means as it is', () => {
+    const text = lines('Does **this** and `that`.', '', '- one', '- two', '', '> quoted', '', 'See <https://example.com> and [here](https://example.com).');
+    expect(prose(text)).toBe(text);
+    expect(prose('***both***')).toBe('***both***');
+  });
+
+  it('leaves code alone, fenced or between pre tags', () => {
+    const fenced = lines('Like so:', '```php', '# not a heading', '=====', '$a < $b;', '```');
+    expect(prose(fenced)).toBe(fenced);
+    expect(prose(lines('Like so:', '<pre>', '$a <b>;', '</pre>', 'Done.'))).toBe(lines('Like so:', '', '```', '$a <b>;', '```', '', 'Done.'));
+    expect(prose(lines('```', 'never closed'))).toBe(lines('```', 'never closed', '```'));
+  });
+
+  it('gives a table its own paragraph, and one drawn with characters its columns', () => {
+    expect(prose(lines('Modes:', '| Mode | Means |', '|------|-------|', '| r    | read  |')))
+      .toBe(lines('Modes:', '', '| Mode | Means |', '|------|-------|', '| r    | read  |'));
+    expect(prose(lines('Modes:', '+------+-------+', '| Mode | Means |', '+======+=======+', '| r    | read  |', '+------+-------+', 'Done.')))
+      .toBe(lines('Modes:', '', '```', '+------+-------+', '| Mode | Means |', '+======+=======+', '| r    | read  |', '+------+-------+', '```', '', 'Done.'));
+  });
+
+  it('writes HTML and inline tags as Markdown', () => {
+    expect(prose('A <b>bold</b>, <i>slanted</i> <code>$x < 1</code> word.<br>Next.')).toBe(lines('A **bold**, *slanted* `$x < 1` word.  ', 'Next.'));
+    expect(prose('<ul><li>one</li><li>two</li></ul>')).toBe(lines('- one', '', '- two'));
+    expect(prose('See {@see Foo::bar()}, {@link https://example.com the site} and {@link https://example.com}. {@inheritDoc}'))
+      .toBe('See `Foo::bar()`, [the site](https://example.com) and [https://example.com](https://example.com).');
+  });
+
+  it('leaves no angle bracket to be taken for a tag', () => {
+    expect(prose('Returns array<int, string> or <option=value>, as `array<int>` says.')).toBe('Returns array&lt;int, string> or &lt;option=value>, as `array<int>` says.');
+  });
+});

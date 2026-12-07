@@ -626,6 +626,83 @@ namespace
      */
     function gc_status(): array {}
     /**
+     * Create an array
+     *
+     * @param mixed ...$values Syntax "index => values", separated by commas, define index and values. index may be of type string or integer. When index is omitted, an integer index is automatically generated, starting at 0. If index is an integer, next generated index will be the biggest integer index + 1. Note that when two identical indices are defined, the last overwrites the first.
+     * @return array Returns an array of the parameters. The parameters can be given an index with the => operator. Read the section on the array type for more information on what an array is.
+     */
+    function array(mixed ...$values): array {}
+    /**
+     * Assign variables as if they were an array
+     *
+     * @param mixed $var A variable.
+     * @param mixed ...$vars Further variables.
+     * @return array Returns the assigned array.
+     */
+    function list(mixed $var, mixed ...$vars): array {}
+    /**
+     * Determine if a variable is declared and is different than null
+     *
+     * @param mixed $var The variable to be checked.
+     * @param mixed ...$vars Further variables.
+     * @return bool Returns true if $var exists and has any value other than null. false otherwise.
+     */
+    function isset(mixed $var, mixed ...$vars): bool {}
+    /**
+     * unset() a given variable
+     *
+     * @param mixed $var The variable to be unset.
+     * @param mixed ...$vars Further variables.
+     */
+    function unset(mixed $var, mixed ...$vars): void {}
+    /**
+     * Determine whether a variable is empty
+     *
+     * @param mixed $var Variable to be checked
+     * @return bool Returns true if $var does not exist or has a value that is empty or equal to zero, aka falsey, see conversion to boolean. Otherwise returns false.
+     */
+    function empty(mixed $var): bool {}
+    /**
+     * Output one or more strings
+     *
+     * @param string ...$expressions One or more string expressions to output, separated by commas. Non-string values will be coerced to strings, even when the strict_types directive is enabled.
+     */
+    function echo(string ...$expressions): void {}
+    /**
+     * Output a string
+     *
+     * @param string $expression The expression to be output. Non-string values will be coerced to strings, even when the strict_types directive is enabled.
+     * @return int Returns 1, always.
+     */
+    function print(string $expression): int {}
+    /**
+     * Evaluate a string as PHP code
+     *
+     * @param string $code Valid PHP code to be evaluated.
+     * @return mixed eval() returns null unless return is called in the evaluated code, in which case the value passed to return is returned. As of PHP 7, if there is a parse error in the evaluated code, eval() throws a ParseError exception. Before PHP 7, in this case eval() returned false and execution of the following code continued normally. It is not possible to catch a parse error in eval() using set_error_handler().
+     */
+    function eval(string $code): mixed {}
+    /**
+     * The include expression includes and evaluates the specified file.
+     */
+    function include(string $path): mixed {}
+    /**
+     * The include_once expression includes and evaluates the specified file during the execution of the script. This behavior is similar to the include() expression, with the only difference being that if the code from a file has already been included, it will not be included again, and include_once returns true. As the name suggests, the file will be included just once.
+     */
+    function include_once(string $path): mixed {}
+    /**
+     * require is identical to include() except upon failure it will also produce an Error exception (E_COMPILE_ERROR level error prior to PHP 8.0.0) whereas include() will only produce a warning (E_WARNING level error).
+     */
+    function require(string $path): mixed {}
+    /**
+     * The require_once expression is identical to require() except PHP will check if the file has already been included, and if so, not include (require) it again.
+     */
+    function require_once(string $path): mixed {}
+    /**
+     * Halts the compiler execution
+     */
+    function __halt_compiler(): void {}
+    /**
      * Interface to detect if a class is traversable using .
      */
     interface Traversable {}

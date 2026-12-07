@@ -161,6 +161,8 @@ const KEYWORDS = [
   'match', 'namespace', 'new', 'null', 'parent', 'private', 'protected', 'public', 'readonly', 'require',
   'require_once', 'return', 'self', 'static', 'switch', 'throw', 'trait', 'true', 'try', 'unset', 'use', 'while', 'yield',
 ];
+/** The keywords that take their operands in parentheses, as a call does. */
+const WRITTEN_AS_CALLS = new Set(['array', 'list', 'isset', 'unset', 'empty']);
 /** The doc comment tags OpenPHP reads, and the common ones it shows. */
 const DOC_TAGS = ['param', 'return', 'throws', 'var', 'property', 'property-read', 'property-write', 'method', 'template', 'extends', 'implements',
   'deprecated', 'see', 'since', 'inheritDoc', 'internal', 'api', 'todo'];
@@ -419,6 +421,19 @@ const LITERAL_TYPES: Record<string, string> = {
   string: 'A sequence of bytes.',
   bool: 'A truth value: true or false.',
   null: 'The type of null, its one value.',
+};
+
+/** The constants PHP gives a value where they are written, and what each holds. */
+const MAGIC_CONSTANTS: Record<string, string> = {
+  __LINE__: 'The line of the file this is written on.',
+  __FILE__: 'The full path of this file.',
+  __DIR__: 'The folder of this file, with no slash at its end.',
+  __FUNCTION__: 'The name of the function this is written in.',
+  __CLASS__: 'The full name of the class this is written in. In a trait, the class that uses the trait.',
+  __TRAIT__: 'The full name of the trait this is written in.',
+  __METHOD__: 'The name of the method this is written in, after its class.',
+  __NAMESPACE__: 'The name of the namespace this is written in.',
+  __PROPERTY__: 'The name of the property whose hook this is written in.',
 };
 
 /** Whether `needle` appears in `name` in order, starting at the first letter: `strrep` finds `str_replace`. */
@@ -1100,7 +1115,7 @@ export class Service {
   hover(doc: Doc, offset: number): { span: Span; code: string; docs?: Docs; sym?: Sym } | undefined {
     const found = this.resolveAt(doc, offset);
     if (!found) {
-      return this.literalHover(doc, offset);
+      return this.literalHover(doc, offset) ?? this.compiledHover(doc, offset) ?? this.constructHover(doc, offset);
     }
     if (found.variable) {
       const { fn, name } = found.variable;
@@ -1116,6 +1131,65 @@ export class Service {
    * `int(31)` for `0x1F`, `string(5) "admin"`. A string with a variable in it has no value until it runs, and one
    * whose escapes make bytes that are not text, or that runs over lines, shows only its length; a long one is cut short.
    */
+  /**
+   * A magic constant or `Name::class`, with the value PHP gives it as it compiles the file, where the file alone
+   * settles it. `static::class` and `$object::class` are known only as the code runs, `__CLASS__` in a trait is
+   * the class using it, and a path is the machine's that runs PHP, which need not be this one: those get no value.
+   */
+  private compiledHover(doc: Doc, offset: number): { span: Span; code: string; docs: Docs } | undefined {
+    const path = pathAt(doc.program, offset);
+    const node = path.at(-1);
+    const above = path.at(-2);
+    if (!node || offset < node.start || offset >= node.end) {
+      return undefined;
+    }
+    const scope = this.scopeOf(doc, path);
+    const cls = path.findLast((found): found is ClassDecl => found.kind === 'Class');
+    let value: string | number | undefined;
+    let name: string;
+    if (node.kind === 'Ident' && node.name.toLowerCase() === 'class' && above?.kind === 'Static' && above.member === node && !above.braced) {
+      const of = above.class;
+      name = `${doc.src.slice(of.start, of.end)}::class`;
+      value = of.kind === 'Name' && !/^static$/i.test(of.name) ? this.classOfName(scope, of.name) : undefined;
+    } else if (node.kind === 'Name' && node.as === 'const' && MAGIC_CONSTANTS[node.name.toUpperCase()]) {
+      name = node.name.toUpperCase();
+      const at = path.findLastIndex((found) => found.kind === 'Function');
+      const fn = at < 0 ? undefined : path[at] as FunctionDecl;
+      const method = fn && path[at - 1] === cls;
+      const own = cls ? scope.classFqn : '';
+      const named = fn?.name && (method ? fn.name.name : doc.info.byStart.get(fn.name.start)?.fqn ?? fn.name.name);
+      value = {
+        __LINE__: doc.src.slice(0, node.start).split('\n').length,
+        __NAMESPACE__: scope.context.namespace,
+        __CLASS__: cls?.classKind === 'trait' ? undefined : own,
+        __TRAIT__: cls?.classKind === 'trait' ? own : '',
+        __FUNCTION__: fn ? named : '',
+        __METHOD__: !fn ? '' : method ? own && named && `${own}::${named}` : named,
+      }[name];
+    } else {
+      return undefined;
+    }
+    const type = typeof value === 'number' ? 'int' : 'string';
+    const shown = value === undefined ? undefined : dumped({ type, value });
+    const summary = node.kind === 'Ident' ? 'The full name of the class, as a string.' : MAGIC_CONSTANTS[name];
+    return { span: { start: node.start, end: node.end }, code: `${type} ${name}`, docs: { summary: summary + (shown ? `\n\nValue: \` ${shown} \`` : '') } };
+  }
+
+  /**
+   * What the manual says of a construct that is written like a function and is none: `array(`, `isset(`, `echo`,
+   * `require`. The stubs declare each as a function for this. The word is the construct only where the tree has
+   * it start an array, a call, a statement or an operator, so not in a comment, a string, a type or a member's name.
+   */
+  private constructHover(doc: Doc, offset: number): { span: Span; code: string; docs: Docs; sym: Sym } | undefined {
+    const node = pathAt(doc.program, offset).at(-1);
+    const word = node && /^\w+/.exec(doc.src.slice(node.start, node.start + 16))?.[0];
+    if (!word || !['Array', 'Name', 'Simple', 'Unary'].includes(node.kind) || offset >= node.start + word.length) {
+      return undefined;
+    }
+    const [sym] = this.index.lookup('function', word.toLowerCase());
+    return sym && { span: { start: node.start, end: node.start + word.length }, code: describe(sym), docs: this.docsOf(sym), sym };
+  }
+
   private literalHover(doc: Doc, offset: number): { span: Span; code: string; docs: Docs } | undefined {
     const node = pathAt(doc.program, offset).at(-1);
     if (node?.kind !== 'Literal' || offset < node.start || offset >= node.end) {
@@ -1822,7 +1896,12 @@ export class Service {
       collect('function', (sym) => item(sym, outside(sym)));
       collect('const', (sym) => item(sym, outside(sym)));
       if (!qualified) {
-        out.push(...KEYWORDS.filter((keyword) => keyword.startsWith(needle)).map((label) => ({ label, kind: 'keyword' as const })));
+        // A construct the stubs declare for its documentation is listed once: as a call where it is written like
+        // one (`isset`, `array`), and as the keyword where it is not (`echo`, `require`).
+        const calls = new Set(out.filter((entry) => entry.kind === 'function' && WRITTEN_AS_CALLS.has(entry.label)).map((entry) => entry.label));
+        const keywords = KEYWORDS.filter((keyword) => keyword.startsWith(needle) && !calls.has(keyword));
+        out.splice(0, out.length, ...out.filter((entry) => entry.kind !== 'function' || WRITTEN_AS_CALLS.has(entry.label) || !KEYWORDS.includes(entry.label)));
+        out.push(...keywords.map((label) => ({ label, kind: 'keyword' as const })));
       }
     }
     return out;

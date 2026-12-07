@@ -528,6 +528,34 @@ interface CartInterface
     expect(await convert('string $x', "        // why\n        case 'a': return 1;\n        default: return 0;")).toBeUndefined();
   });
 
+  test('adds an arm for each case of an enum a match leaves out', async () => {
+    const SUIT = '<?php\nnamespace App\\Cards;\nenum Suit { case Hearts; case Spades; case Clubs; const Wild = self::Hearts; }';
+    const add = (code: string): Promise<string | undefined> => refactored('Add missing match arms', SUIT, `<?php\nnamespace App;\nuse App\\Cards\\Suit;\nfunction f(Suit $suit, ?Suit $maybe, int $n) {\n${code}\n}\n`);
+    const body = (text: string | undefined): string | undefined => text?.split('\n').slice(4, -2).join('\n');
+    const todo = "throw new \\LogicException('Not implemented.')";
+    // Arms on lines of their own get lines of their own, with the comma the last one lacked.
+    expect(body(await add("    return mat|ch ($suit) {\n        Suit::Hearts => 'red'\n    };")))
+      .toBe(`    return match ($suit) {\n        Suit::Hearts => 'red',\n        Suit::Spades => ${todo},\n        Suit::Clubs => ${todo},\n    };`);
+    expect(body(await add("    return mat|ch ($suit) {\n        Suit::Hearts, Suit::Clubs => 'x',\n    };")))
+      .toBe(`    return match ($suit) {\n        Suit::Hearts, Suit::Clubs => 'x',\n        Suit::Spades => ${todo},\n    };`);
+    // On one line they stay on it, and an empty match is filled a line each.
+    expect(body(await add("    return mat|ch ($suit) { Suit::Hearts => 1, Suit::Spades => 2 };")))
+      .toBe(`    return match ($suit) { Suit::Hearts => 1, Suit::Spades => 2, Suit::Clubs => ${todo} };`);
+    expect(body(await add('    return mat|ch ($suit) {};')))
+      .toBe(`    return match ($suit) {\n        Suit::Hearts => ${todo},\n        Suit::Spades => ${todo},\n        Suit::Clubs => ${todo},\n    };`);
+    // The enum is written as the arms already write it.
+    expect(body(await add("    return mat|ch ($suit) {\n        \\App\\Cards\\Suit::Hearts => 1,\n        \\App\\Cards\\Suit::Spades => 2,\n    };")))
+      .toContain(`        \\App\\Cards\\Suit::Clubs => ${todo},`);
+    // Nothing to add: every case is there, a default takes the rest, or the arms are not this enum's cases.
+    expect(await add('    return mat|ch ($suit) { Suit::Hearts => 1, Suit::Spades => 2, Suit::Clubs => 3 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($suit) { Suit::Hearts => 1, default => 2 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($suit) { Suit::Wild => 1 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($suit) { other() => 1 };')).toBeUndefined();
+    // Not an enum, or one that may be null, which would need an arm of its own.
+    expect(await add('    return mat|ch ($n) { 1 => 1 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($maybe) { Suit::Hearts => 1 };')).toBeUndefined();
+  });
+
   test('writes Closure::fromCallable() in the first-class callable syntax', async () => {
     const CLOSURE = '<?php final class Closure { public static function fromCallable(callable $c): Closure {} }';
     const use = (call: string): Promise<string | undefined> => refactored('Use first-class callable syntax', CLOSURE, `<?php\nnamespace App;\nuse Closure;\n$f = ${call};\n`);

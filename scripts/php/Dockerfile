@@ -112,7 +112,7 @@ RUN set -eux; \
     git -C /tmp/manual checkout -q FETCH_HEAD; \
     mkdir -p /opt/php-manual/language; \
     mv /tmp/manual/reference /tmp/manual/language-snippets.ent /opt/php-manual/; \
-    mv /tmp/manual/language/predefined /opt/php-manual/language/; \
+    mv /tmp/manual/language/predefined /tmp/manual/language/control-structures /opt/php-manual/language/; \
     rm -rf /tmp/manual; \
     apt-get purge -y --auto-remove git; \
     rm -rf /var/lib/apt/lists/*

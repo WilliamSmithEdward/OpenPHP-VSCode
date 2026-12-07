@@ -142,7 +142,9 @@ namespace App\\Service;
 class Area
 {
     /**
+     * ===== Measuring =====
      * The area, in square units.
+     * ==========================
      *
      * @param float $scale How much to grow it by.
      * @return float The area.
@@ -159,7 +161,8 @@ class Area
       const hover = (hovers[0].contents[0] as vscode.MarkdownString).value;
       // Laid out as Visual Studio's Quick Info: the one line, then the summary, then each section under its name.
       assert.ok(hover.trimStart().startsWith('```openphp-code\nfloat Area::measure(float $scale)\n```'), `the declaration is the Quick Info line, got ${hover}`);
-      assert.match(hover, /The area, in square units\.\n\nParameters: {2}\n`\$scale` How much to grow it by\.\n\nReturns: {2}\nThe area\.\n\nExceptions: {2}\n`InvalidArgumentException` When the scale is negative\./);
+      // A banner is bold, and the rule under the summary makes no heading of it.
+      assert.match(hover, /\*\*Measuring\*\*\n\nThe area, in square units\.\n\nParameters: {2}\n`\$scale` How much to grow it by\.\n\nReturns: {2}\nThe area\.\n\nExceptions: {2}\n`InvalidArgumentException` When the scale is negative\./);
       const help = await vscode.commands.executeCommand<vscode.SignatureHelp>('vscode.executeSignatureHelpProvider', document.uri, at(document, 'measure(2', 'measure('.length));
       assert.equal(help.signatures[0].label, 'float Area::measure(float $scale)');
       assert.deepEqual(help.signatures[0].parameters[0].label, ['float Area::measure('.length, 'float Area::measure(float $scale'.length], 'the parameter is marked where it is, past the return type');
@@ -186,6 +189,16 @@ class Area
     // The manual's words for it: what it does, each parameter, and what it returns.
     assert.match(text, /Return a formatted string\n\nParameters: {2}\n`\$format` The format string is composed of[^\n]*\n\nReturns: {2}\nReturns a string produced according to the formatting string \$format\./);
     assert.match(text, /\[PHP manual\]\(https:\/\/www\.php\.net\/manual-lookup\.php\?pattern=sprintf&scope=quickref\)/);
+    // A construct written like a function is described as one.
+    const made = fileUri('src/Service/Construct.php');
+    await vscode.workspace.fs.writeFile(made, Buffer.from('<?php\n$pair = array(1, 2);\n'));
+    try {
+      const construct = await open('src/Service/Construct.php');
+      const [hover] = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', construct.uri, at(construct, 'array(', 2));
+      assert.match((hover.contents[0] as vscode.MarkdownString).value, /array array\(mixed \.\.\.\$values\)\n```\n+Create an array\n[^]*pattern=array&scope=quickref/);
+    } finally {
+      await vscode.workspace.fs.delete(made);
+    }
   });
 
   test('follows a WordPress hook from where it is listened to, to where it is fired', async () => {
@@ -1592,6 +1605,31 @@ scope('');
     const document = await vscode.workspace.openTextDocument({ language: 'php', content: '<?php\nif ($a) {\n    echo 1;\n        }\n' });
     const edits = await vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatOnTypeProvider', document.uri, new vscode.Position(3, 9), '}', { tabSize: 4, insertSpaces: true });
     assert.deepEqual(edits.map((edit) => [edit.range.start.line, edit.newText]), [[3, '']]);
+  });
+
+  test('goes from a class to its test and back, and creates a test that is not there', async () => {
+    const active = (): string => vscode.workspace.asRelativePath(vscode.window.activeTextEditor!.document.uri);
+    try {
+      await open('src/Service/Greeter.php');
+      await vscode.commands.executeCommand('openphp.goToTest');
+      assert.equal(active(), 'tests/GreeterTest.php');
+      await vscode.commands.executeCommand('openphp.goToTest');
+      assert.equal(active(), 'src/Service/Greeter.php');
+      // Role has no test: one is written where the class's place in its namespace puts it, and opened.
+      await open('src/Model/Role.php');
+      const made = await vscode.commands.executeCommand<vscode.Uri>('openphp.goToTest', { create: true });
+      assert.equal(vscode.workspace.asRelativePath(made), 'tests/Model/RoleTest.php');
+      assert.equal(active(), 'tests/Model/RoleTest.php');
+      assert.equal(vscode.window.activeTextEditor!.document.getText(), '<?php\n\ndeclare(strict_types=1);\n\nuse PHPUnit\\Framework\\TestCase;\n\n'
+        + "final class RoleTest extends TestCase\n{\n    public function testRole(): void\n    {\n        self::markTestIncomplete('Not written yet.');\n    }\n}\n");
+      await open('src/Model/Role.php');
+      await vscode.commands.executeCommand('openphp.goToTest');
+      assert.equal(active(), 'tests/Model/RoleTest.php', 'the new test is found from its class');
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      // The folder goes with the test: what a deleted folder held leaves the index with it.
+      await vscode.workspace.fs.delete(fileUri('tests/Model'), { recursive: true }).then(undefined, () => undefined);
+    }
   });
 
   test('creates a class file in its PSR-4 namespace and indexes it', async () => {

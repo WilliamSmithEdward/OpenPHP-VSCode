@@ -546,6 +546,11 @@
         "category": "OpenPHP"
       },
       {
+        "command": "openphp.goToTest",
+        "title": "%commands.goToTest.title%",
+        "category": "OpenPHP"
+      },
+      {
         "command": "openphp.showDependencies",
         "title": "%commands.showDependencies.title%",
         "category": "OpenPHP"
@@ -621,6 +626,11 @@
           "group": "navigation@91"
         },
         {
+          "command": "openphp.goToTest",
+          "when": "editorLangId == php && resourceScheme == file",
+          "group": "navigation@92"
+        },
+        {
           "command": "openphp.runFile",
           "when": "editorLangId == php && isWorkspaceTrusted",
           "group": "z_openphp@1"
@@ -655,6 +665,10 @@
         },
         {
           "command": "openphp.organizeImports",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.goToTest",
           "when": "editorLangId == php"
         },
         {

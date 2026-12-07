@@ -23,8 +23,9 @@ describe('parser', () => {
   });
 
   test('accepts the bundled stubs', () => {
-    // PHP reports `clone`, `exit` and `die` as functions, so the stubs declare what no file of PHP may.
-    const builtin = /^'(clone|exit|die)' is a reserved word/;
+    // PHP reports `clone`, `exit` and `die` as functions, so the stubs declare what no file of PHP may. They declare
+    // the constructs written like functions too, to hold the manual's words for them.
+    const builtin = /^'(clone|exit|die|array|list|isset|unset|empty|echo|print|eval|include|include_once|require|require_once|__halt_compiler)' is a reserved word/;
     for (const file of readdirSync(join(root, 'stubs'))) {
       expect(errorsOf(readFileSync(join(root, 'stubs', file), 'utf8')).filter((error) => !builtin.test(error)), file).toEqual([]);
     }

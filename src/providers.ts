@@ -10,6 +10,7 @@ import { keyAt, type KeyKind, type KeyUse } from './core/keys';
 import { folds, includes, selections, todos } from './core/ranges';
 import { manualPage, openDoc, TOKEN_MODIFIERS, TOKEN_TYPES, type Completion, type Doc, type Docs, type Resolved, type Span } from './core/service';
 import type { Sym, SymKind } from './core/symbols';
+import { prose } from './core/phpdoc';
 import { classSource } from './core/psr4';
 import { classFileOf, namespaceOf, phpVersionOf } from './launchpad';
 import type { Tools } from './tools';
@@ -36,22 +37,22 @@ function documentation(docs: Docs | undefined, into = new vscode.MarkdownString(
   const { summary, notes, deprecated } = docs ?? {};
   const parts: string[] = [];
   if (deprecated) {
-    parts.push(`**${vscode.l10n.t('Deprecated.')}**${notes?.deprecated ? ` ${notes.deprecated}` : ''}`);
+    parts.push(`**${vscode.l10n.t('Deprecated.')}**${notes?.deprecated ? ` ${prose(notes.deprecated)}` : ''}`);
   }
   if (summary) {
-    parts.push(summary);
+    parts.push(prose(summary));
   }
   // As Visual Studio lays out Quick Info: each section's name on its own line, what it says below it.
   // Signature help leaves the parameters out, since it shows the one being typed beside its own words.
   const params = Object.entries(parameters ? notes?.params ?? {} : {});
   if (params.length > 0) {
-    parts.push(`${vscode.l10n.t('Parameters:')}  \n${params.map(([name, words]) => `\`${name}\` ${words}`).join('  \n')}`);
+    parts.push(`${vscode.l10n.t('Parameters:')}  \n${params.map(([name, words]) => `\`${name}\` ${prose(words)}`).join('  \n')}`);
   }
   if (notes?.returns) {
-    parts.push(`${vscode.l10n.t('Returns:')}  \n${notes.returns}`);
+    parts.push(`${vscode.l10n.t('Returns:')}  \n${prose(notes.returns)}`);
   }
   if (notes?.throws?.length) {
-    parts.push(`${vscode.l10n.t('Exceptions:')}  \n${notes.throws.map((thrown) => `\`${thrown.type.replace(/^\\/, '')}\`${thrown.text ? ` ${thrown.text}` : ''}`).join('  \n')}`);
+    parts.push(`${vscode.l10n.t('Exceptions:')}  \n${notes.throws.map((thrown) => `\`${thrown.type.replace(/^\\/, '')}\`${thrown.text ? ` ${prose(thrown.text)}` : ''}`).join('  \n')}`);
   }
   return into.appendMarkdown(parts.join('\n\n'));
 }
@@ -760,7 +761,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           const start = signature.label.indexOf(label, from);
           from = start + label.length;
           return new vscode.ParameterInformation([start, start + label.length], words?.[signature.names[at]]
-            ? new vscode.MarkdownString(`\`${signature.names[at]}\` ${words[signature.names[at]]}`) : undefined);
+            ? new vscode.MarkdownString(`\`${signature.names[at]}\` ${prose(words[signature.names[at]])}`) : undefined);
         });
         const help = new vscode.SignatureHelp();
         help.signatures = [info];

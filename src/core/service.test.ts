@@ -1235,4 +1235,73 @@ class Square implements Shape {
     expect(typeAt('<?php $out = str_replace("a", "b", "c"); $o|ut;')).toBe('array|string');
     expect(typeAt('<?php $at = (new DateTime)->modify("+1 day"); $a|t;')).toBe('DateTime');
   });
+
+  test('a construct written like a function says what the manual says of it', () => {
+    const summary = (marked: string) => {
+      const { doc, at } = file('test.php', marked);
+      const found = service.hover(doc, at);
+      return found && `${found.code} / ${found.docs?.summary}`;
+    };
+    expect(summary('<?php $a = arr|ay(1, 2);')).toBe('array array(mixed ...$values) / Create an array');
+    expect(summary('<?php li|st($a, $b) = [1, 2];')).toBe('array list(mixed $var, mixed ...$vars) / Assign variables as if they were an array');
+    expect(summary('<?php if (iss|et($a)) {}')).toBe('bool isset(mixed $var, mixed ...$vars) / Determine if a variable is declared and is different than null');
+    expect(summary('<?php if (emp|ty($a)) {}')).toBe('bool empty(mixed $var) / Determine whether a variable is empty');
+    expect(summary('<?php uns|et($a);')).toBe('void unset(mixed $var, mixed ...$vars) / unset() a given variable');
+    expect(summary('<?php ec|ho "a", "b";')).toBe('void echo(string ...$expressions) / Output one or more strings');
+    expect(summary('<?php $n = pri|nt "a";')).toBe('int print(string $expression) / Output a string');
+    expect(summary('<?php ev|al("1;");')).toBe('mixed eval(string $code) / Evaluate a string as PHP code');
+    expect(summary('<?php requ|ire_once "a.php";')).toMatch(/^mixed require_once\(string \$path\) \/ The require_once expression is identical to/);
+    expect(summary('<?php inclu|de "a.php";')).toBe('mixed include(string $path) / The include expression includes and evaluates the specified file.');
+    // The word is the construct only where it is one.
+    for (const elsewhere of ['<?php function f(arr|ay $a) {}', '<?php // ec|ho', '<?php $s = "ec|ho";', '<?php $o->ec|ho;', '<?php A::LI|ST;', '<?php echo "a"|;', '<?php $a = [1|];']) {
+      expect(summary(elsewhere)?.split(' / ')[0] ?? '', elsewhere).not.toMatch(/\(/);
+    }
+  });
+
+  test('a magic constant and Name::class show the value PHP compiles in, where the file settles it', () => {
+    const shown = (marked: string) => {
+      const { doc, at } = file('test.php', marked);
+      const found = service.hover(doc, at);
+      return found && `${found.code} / ${/Value: ` (.*) `$/.exec(found.docs?.summary ?? '')?.[1] ?? 'no value'}`;
+    };
+    const inside = (spot: string): string => `<?php\nnamespace App;\nuse Lib\\Other;\nclass Kid extends Base { function run() {\n${spot}\n} }\ntrait Shared { function tell() { return [__CLASS__, __TRA|IT__]; } }\nfunction free() { return [__FUNCTION__, __METHOD__]; }`;
+    expect(shown(inside('return Kid::cl|ass;'))).toBe('string Kid::class / string(7) "App\\Kid"');
+    expect(shown(inside('return Other::cl|ass;'))).toBe('string Other::class / string(9) "Lib\\Other"');
+    expect(shown(inside('return self::cl|ass;'))).toBe('string self::class / string(7) "App\\Kid"');
+    expect(shown(inside('return static::cl|ass;'))).toBe('string static::class / no value');
+    expect(shown(inside('return $this::cl|ass;'))).toBe('string $this::class / no value');
+    expect(shown(inside('return __CLA|SS__;'))).toBe('string __CLASS__ / string(7) "App\\Kid"');
+    expect(shown(inside('return __MET|HOD__;'))).toBe('string __METHOD__ / string(12) "App\\Kid::run"');
+    expect(shown(inside('return __FUNC|TION__;'))).toBe('string __FUNCTION__ / string(3) "run"');
+    expect(shown(inside('return __NAME|SPACE__;'))).toBe('string __NAMESPACE__ / string(3) "App"');
+    expect(shown(inside('return __LI|NE__;'))).toBe('int __LINE__ / int(5)');
+    expect(shown(inside('return __DI|R__;'))).toBe('string __DIR__ / no value');
+    expect(shown(inside('return __FI|LE__;'))).toBe('string __FILE__ / no value');
+    expect(shown(inside('return fn() => __FUNC|TION__;'))).toBe('string __FUNCTION__ / no value');
+    expect(shown(inside('return 1;'))).toBe('string __TRAIT__ / string(10) "App\\Shared"');
+    expect(shown(inside('return 1;').replace('__TRA|IT__', '__TRAIT__').replace('[__CLASS__', '[__CLA|SS__'))).toBe('string __CLASS__ / no value');
+    expect(shown(inside('return 1;').replace('__TRA|IT__', '__TRAIT__').replace('__METHOD__]', '__MET|HOD__]'))).toBe('string __METHOD__ / string(8) "App\\free"');
+    // A function's name carries its namespace, a method's does not: PHP was asked.
+    expect(shown(inside('return 1;').replace('__TRA|IT__', '__TRAIT__').replace('[__FUNCTION__', '[__FUNC|TION__'))).toBe('string __FUNCTION__ / string(8) "App\\free"');
+    expect(shown('<?php echo __CLA|SS__, __FUNCTION__;')).toBe('string __CLASS__ / string(0) ""');
+    // A constant named `class` cannot be, and another constant is its own.
+    expect(shown(inside('return Kid::LI|MIT;'))).toBeUndefined();
+  });
+
+  test('a member is found through a class above that is declared twice', () => {
+    file('vendor/tool/TestCase.php', '<?php\nnamespace PHPUnit\\Framework;\nabstract class TestCase {}');
+    file('vendor/phpunit/TestCase.php', '<?php\nnamespace PHPUnit\\Framework;\nabstract class Assert { final public static function assertSame(mixed $expected, mixed $actual): void {} }\nabstract class TestCase extends Assert {}');
+    file('tests/BaseTestCase.php', '<?php\nnamespace Tests;\nabstract class BaseTestCase extends \\PHPUnit\\Framework\\TestCase {}');
+    expect(hover('<?php\nnamespace Tests;\nfinal class ThingTest extends BaseTestCase { function testIt() { self::assert|Same(1, 1); } }')).toBe('void Assert::assertSame(mixed $expected, mixed $actual)');
+    expect(hover('<?php \\PHPUnit\\Framework\\TestCase::assert|Same(1, 1);')).toBe('void Assert::assertSame(mixed $expected, mixed $actual)');
+    expect(labels('<?php\nnamespace Tests;\nfinal class ThingTest extends BaseTestCase { function testIt() { self::ass| } }')).toContain('assertSame');
+  });
+
+  test('completion lists a construct once', () => {
+    expect(labels('<?php iss|').filter((label) => label === 'isset')).toHaveLength(1);
+    const { doc, at } = file('test.php', '<?php iss|');
+    expect(service.complete(doc, at).find((item) => item.label === 'isset')).toMatchObject({ kind: 'function', detail: 'bool isset(mixed $var, mixed ...$vars)' });
+    const echo = file('test.php', '<?php ech|');
+    expect(service.complete(echo.doc, echo.at).filter((item) => item.label === 'echo')).toEqual([{ label: 'echo', kind: 'keyword' }]);
+  });
 });

@@ -4,7 +4,8 @@
  */
 import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
-import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, type ClassKind } from './core/psr4';
+import { counterpart, nearest, testSource } from './core/phpunit';
+import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, testFileFor, type ClassKind } from './core/psr4';
 import { lowestVersion } from './core/versions';
 import type { Workspace } from './workspace';
 
@@ -51,6 +52,7 @@ export const GROUPS: { label: string; actions: Action[] }[] = [
     label: 'Test',
     actions: [
       { label: 'Run All Tests', tip: 'Runs every test the Testing view lists, PHPUnit and Pest tests among them.', icon: 'run-all', command: 'testing.runAll' },
+      { label: 'Go to Test', tip: 'Opens the test of the class in the editor, or the class a test is of, and offers to create a test that is not there.', icon: 'go-to-file', command: 'openphp.goToTest', onFile: true },
       { label: 'Open Test Explorer', tip: 'Shows the tests in the Testing view, to run, debug or cover them one by one.', icon: 'beaker', command: 'workbench.view.testing.focus' },
     ],
   },
@@ -364,6 +366,77 @@ async function newFile(request?: vscode.Uri | NewFileRequest): Promise<vscode.Ur
   return uri;
 }
 
+export interface GoToTestRequest {
+  /** Create a test that is not there without asking: where the class's place says, or at this path from composer.json's folder. */
+  create?: boolean | string;
+}
+
+/**
+ * Opens the test of the class in the editor, or the class a test is of. The two answer to each other by file name,
+ * `User.php` and `UserTest.php`, which holds for Pest's tests too; of several, the one whose folders match wins,
+ * and a tie is asked about. A class with no test is offered one, where its place in its namespace puts it.
+ */
+async function goToTest(request: GoToTestRequest = {}): Promise<vscode.Uri | undefined> {
+  const from = phpFileOf();
+  if (!from) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('Open a PHP file to go to its test.'));
+    return undefined;
+  }
+  const base = from.path.slice(from.path.lastIndexOf('/') + 1).replace(/\.php$/i, '');
+  const wanted = counterpart(base);
+  const found = await vscode.workspace.findFiles(`**/${wanted.name}.php`, '**/{node_modules,vendor}/**', 50);
+  if (found.length > 0) {
+    const best = nearest(from.path, found.map((uri) => uri.path)).map((path) => found.find((uri) => uri.path === path)!);
+    const target = best.length === 1 ? best[0] : (await vscode.window.showQuickPick(
+      best.map((uri) => ({ label: vscode.workspace.asRelativePath(uri), uri })),
+      { title: wanted.isTest ? vscode.l10n.t('Go to Test') : vscode.l10n.t('Go to Tested Class'), placeHolder: vscode.l10n.t('More than one file is named {0}.php', wanted.name) },
+    ))?.uri;
+    if (target) {
+      await vscode.window.showTextDocument(target);
+    }
+    return target;
+  }
+  if (!wanted.isTest) {
+    void vscode.window.showInformationMessage(vscode.l10n.t('No {0}.php was found for this test.', wanted.name));
+    return undefined;
+  }
+  const manifest = await composerOf(vscode.Uri.joinPath(from, '..'));
+  const root = manifest?.at ?? vscode.workspace.getWorkspaceFolder(from)?.uri ?? vscode.Uri.joinPath(from, '..');
+  const suggested = testFileFor(from.path.slice(root.path.length + 1), manifest?.json);
+  let relative = typeof request.create === 'string' ? request.create : request.create ? suggested : undefined;
+  if (!request.create) {
+    const create = vscode.l10n.t('Create Test');
+    if (await vscode.window.showInformationMessage(vscode.l10n.t('{0} has no test: no file is named {1}.php.', base, wanted.name), create) !== create) {
+      return undefined;
+    }
+    relative = await vscode.window.showInputBox({
+      title: vscode.l10n.t('New Test'),
+      prompt: vscode.l10n.t('Where to create the test, from {0}', vscode.workspace.asRelativePath(root, true)),
+      value: suggested,
+      // The folders are what a project may place differently; the name is the class's.
+      valueSelection: [0, Math.max(suggested.lastIndexOf('/'), 0)],
+      validateInput: async (value) => (!/^[^\\:*?"<>|]+\.php$/i.test(value) || value.startsWith('/') || value.split('/').includes('..') ? vscode.l10n.t('Give a path to a .php file inside the project, with forward slashes.')
+        : await exists(vscode.Uri.joinPath(root, value)) ? vscode.l10n.t('{0} already exists.', value) : undefined),
+    });
+  }
+  if (!relative) {
+    return undefined;
+  }
+  const uri = vscode.Uri.joinPath(root, relative);
+  if (await exists(uri)) {
+    void vscode.window.showErrorMessage(vscode.l10n.t('{0} already exists.', vscode.workspace.asRelativePath(uri)));
+    return undefined;
+  }
+  const folder = vscode.Uri.joinPath(uri, '..');
+  // A project that has Pest gets a Pest test.
+  const pest = await exists(vscode.Uri.joinPath(root, 'tests', 'Pest.php')) || await exists(vscode.Uri.joinPath(root, 'vendor', 'pestphp', 'pest'));
+  const name = relative.slice(relative.lastIndexOf('/') + 1).replace(/\.php$/i, '');
+  await vscode.workspace.fs.createDirectory(folder);
+  await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(testSource(name, await namespaceOf(folder), pest)));
+  await vscode.window.showTextDocument(uri);
+  return uri;
+}
+
 export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputChannel): vscode.Disposable[] {
   /** The commands the manifest turns off in an untrusted workspace, which the tree shows greyed out. */
   const needsTrust = new Set<string>(((vscode.extensions.getExtension('WilliamSmithE.openphp')?.packageJSON as
@@ -420,7 +493,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     },
     getTreeItem(row) {
       if ('group' in row) {
-        const group = new vscode.TreeItem(vscode.l10n.t(row.group.label), vscode.TreeItemCollapsibleState.Expanded);
+        const group = new vscode.TreeItem(vscode.l10n.t(row.group.label), vscode.TreeItemCollapsibleState.Collapsed);
         // With an id, a group stays as the user left it, open or closed, when the tree is drawn again.
         group.id = `group:${row.group.label}`;
         return group;
@@ -593,6 +666,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     vscode.commands.registerCommand('openphp.startServer', startServer),
     vscode.commands.registerCommand('openphp.composer', composer),
     vscode.commands.registerCommand('openphp.newFile', newFile),
+    vscode.commands.registerCommand('openphp.goToTest', goToTest),
     vscode.commands.registerCommand('openphp.reindex', () => vscode.window.withProgress({ location: { viewId: 'openphp.launchpad' } }, () => workspace.scan())),
     vscode.commands.registerCommand('openphp.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:WilliamSmithE.openphp')),
     vscode.commands.registerCommand('openphp.showLog', () => log.show()),
