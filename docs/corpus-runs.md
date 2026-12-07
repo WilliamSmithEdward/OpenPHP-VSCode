@@ -21,9 +21,9 @@ dependencies were not installed, so every project was read without its
 ## How
 
 `src/core/corpus.test.ts` is the harness. It is skipped unless `CORPUS` names
-a folder:
+a folder and `CORPUS_REPORT` a file:
 
-    CORPUS=/path/to/project NODE_OPTIONS=--expose-gc npx vitest run src/core/corpus.test.ts
+    CORPUS=/path/to/project CORPUS_REPORT=/path/to/report.json NODE_OPTIONS=--expose-gc npx vitest run src/core/corpus.test.ts
 
 It does what the extension does with a workspace, without the editor:
 
@@ -35,9 +35,9 @@ It does what the extension does with a workspace, without the editor:
 
 The report is JSON: the timings as p50, p95, p99 and maximum, the slowest
 files, the heap after indexing, every syntax error, and each kind of problem
-with its count and up to forty samples. It goes to `CORPUS_REPORT`, or to
-`openphp-corpus-<folder>.json` in the temporary folder. `CORPUS_ONLY` keeps
-the files whose path contains it, for a second look at one folder.
+with its count and up to forty samples. It goes to the file `CORPUS_REPORT`
+names, and without one the harness is skipped. `CORPUS_ONLY` keeps the files
+whose path contains it, for a second look at one folder.
 
 The harness drives the core only. It does not prove a provider is registered
 or that the editor shows what the core answers; the integration suite does.

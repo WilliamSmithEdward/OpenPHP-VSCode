@@ -1,9 +1,8 @@
-// The engine over a real project, for docs/corpus-runs.md. Skipped unless CORPUS is the path of a project's folder:
-//   CORPUS=/path/to/project NODE_OPTIONS=--expose-gc npx vitest run src/core/corpus.test.ts
-// The report goes to CORPUS_REPORT, or to openphp-corpus-<folder>.json in the temporary folder.
+// The engine over a real project, for docs/corpus-runs.md. Skipped unless CORPUS is the path of a project's folder
+// and CORPUS_REPORT the file the report is written to:
+//   CORPUS=/path/to/project CORPUS_REPORT=/path/to/report.json NODE_OPTIONS=--expose-gc npx vitest run src/core/corpus.test.ts
 // CORPUS_ONLY keeps the files whose path contains it.
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { test } from 'vitest';
 import { check } from './checks';
@@ -15,12 +14,12 @@ import type { Sym } from './symbols';
 const root = process.env.CORPUS ? resolve(process.env.CORPUS) : '';
 const name = basename(root);
 const only = process.env.CORPUS_ONLY;
-const reportPath = process.env.CORPUS_REPORT ?? join(tmpdir(), `openphp-corpus-${name}${only ? '-only' : ''}.json`);
+const reportPath = process.env.CORPUS_REPORT ?? '';
 
 const quantile = (sorted: number[], q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0;
 const round = (n: number): number => Math.round(n * 100) / 100;
 
-test.skipIf(!root)('corpus', { timeout: 3_600_000 }, () => {
+test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
   const files = (readdirSync(root, { recursive: true }) as string[])
     .map((file) => file.replace(/\\/g, '/'))
     .filter((file) => file.endsWith('.php') && !file.startsWith('.git/') && !/(^|\/)node_modules\//.test(file) && !/(^|\/)vendor\/.*\/[Tt]ests\//.test(file))
