@@ -826,11 +826,21 @@
             ],
             "description": "%configuration.Index.index.exclude.description%"
           },
-          "openphp.index.maxFileSize": {
-            "type": "integer",
+          "openphp.index.include": {
+            "type": "array",
             "order": 1,
             "scope": "resource",
-            "default": 1000000,
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "%configuration.Index.index.include.description%"
+          },
+          "openphp.index.maxFileSize": {
+            "type": "integer",
+            "order": 2,
+            "scope": "resource",
+            "default": 10000000,
             "minimum": 1000,
             "description": "%configuration.Index.index.maxFileSize.description%"
           }

@@ -26,6 +26,8 @@ export interface KeyUse {
   made?: boolean;
   /** The span is a method's name, a policy's ability, which is a method first: the caret there finds the method. */
   method?: boolean;
+  /** A dynamic WordPress hook whose variable parts were turned into `*`, such as `save_post_*`. */
+  pattern?: boolean;
 }
 
 const FIRES = /^\\?(do_action(_ref_array|_deprecated)?|apply_filters(_ref_array|_deprecated)?)$/i;
@@ -77,6 +79,120 @@ function plain(node: Node | undefined, src: string): { text: string; start: numb
   return /[\\'"`\s]/.test(text) ? undefined : { text, start: node.start + 1, end: node.end - 1 };
 }
 
+/**
+ * Matches a dynamic hook pattern such as `save_post_*` or `manage_*_columns` against a concrete hook name.
+ * Each `*` stands for one or more characters, without regex backtracking.
+ */
+export function hookPatternMatch(pattern: string, name: string): boolean {
+  const parts = pattern.split('*');
+  if (parts.length < 2) {
+    return pattern === name;
+  }
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  if (!name.startsWith(first) || !name.endsWith(last)) {
+    return false;
+  }
+  let pos = first.length;
+  const end = name.length - last.length;
+  if (pos > end) {
+    return false;
+  }
+  for (let i = 1; i < parts.length - 1; i++) {
+    const part = parts[i];
+    // At least one character must stand for the preceding `*`.
+    const found = name.indexOf(part, pos + 1);
+    if (found < 0 || found + part.length > end) {
+      return false;
+    }
+    pos = found + part.length;
+  }
+  // The final `*` must match at least one character before `last`.
+  return pos < end;
+}
+
+/**
+ * A hook name written as a plain string, an interpolated string (`"save_post_{$type}"`), or a `.` concatenation
+ * (`'save_post_' . $type`). Dynamic names keep their static parts with `*` for each variable part, and require at
+ * least one static piece of two or more characters so a bare `$hook` variable is still left out.
+ */
+function hookName(node: Node | undefined, src: string): { text: string; start: number; end: number; pattern?: boolean } | undefined {
+  const simple = plain(node, src);
+  if (simple) {
+    return simple;
+  }
+  if (!node) {
+    return undefined;
+  }
+  const segments: string[] = [];
+  const pushWildcard = (): void => {
+    if (segments[segments.length - 1] !== '*') {
+      segments.push('*');
+    }
+  };
+  const collect = (expr: Node): boolean => {
+    const lit = plain(expr, src);
+    if (lit) {
+      if (lit.text.includes('*')) {
+        return false;
+      }
+      segments.push(lit.text);
+      return true;
+    }
+    if (expr.kind === 'Literal' && expr.type === 'string' && expr.parts && src[expr.start] === '"') {
+      let at = expr.start + 1;
+      const limit = expr.end - 1;
+      for (const part of expr.parts) {
+        let before = part.start;
+        let after = part.end;
+        // Strip surrounding `{...}` or `${...}` syntax from the static slices around an interpolated expression.
+        if (before > at && src[before - 1] === '{') {
+          before--;
+          if (before > at && src[before - 1] === '$') {
+            before--;
+          }
+          if (after < limit && src[after] === '}') {
+            after++;
+          }
+        }
+        if (before > at) {
+          const piece = src.slice(at, before);
+          if (/[\\'"`\s*]/.test(piece)) {
+            return false;
+          }
+          segments.push(piece);
+        }
+        pushWildcard();
+        at = after;
+      }
+      if (at < limit) {
+        const tail = src.slice(at, limit);
+        if (/[\\'"`\s*]/.test(tail)) {
+          return false;
+        }
+        segments.push(tail);
+      }
+      return true;
+    }
+    if (expr.kind === 'Binary' && expr.op === '.') {
+      return collect(expr.left) && collect(expr.right);
+    }
+    pushWildcard();
+    return true;
+  };
+  if (!collect(node)) {
+    return undefined;
+  }
+  const hasWildcard = segments.includes('*');
+  const hasStatic = segments.some((seg) => seg !== '*' && seg.length >= 2);
+  if (!hasWildcard || !hasStatic) {
+    return undefined;
+  }
+  const text = segments.join('');
+  const quoted = node.kind === 'Literal' && node.type === 'string' && src[node.start] === '"';
+  return { text, start: quoted ? node.start + 1 : node.start, end: quoted ? node.end - 1 : node.end, pattern: true };
+}
+
 /** The argument a parameter takes: by its name, else by its place among the positional arguments. */
 export function argument(args: readonly Arg[], name: string, position: number): Node | undefined {
   const named = args.find((arg) => arg.name?.name === name);
@@ -124,9 +240,9 @@ export function keyUses(program: Program, src: string, resolveClass: (name: stri
       // `(add_action)('init')` calls the value of a constant named add_action.
       const fires = FIRES.test(node.callee.name);
       const first = node.args[0];
-      const name = (fires || LISTENS.test(node.callee.name)) && first && !first.name && !first.spread ? plain(first.value, src) : undefined;
+      const name = (fires || LISTENS.test(node.callee.name)) && first && !first.name && !first.spread ? hookName(first.value, src) : undefined;
       if (name) {
-        uses.push({ kind: 'hook', name: name.text, start: name.start, end: name.end, declares: fires });
+        uses.push({ kind: 'hook', name: name.text, start: name.start, end: name.end, declares: fires, ...(name.pattern ? { pattern: true } : {}) });
       }
       // `app('billing')` and `resolve('billing')` make what the container binds the name to.
       const made = /^\\?(app|resolve)$/i.test(node.callee.name) ? plain(argument(node.args, 'abstract', 0), src) : undefined;

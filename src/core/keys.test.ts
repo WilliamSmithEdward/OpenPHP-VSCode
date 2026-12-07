@@ -35,9 +35,33 @@ class Plugin { function boot() { do_action('plugin/loaded'); } }
     expect(keys("<?php add_filter('x', 'f'); remove_all_actions('y');")).toEqual(['hook uses x x', 'hook uses y y']);
   });
 
-  test('a name made at run time, or a call that is not WordPress\'s, is no hook', () => {
+  test('dynamic hooks with static prefixes or suffixes match concrete hook names in both directions', () => {
+    const core = openDoc('file:///core.php', `<?php
+do_action("save_post_{$post->post_type}", $id);
+apply_filters('manage_' . $post_type . '_posts_columns', $cols);
+`);
+    const plugin = openDoc('file:///plugin.php', `<?php
+add_action('save_post_product', 'on_save');
+add_filter('manage_page_posts_columns', 'on_cols');
+add_action('save_post_', 'too_short');
+`);
+    expect(core.info.keys.map((use) => `${use.name}:${use.pattern}`)).toEqual(['save_post_*:true', 'manage_*_posts_columns:true']);
+    const index = new Index();
+    index.set(core.info);
+    index.set(plugin.info);
+    // Concrete listener finds dynamic firing site and itself.
+    expect(index.keys('hook', 'save_post_product').map(({ uri, use }) => `${uri}:${use.declares}`)).toEqual(['file:///plugin.php:false', 'file:///core.php:true']);
+    expect(index.keys('hook', 'manage_page_posts_columns').map(({ uri, use }) => `${uri}:${use.declares}`)).toEqual(['file:///plugin.php:false', 'file:///core.php:true']);
+    // Empty wildcard match (`save_post_`) does not match `save_post_*`.
+    expect(index.keys('hook', 'save_post_').map(({ uri }) => uri)).toEqual(['file:///plugin.php']);
+    // Dynamic firing site finds concrete listeners for references.
+    expect(index.keys('hook', 'save_post_*').map(({ uri, use }) => `${uri}:${use.name}`)).toEqual(['file:///core.php:save_post_*', 'file:///plugin.php:save_post_product']);
+    expect(index.definedKeys('hook')).toEqual(['save_post_*', 'manage_*_posts_columns']);
+  });
+
+  test('a bare variable, single-char prefix, or call that is not WordPress\'s is no hook', () => {
     expect(keys(`<?php
-do_action($name); do_action("save_{$type}"); do_action('a' . $b); do_action(hook: 'named'); do_action(...$args);
+do_action($name); do_action("{$type}"); do_action('a' . $b); do_action(hook: 'named'); do_action(...$args);
 do_action('with space'); do_action('esc\\'aped'); do_action('back\`tick'); Foo\\do_action('x'); $wp->do_action('x'); (do_action)('x'); my_add_action('x');
 do_action(<<<'EOT'
 heredoc

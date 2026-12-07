@@ -1,6 +1,6 @@
 /** Every declaration the workspace and the stubs hold, by fully qualified name. */
 import { castType, MODEL, modelTable, type ColumnEvent } from './eloquent';
-import type { KeyKind, KeyUse } from './keys';
+import { hookPatternMatch, type KeyKind, type KeyUse } from './keys';
 import { generatedClass, MAGENTO_GENERATOR, type ExtensionAttribute } from './magento';
 import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbols';
 
@@ -46,12 +46,39 @@ export class Index {
   private readonly extensionTable = new Map<string, ExtensionAttribute[]>();
   /** Every use of a hook or a route, by its kind and name, with the file it is in. */
   private readonly keyTable = new Map<string, { uri: string; use: KeyUse }[]>();
+  /** Dynamic WordPress hook patterns (`save_post_*`), keyed by pattern name. */
+  private readonly hookPatterns = new Map<string, { uri: string; use: KeyUse }[]>();
   /** What every migration adds to a table and drops from it, by the table's name, with the file it is in. */
   private readonly columnTable = new Map<string, { uri: string; event: ColumnEvent }[]>();
 
-  /** Where a hook or a route is defined and used. Its name is matched exactly, as WordPress and Symfony match it. */
+  /** Where a hook or a route is defined and used. Dynamic WordPress hook patterns (`save_post_*`) match concrete hook names in both directions. */
   keys(kind: KeyKind, name: string): readonly { uri: string; use: KeyUse }[] {
-    return this.keyTable.get(`${kind}:${name}`) ?? [];
+    const exact = this.keyTable.get(`${kind}:${name}`) ?? [];
+    if (kind !== 'hook') {
+      return exact;
+    }
+    if (name.includes('*')) {
+      const matched: { uri: string; use: KeyUse }[] = [...exact];
+      for (const [key, uses] of this.keyTable) {
+        if (key.startsWith('hook:')) {
+          const other = key.slice(5);
+          if (!other.includes('*') && hookPatternMatch(name, other)) {
+            matched.push(...uses);
+          }
+        }
+      }
+      return matched;
+    }
+    if (this.hookPatterns.size === 0) {
+      return exact;
+    }
+    let matched: { uri: string; use: KeyUse }[] | undefined;
+    for (const [pattern, uses] of this.hookPatterns) {
+      if (hookPatternMatch(pattern, name)) {
+        (matched ??= [...exact]).push(...uses);
+      }
+    }
+    return matched ?? exact;
   }
 
   /** The class a container binding makes, when every binding of the name names the same one. */
@@ -111,6 +138,14 @@ export class Index {
       } else {
         this.keyTable.set(key, [{ uri: info.uri, use }]);
       }
+      if (use.kind === 'hook' && use.pattern) {
+        const patterns = this.hookPatterns.get(use.name);
+        if (patterns) {
+          patterns.push({ uri: info.uri, use });
+        } else {
+          this.hookPatterns.set(use.name, [{ uri: info.uri, use }]);
+        }
+      }
     }
     for (const event of info.columns ?? []) {
       const events = this.columnTable.get(event.table);
@@ -158,6 +193,14 @@ export class Index {
         this.keyTable.set(key, rest);
       } else {
         this.keyTable.delete(key);
+      }
+    }
+    for (const pattern of new Set(info.keys.filter((use) => use.kind === 'hook' && use.pattern).map((use) => use.name))) {
+      const rest = this.hookPatterns.get(pattern)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.hookPatterns.set(pattern, rest);
+      } else {
+        this.hookPatterns.delete(pattern);
       }
     }
     for (const table of new Set((info.columns ?? []).map((event) => event.table))) {
