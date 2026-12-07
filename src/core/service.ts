@@ -1300,10 +1300,45 @@ export class Service {
   implementationsOf(sym: Sym): Sym[] {
     if (sym.kind === 'method' && sym.container) {
       const wanted = sym.name.toLowerCase();
-      return this.index.descendants(sym.container).flatMap((cls) => (cls.members ?? [])
-        .filter((member) => member.kind === 'method' && !member.magic && !member.modifiers.includes('abstract') && member.name.toLowerCase() === wanted));
+      const found: Sym[] = [];
+      const seen = new Set<Sym>();
+      const add = (member: Sym): void => {
+        if (!seen.has(member)) {
+          seen.add(member);
+          found.push(member);
+        }
+      };
+      const classes = [...this.index.descendants(sym.container), ...this.index.preferences(sym.container).flatMap((pref) => this.index.lookup('class', pref.type))];
+      for (const cls of classes) {
+        for (const member of cls.members ?? []) {
+          if (member.kind === 'method' && !member.magic && !member.modifiers.includes('abstract') && member.name.toLowerCase() === wanted) {
+            add(member);
+          }
+        }
+      }
+      // Magento DI plugins (`before*`, `after*`, `around*`) intercepting this method.
+      const pluginNames = new Set([`before${wanted}`, `after${wanted}`, `around${wanted}`]);
+      for (const plugin of this.index.pluginsFor(sym.container)) {
+        for (const cls of this.index.lookup('class', plugin.plugin)) {
+          for (const member of cls.members ?? []) {
+            if (member.kind === 'method' && !member.magic && pluginNames.has(member.name.toLowerCase())) {
+              add(member);
+            }
+          }
+        }
+      }
+      return found;
     }
-    return sym.members && !sym.container ? this.index.descendants(sym.fqn) : [];
+    if (sym.members && !sym.container) {
+      const descendants = this.index.descendants(sym.fqn);
+      const prefs = this.index.preferences(sym.fqn).flatMap((pref) => this.index.lookup('class', pref.type));
+      if (prefs.length === 0) {
+        return descendants;
+      }
+      const seen = new Set(descendants);
+      return [...descendants, ...prefs.filter((cls) => !seen.has(cls))];
+    }
+    return [];
   }
 
   /**
@@ -1360,7 +1395,26 @@ export class Service {
 
   /** The methods a method overrides or implements: its namesakes in the classes, traits and interfaces above its own. A private one is not inherited. */
   bases(sym: Sym): Sym[] {
-    return this.basesOf(sym, false);
+    const inherited = this.basesOf(sym, false);
+    if (sym.kind !== 'method' || !sym.container) {
+      return inherited;
+    }
+    // A Magento plugin method (`beforeSave`, `afterSave`, `aroundSave`) links back to the intercepted target method.
+    const match = /^(?:before|after|around)([A-Z]\w*)$/.exec(sym.name);
+    if (!match) {
+      return inherited;
+    }
+    const targetName = match[1].toLowerCase();
+    const seen = new Set(inherited);
+    const out = [...inherited];
+    for (const reg of this.index.pluginTargets(sym.container)) {
+      const method = this.index.member(reg.target, ['method'], targetName);
+      if (method && !seen.has(method)) {
+        seen.add(method);
+        out.push(method);
+      }
+    }
+    return out;
   }
 
   /** The nearest of `bases`, found without walking any further up: what a code lens names. */

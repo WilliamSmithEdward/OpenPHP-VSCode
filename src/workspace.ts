@@ -9,7 +9,7 @@ import type { ColumnEvent } from './core/eloquent';
 import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
 import type { KeyUse } from './core/keys';
-import { magentoXml, type ExtensionAttribute } from './core/magento';
+import { magentoXml, type ExtensionAttribute, type MagentoPlugin, type MagentoPreference } from './core/magento';
 import { openDoc, Service, type Doc, type Span } from './core/service';
 import type { FileInfo, NameContext, Sym } from './core/symbols';
 import { mayMentionHash, wordFilter, wordHashes } from './core/words';
@@ -39,6 +39,8 @@ interface CachedFileEntry {
   keys: KeyUse[];
   columns?: ColumnEvent[];
   extensions?: ExtensionAttribute[];
+  preferences?: MagentoPreference[];
+  plugins?: MagentoPlugin[];
 }
 
 interface WorkspaceCacheFile {
@@ -620,6 +622,8 @@ export class Workspace implements vscode.Disposable {
       keys: entry.keys,
       ...(entry.columns ? { columns: entry.columns } : {}),
       ...(entry.extensions ? { extensions: entry.extensions } : {}),
+      ...(entry.preferences ? { preferences: entry.preferences } : {}),
+      ...(entry.plugins ? { plugins: entry.plugins } : {}),
     };
     const buf = Buffer.from(entry.words, 'base64');
     const words = new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength >>> 2);
@@ -664,6 +668,8 @@ export class Workspace implements vscode.Disposable {
           keys: info.keys,
           ...(info.columns ? { columns: info.columns } : {}),
           ...(info.extensions ? { extensions: info.extensions } : {}),
+          ...(info.preferences ? { preferences: info.preferences } : {}),
+          ...(info.plugins ? { plugins: info.plugins } : {}),
         };
       }
       await mkdir(this.storageDir.fsPath, { recursive: true });

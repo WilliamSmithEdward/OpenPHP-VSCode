@@ -194,4 +194,35 @@ describe('the virtual types of a di.xml', () => {
     expect(service.hover(doc, src.indexOf('start()') + 1)?.code).toBe('bool Session::start()');
     expect(check(service, doc, { undefinedNames: true }).map((problem) => problem.message)).toEqual(['Undefined class Acme\\Shop\\Model\\Untyped']);
   });
+
+  test('preferences and plugins link interfaces to implementations and plugin methods to target methods', () => {
+    const { index, service } = project('<?php namespace Acme\\Shop\\Api; interface ProductRepositoryInterface { public function save(): void; }');
+    index.set(openDoc('file:///src/repo.php', '<?php namespace Acme\\Shop\\Model; class CustomProductRepo { public function save(): void {} }').info);
+    index.set(openDoc('file:///src/plugin.php', '<?php namespace Acme\\Shop\\Plugin; class SaveLogger { public function beforeSave(): void {} public function afterSave(): void {} }').info);
+    index.set(openDoc('file:///src/off.php', '<?php namespace Acme\\Shop\\Plugin; class OffPlugin { public function aroundSave(): void {} }').info);
+    const di = `<?xml version="1.0"?>
+<config>
+    <preference for="Acme\\Shop\\Api\\ProductRepositoryInterface" type="Acme\\Shop\\Model\\CustomProductRepo"/>
+    <type name="Acme\\Shop\\Model\\CustomProductRepo">
+        <plugin name="save_logger" type="Acme\\Shop\\Plugin\\SaveLogger"/>
+        <plugin name="off_plugin" type="Acme\\Shop\\Plugin\\OffPlugin" disabled="true"/>
+    </type>
+</config>`;
+    index.set(virtualTypes('file:///etc/di.xml', di));
+    const iface = index.lookup('class', 'Acme\\Shop\\Api\\ProductRepositoryInterface')[0];
+    expect(service.implementationsOf(iface).map((sym) => sym.fqn)).toEqual(['Acme\\Shop\\Model\\CustomProductRepo']);
+    const ifaceSave = index.member('Acme\\Shop\\Api\\ProductRepositoryInterface', ['method'], 'save')!;
+    expect(service.implementationsOf(ifaceSave).map((sym) => sym.fqn)).toEqual(['Acme\\Shop\\Model\\CustomProductRepo::save']);
+    const repoSave = index.member('Acme\\Shop\\Model\\CustomProductRepo', ['method'], 'save')!;
+    expect(service.implementationsOf(repoSave).map((sym) => sym.fqn)).toEqual([
+      'Acme\\Shop\\Plugin\\SaveLogger::beforeSave',
+      'Acme\\Shop\\Plugin\\SaveLogger::afterSave',
+    ]);
+    const beforeSave = index.member('Acme\\Shop\\Plugin\\SaveLogger', ['method'], 'beforeSave')!;
+    expect(service.bases(beforeSave).map((sym) => sym.fqn)).toEqual(['Acme\\Shop\\Model\\CustomProductRepo::save']);
+    index.delete('file:///etc/di.xml');
+    expect(service.implementationsOf(iface)).toEqual([]);
+    expect(service.implementationsOf(repoSave)).toEqual([]);
+    expect(service.bases(beforeSave)).toEqual([]);
+  });
 });
