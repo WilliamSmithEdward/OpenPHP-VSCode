@@ -64,6 +64,33 @@ class Circle extends Drawn {}`);
     expect(names(index, 'Leaf')).toEqual(['Leaf']);
     expect(index.member('Leaf', ['method'], 'hello')).toBeUndefined();
   });
+
+  test('keeps cached hierarchies and updates offsets when an edit stays inside a body', () => {
+    const index = indexOf('class Base { function hello() { return 1; } }\nclass Leaf extends Base { function world() { return 2; } }');
+    const cached = index.members('Leaf');
+    const beforeWorld = index.member('Leaf', ['method'], 'world')!.nameStart;
+    const edited = '<?php\nclass Base { function hello() { $x = 123456; return $x; } }\nclass Leaf extends Base { function world() { return 2; } }';
+    index.set(openDoc('file:///a.php', edited).info);
+    // Same cached array reference proves memberCache was preserved across the body-only edit.
+    expect(index.members('Leaf')).toBe(cached);
+    const afterWorld = index.member('Leaf', ['method'], 'world')!.nameStart;
+    expect(afterWorld).toBeGreaterThan(beforeWorld);
+    expect(edited.slice(afterWorld, afterWorld + 5)).toBe('world');
+    expect(index.files.get('file:///a.php')!.byStart.get(afterWorld)?.name).toBe('world');
+    // Adding a declaration invalidates the cache as before.
+    index.set(openDoc('file:///a.php', `${edited.slice(0, -1)} function added() {} }`).info);
+    expect(index.members('Leaf')).not.toBe(cached);
+    expect(index.member('Leaf', ['method'], 'added')?.name).toBe('added');
+  });
+
+  test('ranks workspace symbol search by exact, prefix, substring and subsequence', () => {
+    const index = new Index();
+    index.set(openDoc('file:///a.php', '<?php\nnamespace App;\nclass User {}\nclass UserService { function save() {} }\nclass SuperUser {}\nclass U_S_E_R {}').info);
+    expect(index.search('User', 10).map((sym) => sym.name)).toEqual(['User', 'UserService', 'SuperUser', 'U_S_E_R']);
+    expect(index.search('App\\UserService::save', 10).map((sym) => sym.fqn)).toEqual(['App\\UserService::save']);
+    expect(index.search('User', 2).map((sym) => sym.name)).toEqual(['User', 'UserService']);
+    expect(index.search('', 2)).toHaveLength(2);
+  });
 });
 
 /**

@@ -9,19 +9,38 @@ export interface Embedded {
 }
 
 export function embedded(src: string, blade = false): Embedded {
-  const stretches = lex(src).filter((token) => token.kind === 'html');
-  let html = '';
-  let at = 0;
-  for (const { start, end } of stretches) {
-    html += src.slice(at, start).replace(/[^\r\n]/g, ' ') + src.slice(start, end);
-    at = end;
+  // A pure PHP file with no closing tag has no HTML at all: skip lexing and blanking.
+  if (!blade && /^<\?php(?:\s|$)/i.test(src) && !src.includes('?>')) {
+    let blanked: string | undefined;
+    return {
+      get html(): string {
+        return (blanked ??= src.replace(/[^\r\n]/g, ' '));
+      },
+      covers: () => false,
+    };
   }
-  html += src.slice(at).replace(/[^\r\n]/g, ' ');
+  const stretches = lex(src).filter((token) => token.kind === 'html');
+  const buildHtml = (): string => {
+    let html = '';
+    let at = 0;
+    for (const { start, end } of stretches) {
+      html += src.slice(at, start).replace(/[^\r\n]/g, ' ') + src.slice(start, end);
+      at = end;
+    }
+    return html + src.slice(at).replace(/[^\r\n]/g, ' ');
+  };
   const inHtml = (offset: number): boolean => stretches.some(({ start, end }) => start <= offset && offset <= end && end > start);
   if (!blade) {
-    return { html, covers: inHtml };
+    let cached: string | undefined;
+    return {
+      get html(): string {
+        return (cached ??= buildHtml());
+      },
+      covers: inHtml,
+    };
   }
   // In a Blade template, the echoes, comments and directives are not HTML either.
+  let html = buildHtml();
   const spans = bladeSpans(html);
   for (const { start, end } of spans) {
     html = html.slice(0, start) + html.slice(start, end).replace(/[^\r\n]/g, ' ') + html.slice(end);

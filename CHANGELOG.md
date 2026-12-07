@@ -65,6 +65,15 @@
   parse a file that is not open to say where in it a name is. In a project
   whose functions sit in large files, going to one took several milliseconds
   and now takes about one.
+- Faster editor responses across the hot paths: pure PHP files skip the HTML
+  lexer on hover and completion; closed-file locations resolve from indexed
+  line starts without reading the file from disk; workspace symbol search
+  caches lower-cased names and stops early once higher tiers fill the limit;
+  Find All References skips stubs for workspace symbols, filters by whole
+  words and reuses the indexed `FileInfo` instead of re-analyzing files;
+  body-only edits keep cross-file inheritance and member caches warm; and
+  startup loads a prebuilt stub index (`out/stubs.json`) with a concurrency
+  pool instead of re-parsing the stubs on every launch.
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.

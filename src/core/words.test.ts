@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { mayMention, wordFilter } from './words';
+import { mayMention, mayMentionHash, wordFilter, wordHashes } from './words';
 
 describe('word filter', () => {
   test('never misses a word the source holds, whatever its case', () => {
@@ -10,6 +10,7 @@ describe('word filter', () => {
     for (const word of src.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []) {
       expect(mayMention(filter, word), word).toBe(true);
       expect(mayMention(filter, word.toUpperCase()), word).toBe(true);
+      expect(mayMentionHash(filter, wordHashes(word)), word).toBe(true);
     }
   });
 

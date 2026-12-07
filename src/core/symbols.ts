@@ -92,6 +92,8 @@ export interface NameContext {
 
 export interface FileInfo {
   uri: string;
+  /** Length of the source text this FileInfo was analyzed from, when known. */
+  length?: number;
   symbols: Sym[];
   contexts: NameContext[];
   /** Every declared symbol by the offset its name starts at. */
@@ -184,7 +186,7 @@ export function analyze(uri: string, program: Program, src: string): FileInfo {
   });
   const openTag = /<\?php\b/i.exec(src);
   let context = newContext(0, '', openTag ? openTag.index + openTag[0].length : 0);
-  const info: FileInfo = { uri, symbols: [], contexts: [context], byStart: new Map(), keys: [] };
+  const info: FileInfo = { uri, length: src.length, symbols: [], contexts: [context], byStart: new Map(), keys: [] };
 
   const sym = (kind: SymKind, name: string, node: Node, nameNode: Node, doc: DocInfo, rest: Partial<Sym>, container?: Sym): Sym => {
     const made: Sym = {

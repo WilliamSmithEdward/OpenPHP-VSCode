@@ -2,6 +2,7 @@
 # publish something by accident, and a marketplace version cannot be replaced.
 **
 !out/extension.js
+!out/stubs.json
 !stubs/**
 !assets/**
 !package.json
