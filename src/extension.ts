@@ -36,10 +36,13 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const log = vscode.window.createOutputChannel('OpenPHP', { log: true });
   // Before the workspace: its scan reads the files inside archives through this.
   context.subscriptions.push(...registerPhar());
+  const version = typeof context.extension.packageJSON?.version === 'string' ? context.extension.packageJSON.version : '0';
   const workspace = new Workspace(
     vscode.Uri.joinPath(context.extensionUri, 'stubs'),
     log,
     vscode.Uri.joinPath(context.extensionUri, 'out', 'stubs.json'),
+    context.storageUri,
+    version,
   );
   const testing = registerTesting(workspace);
   const todos = registerTodos();

@@ -23,12 +23,14 @@ function hashOf(word: string): number {
   return hash;
 }
 
-/** Each word sets two bits: its hash, and the hash with its halves swapped. */
+/** Each word sets three bits from its FNV-1a hash so false positives stay low on large workspaces. */
 const second = (hash: number): number => (hash >>> 16) | (hash << 16);
+const third = (hash: number, other: number): number => Math.imul(hash ^ (other >>> 5), FNV_PRIME);
 
 export function wordFilter(src: string): Uint32Array {
   let size = 256;
-  while (size < src.length) {
+  const target = src.length * 2;
+  while (size < target) {
     size <<= 1;
   }
   const bits = new Uint32Array(size >>> 5);
@@ -42,8 +44,10 @@ export function wordFilter(src: string): Uint32Array {
       inWord = true;
     } else if (inWord) {
       const other = second(hash);
+      const extra = third(hash, other);
       bits[(hash & mask) >>> 5] |= 1 << (hash & 31);
       bits[(other & mask) >>> 5] |= 1 << (other & 31);
+      bits[(extra & mask) >>> 5] |= 1 << (extra & 31);
       hash = FNV_OFFSET;
       inWord = false;
     }
@@ -51,17 +55,20 @@ export function wordFilter(src: string): Uint32Array {
   return bits;
 }
 
-/** The two hash positions a word probes in a filter, computed once per searched word. */
-export function wordHashes(word: string): readonly [number, number] {
+/** The three hash positions a word probes in a filter, computed once per searched word. */
+export function wordHashes(word: string): readonly [number, number, number] {
   const hash = hashOf(word);
-  return [hash, second(hash)];
+  const other = second(hash);
+  return [hash, other, third(hash, other)];
 }
 
-/** Whether the filter holds both bits of a precomputed `wordHashes` pair. */
-export function mayMentionHash(filter: Uint32Array, hashes: readonly [number, number]): boolean {
+/** Whether the filter holds all three bits of a precomputed `wordHashes` triple. */
+export function mayMentionHash(filter: Uint32Array, hashes: readonly [number, number, number]): boolean {
   const mask = filter.length * 32 - 1;
-  const [hash, other] = hashes;
-  return (filter[(hash & mask) >>> 5] & (1 << (hash & 31))) !== 0 && (filter[(other & mask) >>> 5] & (1 << (other & 31))) !== 0;
+  const [hash, other, extra] = hashes;
+  return (filter[(hash & mask) >>> 5] & (1 << (hash & 31))) !== 0
+    && (filter[(other & mask) >>> 5] & (1 << (other & 31))) !== 0
+    && (filter[(extra & mask) >>> 5] & (1 << (extra & 31))) !== 0;
 }
 
 /** Whether the file the filter was made from may hold `word`, in any case. False means it does not. */

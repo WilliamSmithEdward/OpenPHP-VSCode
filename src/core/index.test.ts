@@ -70,7 +70,7 @@ class Circle extends Drawn {}`);
     const cached = index.members('Leaf');
     const beforeWorld = index.member('Leaf', ['method'], 'world')!.nameStart;
     const edited = '<?php\nclass Base { function hello() { $x = 123456; return $x; } }\nclass Leaf extends Base { function world() { return 2; } }';
-    index.set(openDoc('file:///a.php', edited).info);
+    expect(index.set(openDoc('file:///a.php', edited).info)).toBe(false);
     // Same cached array reference proves memberCache was preserved across the body-only edit.
     expect(index.members('Leaf')).toBe(cached);
     const afterWorld = index.member('Leaf', ['method'], 'world')!.nameStart;
@@ -78,9 +78,19 @@ class Circle extends Drawn {}`);
     expect(edited.slice(afterWorld, afterWorld + 5)).toBe('world');
     expect(index.files.get('file:///a.php')!.byStart.get(afterWorld)?.name).toBe('world');
     // Adding a declaration invalidates the cache as before.
-    index.set(openDoc('file:///a.php', `${edited.slice(0, -1)} function added() {} }`).info);
+    expect(index.set(openDoc('file:///a.php', `${edited.slice(0, -1)} function added() {} }`).info)).toBe(true);
     expect(index.members('Leaf')).not.toBe(cached);
     expect(index.member('Leaf', ['method'], 'added')?.name).toBe('added');
+  });
+
+  test('buckets declarations by initial letter for completion', () => {
+    const index = indexOf('class Alpha {} class acorn {} class Beta {} function apply() {}');
+    const classesA: string[] = [];
+    index.eachInitial('class', 'a'.charCodeAt(0), (sym) => { classesA.push(sym.name); });
+    expect(classesA).toEqual(['Alpha', 'acorn']);
+    const funcsA: string[] = [];
+    index.eachInitial('function', 'a'.charCodeAt(0), (sym) => { funcsA.push(sym.name); });
+    expect(funcsA).toEqual(['apply']);
   });
 
   test('ranks workspace symbol search by exact, prefix, substring and subsequence', () => {

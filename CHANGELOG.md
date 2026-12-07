@@ -74,6 +74,13 @@
   body-only edits keep cross-file inheritance and member caches warm; and
   startup loads a prebuilt stub index (`out/stubs.json`) with a concurrency
   pool instead of re-parsing the stubs on every launch.
+- Additional hot-path optimizations: unqualified completion buckets
+  declarations by initial letter and memoizes `describe(sym)` per symbol;
+  word filters use three hash probes at twice the bit budget and closed-file
+  ASTs are cached in a bounded LRU for repeated reference searches; typing
+  re-checks only the edited file unless its declarations changed; and the
+  workspace index is persisted in VS Code's workspace storage by file mtime
+  and size for faster cold reopens.
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.
