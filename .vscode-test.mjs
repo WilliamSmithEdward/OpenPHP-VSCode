@@ -25,7 +25,8 @@ export default defineConfig({
   version: 'stable',
   mocha: {
     ui: 'tdd',
-    timeout: 30000,
+    // Above the minute `until` waits by default.
+    timeout: 120000,
   },
   launchArgs: [
     // Other extensions would change which providers answer, making results

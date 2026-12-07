@@ -33,11 +33,8 @@ function at(document: vscode.TextDocument, needle: string, delta = 0): vscode.Po
   return document.positionAt(index + delta);
 }
 
-/** How long to wait for the file watcher to report a file written to disk: a busy CI runner has taken more than 15 seconds. */
-const WATCHER_MS = 60000;
-
-/** Polls until the check yields a value, failing with what never came. */
-async function until<T>(produce: () => T | undefined | Promise<T | undefined>, message: string, timeoutMs = 15000): Promise<T> {
+/** Polls until the check yields a value, failing with what never came. The default minute is for the file watcher, which a busy CI runner has taken more than 15 seconds to hear from. */
+async function until<T>(produce: () => T | undefined | Promise<T | undefined>, message: string, timeoutMs = 60000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await produce();
@@ -1150,8 +1147,7 @@ class Area
     }
   });
 
-  test("completes a component's attributes from its class or its @props", async function () {
-    this.timeout(2 * WATCHER_MS);
+  test("completes a component's attributes from its class or its @props", async () => {
     const view = fileUri('resources/views/attributes.blade.php');
     const component = fileUri('app/View/Components/Badge.php');
     await vscode.workspace.fs.writeFile(component, Buffer.from('<?php\nnamespace App\\View\\Components;\nclass Badge { public function __construct(public string $label, public int $badgeCount = 0) {} }\n'));
@@ -1168,7 +1164,7 @@ class Area
       assert.deepEqual(await until(async () => {
         const found = await labels('<x-badge label="New" :');
         return found.length ? found : undefined;
-      }, 'the class is indexed', WATCHER_MS), [':badge-count int = 0'], 'the label is already written');
+      }, 'the class is indexed'), [':badge-count int = 0'], 'the label is already written');
     } finally {
       // An editor left open on a deleted file keeps its class in the index, which later tests would see.
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
@@ -1443,8 +1439,7 @@ scope('');
     }
   });
 
-  test("completes a component's name in its tag, from its view or its class", async function () {
-    this.timeout(2 * WATCHER_MS);
+  test("completes a component's name in its tag, from its view or its class", async () => {
     const component = fileUri('src/View/Components/Forms/InputText.php');
     // Named apart from the next test's Counter, which two classes of one name would leave unresolved while the
     // file watcher has not yet told the index this one is gone.
@@ -1463,11 +1458,11 @@ scope('');
       assert.deepEqual(await until(async () => {
         const found = await names(0, 3);
         return found.includes('forms.input-text') ? found : undefined;
-      }, 'the class is indexed', WATCHER_MS), ['alert', 'forms.input-text'], 'the view under components, and the class');
+      }, 'the class is indexed'), ['alert', 'forms.input-text'], 'the view under components, and the class');
       assert.deepEqual(await until(async () => {
         const found = await names(1, 10);
         return found.length ? found : undefined;
-      }, 'the Livewire class is indexed', WATCHER_MS), ['ticker'], 'a Livewire component');
+      }, 'the Livewire class is indexed'), ['ticker'], 'a Livewire component');
     } finally {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(page);
