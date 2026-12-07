@@ -2001,8 +2001,11 @@ export class Service {
         }
         return count < MAX_ITEMS;
       };
+      const rootCut = qualified ? needle.indexOf('\\') : -1;
       if (!qualified && needle.length > 0) {
         this.index.eachInitial(table, needle.charCodeAt(0), visit);
+      } else if (rootCut > 0) {
+        this.index.eachRoot(table, needle.slice(0, rootCut), visit);
       } else {
         this.index.each(table, visit);
       }
@@ -2093,18 +2096,19 @@ export class Service {
   /** Classes that `@throws` can name: those whose hierarchy reaches Throwable, as they are written here. */
   private throwables(scope: Scope, word: string, item: (sym: Sym, extra?: Partial<Completion>) => Completion): Completion[] {
     const needle = word.replace(/^\\/, '').toLowerCase();
+    const qualified = word.includes('\\');
     const out: Completion[] = [];
-    const visit = (sym: Sym): boolean => {
-      if (fuzzy(sym.name, needle) && this.index.hierarchy(sym.fqn).some((above) => above.fqn.toLowerCase() === 'throwable')) {
+    const candidates = [...this.index.lookup('class', 'Throwable').slice(0, 1), ...this.index.descendants('Throwable')];
+    for (const sym of candidates) {
+      if (qualified ? sym.fqn.toLowerCase().startsWith(needle) : fuzzy(sym.name, needle)) {
         const here = resolveName(scope.context, sym.name, 'class').toLowerCase() === sym.fqn.toLowerCase();
-        out.push(item(sym, { detail: sym.fqn, ...(here ? {} : this.importable(scope.context, sym) ? { importEdit: importEdit(scope.context, sym.fqn) } : { insert: `\\${sym.fqn}` }) }));
+        out.push(qualified
+          ? item(sym, { label: sym.fqn, insert: (word.startsWith('\\') ? '\\' : '') + sym.fqn })
+          : item(sym, { detail: sym.fqn, ...(here ? {} : this.importable(scope.context, sym) ? { importEdit: importEdit(scope.context, sym.fqn) } : { insert: `\\${sym.fqn}` }) }));
+        if (out.length >= MAX_ITEMS) {
+          break;
+        }
       }
-      return out.length < MAX_ITEMS;
-    };
-    if (needle.length > 0) {
-      this.index.eachInitial('class', needle.charCodeAt(0), visit);
-    } else {
-      this.index.each('class', visit);
     }
     return out;
   }

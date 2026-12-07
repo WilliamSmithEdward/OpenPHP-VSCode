@@ -93,6 +93,16 @@ class Circle extends Drawn {}`);
     expect(funcsA).toEqual(['apply']);
   });
 
+  test('buckets declarations by top-level namespace for qualified completion', () => {
+    const index = indexOf('namespace Acme\\Sub; class One {} namespace Other; class Two {}');
+    const acme: string[] = [];
+    index.eachRoot('class', 'acme', (sym) => { acme.push(sym.fqn); });
+    expect(acme).toEqual(['Acme\\Sub\\One']);
+    const other: string[] = [];
+    index.eachRoot('class', 'other', (sym) => { other.push(sym.fqn); });
+    expect(other).toEqual(['Other\\Two']);
+  });
+
   test('ranks workspace symbol search by exact, prefix, substring and subsequence', () => {
     const index = new Index();
     index.set(openDoc('file:///a.php', '<?php\nnamespace App;\nclass User {}\nclass UserService { function save() {} }\nclass SuperUser {}\nclass U_S_E_R {}').info);

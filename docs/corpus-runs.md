@@ -431,3 +431,37 @@ No file made the engine throw, and no file had a syntax error.
   91 unused private members, 48 unused variables, 17 unreachable statements,
   14 too-few-arguments (mostly LDAP integration test mocks), 4 duplicate array
   keys, 1 argument-type mismatch, and 2,067 deprecated hints.
+
+## Sixth run: Moodle
+
+On 2026-12-07 the harness was run over `moodle/moodle` at commit `5e5637930`:
+56,354 PHP files, 321.5 MB (larger than the previous seven projects combined,
+including bundled `google2-service`, `aws-sdk`, `tcpdf`, `htmlpurifier`, and
+`openspout`). On Windows the clone needs `git config core.longpaths true`.
+
+No file made the engine throw, and no file had a syntax error.
+
+### Speed and memory
+
+| Measure                  | Moodle (before) | Moodle (after) |
+| ------------------------ | --------------: | -------------: |
+| Index every file         |         26.02 s |        26.46 s |
+| of which parsing         |          9.19 s |         9.25 s |
+| Heap after indexing      |          952 MB |         952 MB |
+| Parse one file, p99      |         1.70 ms |        1.63 ms |
+| Check every file         |         22.92 s |        22.65 s |
+| Check one file, p99      |         4.86 ms |        4.61 ms |
+| Hover, p99               |         0.02 ms |        0.02 ms |
+| Completion, p95          |         0.57 ms |        0.45 ms |
+| Completion, p99          |         3.89 ms |        0.83 ms |
+
+### Bottlenecks found and fixed
+
+- **`@throws` completion (66–166 ms -> <1 ms):** `Service.throwables()`
+  previously scanned every class matching the initial letter and called
+  `Index.hierarchy()` on each (thousands of `Google\Service\*` classes in
+  Moodle). It now iterates `Index.descendants('Throwable')` directly.
+- **Qualified completion (`use Aws\Ar`, `GuzzleHttp\Ps`, 69–119 ms -> <1 ms):**
+  Qualified completion previously scanned all 50,000+ classes. Added lazy
+  `Index.eachRoot()` buckets by top-level namespace, dropping completion p99
+  across 85,734 requests on Moodle from **3.89 ms to 0.83 ms** (4.7x faster).

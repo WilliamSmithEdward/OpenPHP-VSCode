@@ -44,6 +44,8 @@ export class Index {
   private searchIndex?: { uri: string; items: { sym: Sym; name: string; fqn: string }[] }[];
   /** First declarations bucketed by lower-case initial character code, for fast unqualified completion. */
   private byInitial: Partial<Record<NameKind, Map<number, Sym[]>>> = {};
+  /** First declarations bucketed by lower-case top-level namespace (empty string for global), for fast qualified completion. */
+  private byRoot: Partial<Record<NameKind, Map<string, Sym[]>>> = {};
   /** The extension attributes Magento's extension_attributes.xml files give an interface, by its lower-case name. */
   private readonly extensionTable = new Map<string, ExtensionAttribute[]>();
   /** Magento DI `<preference for type>` bindings, keyed by lower-case `for`. */
@@ -151,6 +153,7 @@ export class Index {
     this.methodsByName = undefined;
     this.searchIndex = undefined;
     this.byInitial = {};
+    this.byRoot = {};
     this.files.set(info.uri, info);
     for (const use of info.keys) {
       const key = `${use.kind}:${use.name}`;
@@ -234,6 +237,7 @@ export class Index {
     this.methodsByName = undefined;
     this.searchIndex = undefined;
     this.byInitial = {};
+    this.byRoot = {};
     for (const key of new Set(info.keys.map((use) => `${use.kind}:${use.name}`))) {
       const rest = this.keyTable.get(key)?.filter((other) => other.uri !== uri);
       if (rest?.length) {
@@ -351,6 +355,31 @@ export class Index {
       this.byInitial[table] = buckets;
     }
     for (const sym of buckets.get(initial) ?? NONE) {
+      if (each(sym) === false) {
+        return;
+      }
+    }
+  }
+
+  /** Calls `each` with the first declaration of every name in `table` under lower-case top-level namespace `root`. */
+  eachRoot(table: NameKind, root: string, each: (sym: Sym) => boolean | void): void {
+    let buckets = this.byRoot[table];
+    if (!buckets) {
+      buckets = new Map();
+      for (const syms of this.tables[table].values()) {
+        const sym = syms[0];
+        const cut = sym.fqn.indexOf('\\');
+        const key = cut > 0 ? sym.fqn.slice(0, cut).toLowerCase() : '';
+        const list = buckets.get(key);
+        if (list) {
+          list.push(sym);
+        } else {
+          buckets.set(key, [sym]);
+        }
+      }
+      this.byRoot[table] = buckets;
+    }
+    for (const sym of buckets.get(root) ?? NONE) {
       if (each(sym) === false) {
         return;
       }
