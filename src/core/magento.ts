@@ -145,7 +145,8 @@ export function extensionAttributes(uri: string, xml: string): FileInfo {
 }
 
 /** XML with its comments blanked, so offsets stay true: a comment may hold a tag that was switched off. */
-const uncommented = (xml: string): string => xml.replace(/<!--[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length));
+// The opening is written `<!-{2}`: Semgrep's parser takes `<!--` in a pattern for the start of a comment.
+const uncommented = (xml: string): string => xml.replace(/<!-{2}[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length));
 
 const emptyInfo = (uri: string): FileInfo => ({
   uri, symbols: [], contexts: [{ start: 0, namespace: '', uses: { class: new Map(), function: new Map(), const: new Map() }, insertAt: 0, hasUses: false }], byStart: new Map(), keys: [],
