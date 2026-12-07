@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Faster cold workspace indexing and lower index memory:
+  - **Outline parse mode (`indexDoc`):** skips balanced `{ ... }` function,
+    method, and property-hook bodies during background indexing unless a file
+    mentions framework hooks, container bindings, routes, casts, or migrations.
+  - **Parallel cold indexing (`src/index-worker.ts`):** fans out uncached local
+    files (>= 250) across up to 4 Node `worker_threads` workers with automatic
+    fallback, cutting cold index time on Shopware 6 (12,986 files) from 6.60 s
+    to 1.31 s and on Moodle (56,356 files) from 26.46 s to 5.78 s (~4.6–5x
+    faster).
+  - **Single-pass word filter & line starts (`wordFilterAndLines`)** and
+    single-handle `open()` + `fh.stat()` + `fh.readFile()` for local files.
+  - **Lean closed-file `FileInfo` and `Index.resetCaches()`:** skips eager
+    `byStart` maps on closed/cached/stub files (lazily populated when opened)
+    and avoids allocating empty cache maps during bulk `Index.set()` inserts
+    (saving ~26 MB heap on Moodle).
 - More of PHP's own constants show the manual's description in hover and in
   completion: those of the core, such as `PHP_EOL` and `PHP_INT_MAX`, and
   those the manual lists in a table, such as the `PREG_` flags and PDO's

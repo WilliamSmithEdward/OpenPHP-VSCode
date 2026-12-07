@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { mayMention, mayMentionHash, wordFilter, wordHashes } from './words';
+import { mayMention, mayMentionHash, wordFilter, wordFilterAndLines, wordHashes } from './words';
 
 describe('word filter', () => {
   test('never misses a word the source holds, whatever its case', () => {
@@ -20,5 +20,16 @@ describe('word filter', () => {
     expect(absent.filter((word) => mayMention(filter, word)).length).toBeLessThan(20);
     expect(mayMention(filter, 'GREET')).toBe(true);
     expect(mayMention(filter, 'name')).toBe(true);
+  });
+
+  test('wordFilterAndLines matches wordFilter and newline offsets in one pass', () => {
+    const src = readFileSync(join(__dirname, '../../fixtures/workspace/src/Syntax/Zoo.php'), 'utf8');
+    const expectedLines: number[] = [0];
+    for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
+      expectedLines.push(i + 1);
+    }
+    const { words, lines } = wordFilterAndLines(src);
+    expect(words).toEqual(wordFilter(src));
+    expect(Array.from(lines)).toEqual(expectedLines);
   });
 });

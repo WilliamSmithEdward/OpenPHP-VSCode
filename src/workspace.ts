@@ -2,20 +2,25 @@
  * Keeps the index in step with the workspace: a scan at start, a watcher for
  * files changing on disk, and the open documents, whose unsaved text wins.
  */
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import * as vscode from 'vscode';
 import type { ColumnEvent } from './core/eloquent';
 import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
 import type { KeyUse } from './core/keys';
 import { magentoXml, type ExtensionAttribute, type MagentoPlugin, type MagentoPreference } from './core/magento';
-import { openDoc, Service, type Doc, type Span } from './core/service';
+import { indexDoc, openDoc, Service, type Doc, type Span } from './core/service';
 import type { FileInfo, NameContext, Sym } from './core/symbols';
-import { mayMentionHash, wordFilter, wordHashes } from './core/words';
+import { mayMentionHash, wordFilter, wordFilterAndLines, wordHashes } from './core/words';
+import type { WorkerInput, WorkerMessage } from './index-worker';
 import { archives, PHAR, pharUri } from './phar';
 
 const CONCURRENCY = 24;
+/** Minimum number of uncached local files before spawning worker threads for parallel indexing. */
+const WORKER_THRESHOLD = 250;
 /** Maximum number of parsed closed-file ASTs kept in memory for repeated reference/call queries. */
 const CLOSED_DOC_CACHE = 64;
 const CACHE_SCHEMA = 'v2';
@@ -48,16 +53,6 @@ interface WorkspaceCacheFile {
   files: Record<string, CachedFileEntry>;
 }
 
-function recordByStart(syms: Sym[], byStart: Map<number, Sym>): void {
-  for (const sym of syms) {
-    if (!byStart.has(sym.nameStart)) {
-      byStart.set(sym.nameStart, sym);
-    }
-    if (sym.members) {
-      recordByStart(sym.members, byStart);
-    }
-  }
-}
 /** Runs `fn` over `items` with at most `limit` in flight, without batch barriers. */
 async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>, stop?: () => boolean): Promise<void> {
   let next = 0;
@@ -153,6 +148,7 @@ export class Workspace implements vscode.Disposable {
     private readonly stubsCache?: vscode.Uri,
     private readonly storageDir?: vscode.Uri,
     extensionVersion = '0',
+    private readonly workerPath?: string,
   ) {
     this.cacheKey = `${extensionVersion}:${CACHE_SCHEMA}`;
     const watcher = vscode.workspace.createFileSystemWatcher(INDEXED);
@@ -548,14 +544,27 @@ export class Workspace implements vscode.Disposable {
     const read = (this.reads.get(key) ?? 0) + 1;
     this.reads.set(key, read);
     try {
-      const fileStat = uri.scheme === 'file' && !this.stubs.has(key) ? await stat(uri.fsPath).catch(() => undefined) : undefined;
-      if (fileStat && fileStat.size > maxSize) {
-        if (this.reads.get(key) === read) {
-          this.forget(key);
+      let fileStat: { mtimeMs: number; size: number } | undefined;
+      let bytes: Uint8Array;
+      if (uri.scheme === 'file' && !this.stubs.has(key)) {
+        // One open handle serves both stat and readFile, halving file-system round trips on Windows.
+        const fh = await open(uri.fsPath, 'r');
+        try {
+          const st = await fh.stat();
+          if (st.size > maxSize) {
+            if (this.reads.get(key) === read) {
+              this.forget(key);
+            }
+            return;
+          }
+          fileStat = { mtimeMs: st.mtimeMs, size: st.size };
+          bytes = await fh.readFile();
+        } finally {
+          await fh.close();
         }
-        return;
+      } else {
+        bytes = await this.bytes(uri);
       }
-      const bytes = await this.bytes(uri);
       if (this.reads.get(key) !== read) {
         return;
       }
@@ -565,12 +574,18 @@ export class Workspace implements vscode.Disposable {
       }
       const src = decoder.decode(bytes);
       const xml = isMagentoXml(key) ? magentoXml(key, src) : undefined;
-      this.index.set(xml ?? openDoc(key, src).info);
-      this.words.set(key, xml || this.stubs.has(key) ? NO_WORDS : wordFilter(src));
-      this.lines.set(key, lineStartsOf(src));
+      this.index.set(xml ?? indexDoc(key, src));
+      if (xml || this.stubs.has(key)) {
+        this.words.set(key, NO_WORDS);
+        this.lines.set(key, lineStartsOf(src));
+      } else {
+        const { words, lines } = wordFilterAndLines(src);
+        this.words.set(key, words);
+        this.lines.set(key, lines);
+      }
       this.closedDocs.delete(key);
       if (fileStat) {
-        this.fileStats.set(key, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+        this.fileStats.set(key, fileStat);
       }
     } catch (error) {
       if (this.reads.get(key) === read) {
@@ -578,6 +593,75 @@ export class Workspace implements vscode.Disposable {
       }
       this.log.debug(`Not indexed: ${key}: ${String(error)}`);
     }
+  }
+
+  /** Indexes a large batch of local files across worker threads, falling back to in-process indexing on error. */
+  private async indexLocalWithWorkers(files: vscode.Uri[], maxSize: number): Promise<void> {
+    if (!this.workerPath || files.length < WORKER_THRESHOLD) {
+      await runPool(files, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+      return;
+    }
+    const cpus = os.cpus().length;
+    const workerCount = Math.min(4, Math.max(2, cpus - 1), Math.floor(files.length / 100));
+    if (workerCount < 2) {
+      await runPool(files, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+      return;
+    }
+    const buckets: vscode.Uri[][] = Array.from({ length: workerCount }, () => []);
+    for (let i = 0; i < files.length; i++) {
+      buckets[i % workerCount].push(files[i]);
+    }
+    await Promise.all(buckets.map(async (bucket) => {
+      const input: WorkerInput = {
+        files: bucket.map((uri) => ({ uri: uri.toString(), fsPath: uri.fsPath })),
+        maxSize,
+      };
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const worker = new Worker(this.workerPath!, { workerData: input });
+          let settled = false;
+          const finish = (err?: Error): void => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
+          };
+          worker.on('message', (msg: WorkerMessage) => {
+            if (msg.type === 'batch') {
+              for (const item of msg.items) {
+                if (this.open.has(item.uri)) {
+                  continue;
+                }
+                this.index.set(item.info);
+                this.words.set(item.uri, item.words ?? NO_WORDS);
+                this.lines.set(item.uri, item.lines);
+                this.closedDocs.delete(item.uri);
+                this.fileStats.set(item.uri, { mtimeMs: item.mtimeMs, size: item.size });
+              }
+            } else if (msg.type === 'done') {
+              finish();
+            }
+          });
+          worker.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
+          worker.on('exit', (code) => {
+            if (code !== 0) {
+              finish(new Error(`Index worker exited with code ${code}`));
+            } else {
+              finish();
+            }
+          });
+        });
+      } catch (error) {
+        this.log.debug(`Worker indexing fallback: ${String(error)}`);
+        const remaining = bucket.filter((uri) => !this.open.has(uri.toString()) && !this.index.files.has(uri.toString()));
+        await runPool(remaining, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+      }
+    }));
   }
 
   /** Loads persisted workspace FileInfo/words/lines from storageDir when the schema version matches. */
@@ -604,8 +688,6 @@ export class Workspace implements vscode.Disposable {
     if (!st || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
       return false;
     }
-    const byStart = new Map<number, Sym>();
-    recordByStart(entry.symbols, byStart);
     const contexts: NameContext[] = entry.contexts.map((ctx) => ({
       start: ctx.start,
       namespace: ctx.namespace,
@@ -618,7 +700,7 @@ export class Workspace implements vscode.Disposable {
       length: entry.length,
       symbols: entry.symbols,
       contexts,
-      byStart,
+      byStart: new Map(),
       keys: entry.keys,
       ...(entry.columns ? { columns: entry.columns } : {}),
       ...(entry.extensions ? { extensions: entry.extensions } : {}),
@@ -689,23 +771,19 @@ export class Workspace implements vscode.Disposable {
     }
     try {
       const entries = JSON.parse(decoder.decode(await this.bytes(this.stubsCache))) as { file: string; length: number; lines: number[]; symbols: Sym[] }[];
-      const stamp = (syms: Sym[], uri: string, byStart: Map<number, Sym>): void => {
+      const stamp = (syms: Sym[], uri: string): void => {
         for (const sym of syms) {
           sym.uri = uri;
-          if (!byStart.has(sym.nameStart)) {
-            byStart.set(sym.nameStart, sym);
-          }
           if (sym.members) {
-            stamp(sym.members, uri, byStart);
+            stamp(sym.members, uri);
           }
         }
       };
       for (const entry of entries) {
         const uri = vscode.Uri.joinPath(this.stubsFolder, entry.file).toString();
         this.stubs.add(uri);
-        const byStart = new Map<number, Sym>();
-        stamp(entry.symbols, uri, byStart);
-        const info: FileInfo = { uri, length: entry.length, symbols: entry.symbols, contexts: [], byStart, keys: [] };
+        stamp(entry.symbols, uri);
+        const info: FileInfo = { uri, length: entry.length, symbols: entry.symbols, contexts: [], byStart: new Map(), keys: [] };
         this.index.set(info);
         this.words.set(uri, NO_WORDS);
         this.lines.set(uri, Int32Array.from(entry.lines));
@@ -739,20 +817,38 @@ export class Workspace implements vscode.Disposable {
         return true;
       });
       const maxSize = this.maxFileSize();
-      const indexOrRestore = async (uri: vscode.Uri): Promise<void> => {
-        const cached = cachedWorkspace?.[uri.toString()];
-        if (cached && await this.restoreCachedFile(uri, cached, maxSize)) {
-          return;
-        }
-        await this.indexFile(uri, maxSize);
-      };
-      // Workspace files go first when stubs must be parsed from PHP so cross-file project symbols arrive sooner.
-      if (stubsLoaded) {
-        await runPool(files, CONCURRENCY, indexOrRestore);
+      const uncachedLocal: vscode.Uri[] = [];
+      const uncachedOther: vscode.Uri[] = [];
+      if (cachedWorkspace) {
+        await runPool(files, CONCURRENCY, async (uri) => {
+          const cached = cachedWorkspace[uri.toString()];
+          if (cached && await this.restoreCachedFile(uri, cached, maxSize)) {
+            return;
+          }
+          if (uri.scheme === 'file') {
+            uncachedLocal.push(uri);
+          } else {
+            uncachedOther.push(uri);
+          }
+        });
       } else {
+        for (const uri of files) {
+          if (uri.scheme === 'file') {
+            uncachedLocal.push(uri);
+          } else {
+            uncachedOther.push(uri);
+          }
+        }
+      }
+      // Workspace files go first when stubs must be parsed from PHP so cross-file project symbols arrive sooner.
+      await this.indexLocalWithWorkers(uncachedLocal, maxSize);
+      if (uncachedOther.length > 0) {
+        await runPool(uncachedOther, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+      }
+      if (!stubsLoaded) {
         const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
         stubs.forEach((uri) => this.stubs.add(uri.toString()));
-        await runPool([...files, ...stubs], CONCURRENCY, (uri) => (this.stubs.has(uri.toString()) ? this.indexFile(uri, maxSize) : indexOrRestore(uri)));
+        await runPool(stubs, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
       }
       // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
       for (const archive of await vscode.workspace.findFiles('**/*.phar', this.excludeGlob())) {

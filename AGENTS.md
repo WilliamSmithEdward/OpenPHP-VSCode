@@ -72,6 +72,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
       move.ts       the edits a move to another PSR-4 namespace needs, in every file
       tools.ts      PHPStan's, Psalm's and phpcs's JSON reports; the fixers' output as edits
     src/workspace.ts   keeps the index in step with files and open editors
+    src/index-worker.ts worker-thread entry point for parallel cold workspace indexing
     src/providers.ts   thin adapters from VS Code providers to the service
     src/launchpad.ts   the side bar tree and its commands
     src/tools.ts       a project's own tools, from two tables: the analyzers run on save, the formatters
