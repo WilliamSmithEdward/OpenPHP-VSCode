@@ -3,7 +3,8 @@
 /**
  * Writes OpenPHP's stubs: one file of declarations per PHP extension, read
  * from the running PHP with Reflection. Every signature is what this PHP
- * reports about itself. The doc comments are the PHP manual's words for the
+ * reports about itself, but for the properties a class keeps from
+ * reflection, which are declared as the manual declares them. The doc comments are the PHP manual's words for the
  * same names, read from a checkout of its source, github.com/php/doc-en,
  * which the PHP Documentation Group publishes under the Creative Commons
  * Attribution 3.0 License. Run it with `npm run generate:stubs`, which uses
@@ -30,6 +31,7 @@ final class Manual
         'true' => 'true', 'false' => 'false', 'null' => 'null', 'php' => 'PHP', 'array' => 'array', 'string' => 'string',
         'integer' => 'int', 'float' => 'float', 'boolean' => 'bool', 'object' => 'object', 'resource' => 'resource',
         'callable' => 'callable', 'mixed' => 'mixed', 'iterable' => 'iterable', 'zwsp' => '', 'nbsp' => ' ',
+        'Description' => 'Description',
     ];
 
     /** @var array<string, array{summary: string, params: array<string, string>, returns: string}> By lower-case name; a method's is `class::method`. */
@@ -41,13 +43,63 @@ final class Manual
     /** @var array<string, string> By name as written; a class constant's is `Class::NAME`. */
     public array $constants = [];
 
+    /**
+     * @var array<string, string> What a page says of a constant in passing, as one of a list of the values a
+     * parameter takes, by name as written. Used for a constant no page describes under its own entry.
+     */
+    public array $mentioned = [];
+
+    /** @var array<string, string> What a magic method is for, by lower-case name: the same for every class that has it. */
+    public array $magic = [];
+
+    /**
+     * @var array<string, array<string, string>> This project's own words for what the manual leaves undescribed,
+     * from descriptions.php: by kind, then by name as written.
+     */
+    public array $ours = [];
+
+    /** @var array<string, true> The entries of `$ours` that were used, as `kind name`. */
+    public array $taken = [];
+
+    /** This project's own words for a name, asked for only where the manual has none. */
+    public function ours(string $kind, string $name): string
+    {
+        $words = $this->ours[$kind][$name] ?? '';
+        if ($words !== '') {
+            $this->taken["$kind $name"] = true;
+        }
+        return $words;
+    }
+
+    /** @var array<string, string> A property's words, by `class::name` with the class in lower case. */
+    public array $properties = [];
+
+    /**
+     * @var array<string, list<array{string, string, string}>> The properties a class's page declares, by lower-case
+     * class name: the modifiers, the type and the name of each.
+     */
+    public array $fields = [];
+
+    /**
+     * @var array<string, string> The older class a class is the equivalent of, by the newer one's lower-case name.
+     * The manual says so on the pages of the newer DOM, and documents many of its methods only on the older class.
+     */
+    public array $equivalents = [];
+
+    /** @var array<string, array{string, string}> The name and the words of each entry of a list of properties, by its id. */
+    private array $entriesById = [];
+
+    /** @var list<array{string, string}> Each class and the id of an entry its page shows among its properties. */
+    private array $shown = [];
+
     public function __construct(string $folder)
     {
         preg_match_all('/<!ENTITY\s+([\w.-]+)\s+(?:\'([^\']*)\'|"([^"]*)")\s*>/s', (string) file_get_contents("$folder/language-snippets.ent"), $found, PREG_SET_ORDER);
         foreach ($found as $entity) {
             $this->entities[$entity[1]] ??= $entity[2] !== '' ? $entity[2] : ($entity[3] ?? '');
         }
-        foreach (['reference', 'language/predefined'] as $part) {
+        // The appendices come last: they hold the core's constants, and a page of the reference says more of a name both have.
+        foreach (['reference', 'language/predefined', 'appendices'] as $part) {
             $pages = [];
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$folder/$part", FilesystemIterator::SKIP_DOTS)) as $file) {
                 if ($file->getExtension() === 'xml') {
@@ -57,7 +109,26 @@ final class Manual
             // The order files are found in differs between machines, and the first page to describe a name is kept.
             sort($pages);
             foreach ($pages as $page) {
-                $this->read($this->expanded((string) file_get_contents($page)));
+                $this->read($this->expanded((string) file_get_contents($page)), str_starts_with(basename($page), 'constants'));
+            }
+        }
+        // With every page read, an entry shown on another class's page can be found.
+        foreach ($this->shown as [$class, $id]) {
+            [$name, $words] = $this->entriesById[$id] ?? ['', ''];
+            if ($words !== '') {
+                $this->properties[strtolower($class) . "::$name"] ??= $words;
+            }
+        }
+        // The magic methods share one page, a section to a method or to a pair of them. A method's words are the
+        // section's first paragraph, or with a pair the first that names it. Notes and warnings are not its words.
+        $aside = 'note|warning|caution|tip|example|informalexample';
+        foreach (array_slice(explode('<sect2', $this->expanded((string) file_get_contents("$folder/language/oop5/magic.xml"))), 1) as $section) {
+            $section = (string) preg_replace("/<($aside)\\b.*?<\\/\\1>/s", '', $section);
+            preg_match_all('/<methodsynopsis\b.*?<methodname>\s*(\w+)\s*<\/methodname>.*?<\/methodsynopsis>/s', $section, $methods);
+            $paragraphs = array_slice(preg_split('/(?=<(?:sim)?para\b)/', (string) substr($section, (int) strrpos($section, '</methodsynopsis>'))) ?: [], 1);
+            foreach ($methods[1] as $method) {
+                $about = count($methods[1]) === 1 ? $paragraphs : array_filter($paragraphs, fn(string $paragraph): bool => str_contains($paragraph, "$method()"));
+                $this->magic[strtolower($method)] ??= $this->firstParagraph((string) reset($about));
             }
         }
         // `include` and its kind are statements, each with a page that is prose under a title.
@@ -87,7 +158,8 @@ final class Manual
         return $xml;
     }
 
-    private function read(string $xml): void
+    /** @param bool $ofConstants Whether the page is one of an extension's pages of constants. */
+    private function read(string $xml, bool $ofConstants): void
     {
         if (preg_match('/<refpurpose>(.*?)<\/refpurpose>/s', $xml, $purpose) && preg_match_all('/<refname>\s*(.*?)\s*<\/refname>/s', $xml, $names)) {
             $entry = ['summary' => $this->text($purpose[1]), 'params' => [], 'returns' => ''];
@@ -105,13 +177,85 @@ final class Manual
                 $this->callables[strtolower($this->text($name))] ??= $entry;
             }
         }
-        if (preg_match('/<titleabbrev>\s*([\w\\\\]+)\s*<\/titleabbrev>/', $xml, $class) && preg_match('/<section\b[^>]*xml:id="[^"]*\.intro"[^>]*>(.*?)<\/section>/s', $xml, $intro)) {
-            $this->classes[strtolower($class[1])] ??= $this->firstParagraph($intro[1]);
+        $class = preg_match('/<titleabbrev>\s*([\w\\\\]+)\s*<\/titleabbrev>/', $xml, $titled) ? $titled[1] : null;
+        if ($class !== null && preg_match('/<section\b[^>]*xml:id="[^"]*\.intro"[^>]*>(.*?)<\/section>/s', $xml, $intro)) {
+            $this->classes[strtolower($class)] ??= $this->firstParagraph($intro[1]);
+        }
+        // A class's page lists its properties, each entry under an id of the page's own. One class may show another's
+        // entry in place of its own words.
+        if ($class !== null && preg_match_all('/<varlistentry\b[^>]*xml:id="([^"]*\.props\.[^"]*)"[^>]*>(.*?)<\/varlistentry>/s', $xml, $listed, PREG_SET_ORDER)) {
+            foreach ($listed as [, $id, $entry]) {
+                if (preg_match('/<term>.*?<varname>\s*(\w+)\s*<\/varname>.*?<\/term>\s*<listitem>(.*)<\/listitem>/s', $entry, $own)) {
+                    $this->entriesById[$id] = [$own[1], $this->firstParagraph($own[2])];
+                    $this->shown[] = [$class, $id];
+                } elseif (preg_match('/<xi:include\b[^>]*\bid\(\'([^\']+)\'\)/', $entry, $other)) {
+                    $this->shown[] = [$class, $other[1]];
+                }
+            }
+        }
+        if ($class !== null && preg_match('/equivalent of\s+<classname>\s*([\w\\\\]+)\s*<\/classname>/', $xml, $older)) {
+            $this->equivalents[strtolower($class)] ??= $older[1];
+        }
+        // The properties the page itself declares, which is all there is to know of one PHP keeps from reflection.
+        if ($class !== null && preg_match_all('/<fieldsynopsis>((?:(?!<\/fieldsynopsis>).)*?)<varname\b[^>]*linkend="[^"]*\.props\.[^"]*"[^>]*>\s*(\w+)\s*<\/varname>/s', $xml, $declared, PREG_SET_ORDER)) {
+            foreach ($declared as [, $before, $name]) {
+                preg_match_all('/<modifier>\s*(\w+)\s*<\/modifier>/', $before, $modifiers);
+                preg_match_all('/<type>\s*([\w\\\\]+)\s*<\/type>/', $before, $types);
+                $this->fields[strtolower($class)][] = [implode(' ', $modifiers[1]), implode('|', $types[1]), $name];
+            }
+        }
+        // An enum's page lists its cases, which are constants of the enum.
+        if ($class !== null && preg_match_all('/<enumidentifier>\s*(\w+)\s*<\/enumidentifier>\s*<enumitemdescription>(.*?)<\/enumitemdescription>/s', $xml, $cases, PREG_SET_ORDER)) {
+            foreach ($cases as [, $case, $words]) {
+                $this->describe("$class::$case", $this->text($words));
+            }
         }
         foreach ($this->entries($xml) as [$term, $item]) {
             if (preg_match('/<constant>\s*([\w\\\\]+(?:::\w+)?)\s*<\/constant>/', $term, $name)) {
-                $this->constants[$name[1]] ??= $this->firstParagraph($item);
+                $this->describe($name[1], $this->firstParagraph($item));
             }
+        }
+        // A list of the values a parameter takes names a constant and says what it does: `NAME - words` or
+        // `NAME: words`. Words that speak of a parameter mean nothing away from the function.
+        preg_match_all('/<(member|para|simpara)>\s*<constant>\s*([\w\\\\]+(?:::\w+)?)\s*<\/constant>\s*(?:-|:)\s+((?:(?!<\/?(?:member|para|simpara|itemizedlist|variablelist|simplelist|programlisting|note)\b).)+)/s', $xml, $listed, PREG_SET_ORDER);
+        foreach ($listed as [, , $name, $words]) {
+            $words = $this->text($words);
+            if ($words !== '' && !str_contains($words, '$') && ($this->mentioned[$name] ?? '') === '') {
+                $this->mentioned[$name] = $words;
+            }
+        }
+        // Some constants are rows of a table: the name in the first cell, the words in the column the table heads as
+        // its description, or for a token of the language as its syntax. A table without such a column pairs a
+        // constant with something else, its value or its type.
+        // A row counts where the manual marks it as the constant's own, or the page is of constants: a table on a
+        // function's page says what a constant does to that function.
+        preg_match_all('/<(informaltable|table)\b.*?<\/\1>/s', $xml, $tables);
+        foreach ($tables[0] as $table) {
+            $column = false;
+            foreach (preg_split('/<row\b/', $table) ?: [] as $row) {
+                $cells = $this->cells($row);
+                if ($column === false) {
+                    // The heading is the first row that names such a column.
+                    $column = array_find_key($cells, fn(string $cell): bool => in_array($this->text($cell), ['Description', 'Summary', 'Syntax'], true)) ?? false;
+                } elseif (($ofConstants || preg_match('/^[^>]*\bxml:id="constant\./', $row)) && isset($cells[$column]) && preg_match('/^\s*<constant>\s*([\w\\\\]+(?:::\w+)?)\s*<\/constant>/', $cells[0], $name)) {
+                    $this->describe($name[1], str_contains($cells[$column], 'para>') ? $this->firstParagraph($cells[$column]) : $this->text($cells[$column]));
+                }
+            }
+        }
+    }
+
+    /** @return list<string> What each cell of a table's row holds. */
+    private function cells(string $row): array
+    {
+        preg_match_all('/<entry\b[^>]*?(?:\/>|>(.*?)<\/entry>)/s', $row, $found);
+        return $found[1];
+    }
+
+    /** Keeps the first words found for a constant. Many of the manual's entries for one are empty, and say nothing against a later page. */
+    private function describe(string $constant, string $words): void
+    {
+        if (($this->constants[$constant] ?? '') === '') {
+            $this->constants[$constant] = $words;
         }
     }
 
@@ -155,13 +299,38 @@ function comment(string $indent, string $summary, array $tags): string
     return "$indent/**\n" . implode('', array_map(fn(string $line): string => rtrim("$indent * $line") . "\n", $lines)) . "$indent */\n";
 }
 
+/** Classes whose methods are another's own, which is where the manual describes them: PharData's are Phar's. */
+const SHARED = ['PharData' => 'Phar'];
+
 /**
  * The doc comment of a function or method: the manual's summary, and its words for each parameter and for what
  * is returned. A tag's type is the declared one, so the comment adds words and changes no type.
  */
 function callableComment(Manual $manual, string $name, ReflectionFunctionAbstract $function, string $indent): string
 {
-    $entry = $manual->callables[strtolower($name)] ?? ['summary' => '', 'params' => [], 'returns' => ''];
+    $entry = $manual->callables[strtolower($name)] ?? null;
+    if ($entry === null && $function instanceof ReflectionMethod) {
+        $class = $function->getDeclaringClass();
+        $method = strtolower($function->getName());
+        $given = ['cases' => 'unitenum', 'from' => 'backedenum', 'tryfrom' => 'backedenum'][$method] ?? null;
+        $older = $manual->callables[strtolower(($manual->equivalents[strtolower($class->getName())] ?? '') . "::$method")] ?? null;
+        if ($class->isEnum() && $given !== null) {
+            // PHP gives every enum these, and the manual describes them once, on the interface.
+            $entry = $manual->callables["$given::$method"] ?? null;
+        } elseif (isset(SHARED[$class->getName()])) {
+            $entry = $manual->callables[strtolower(SHARED[$class->getName()]) . "::$method"] ?? null;
+        } elseif ($older !== null && !array_any($manual->equivalents, fn(string $name): bool => str_contains($older['summary'], $name))) {
+            // Only what the method is for, and only in words that name no class of the older kind: its parameters
+            // and what it returns may differ between the two classes.
+            $entry = ['summary' => $older['summary'], 'params' => [], 'returns' => ''];
+        } elseif (isset($manual->magic[$method])) {
+            $entry = ['summary' => $manual->magic[$method], 'params' => [], 'returns' => ''];
+        }
+    }
+    $entry ??= ['summary' => '', 'params' => [], 'returns' => ''];
+    if ($entry['summary'] === '') {
+        $entry['summary'] = $manual->ours('callables', $function instanceof ReflectionMethod ? "{$function->getDeclaringClass()->getName()}::{$function->getName()}" : $name);
+    }
     $tags = [];
     foreach ($function->getParameters() as $param) {
         $text = $entry['params'][$param->getName()] ?? '';
@@ -292,7 +461,8 @@ function signature(ReflectionFunctionAbstract $function): string
 /** The doc comment of a constant: the manual's words for it, and whether it is deprecated. */
 function constantComment(Manual $manual, string $name, bool $deprecated, string $indent): string
 {
-    return comment($indent, $manual->constants[$name] ?? '', $deprecated ? ['@deprecated'] : []);
+    $words = ($manual->constants[$name] ?? '') ?: $manual->mentioned[$name] ?? '';
+    return comment($indent, $words ?: $manual->ours('constants', $name), $deprecated ? ['@deprecated'] : []);
 }
 
 function classText(ReflectionClass $class, Manual $manual): string
@@ -323,7 +493,7 @@ function classText(ReflectionClass $class, Manual $manual): string
     foreach (array_filter($class->getReflectionConstants(), $own) as $constant) {
         if ($constant->isEnumCase()) {
             $value = $constant->getValue();
-            $lines[] = "case {$constant->getName()}" . ($value instanceof BackedEnum ? ' = ' . valueText($value->value) : '') . ';';
+            $lines[] = constantComment($manual, "{$class->getName()}::{$constant->getName()}", $constant->isDeprecated(), '') . "case {$constant->getName()}" . ($value instanceof BackedEnum ? ' = ' . valueText($value->value) : '') . ';';
             continue;
         }
         $type = typeText($constant->getType());
@@ -333,8 +503,18 @@ function classText(ReflectionClass $class, Manual $manual): string
     // An enum's `name` and `value` are reported as properties, which an enum cannot declare.
     foreach ($class->isEnum() ? [] : array_filter($class->getProperties(), $own) as $property) {
         $type = typeText($property->getType());
-        $lines[] = $visibility($property) . ($property->isStatic() ? ' static' : '') . ($property->isReadOnly() ? ' readonly' : '')
+        $words = $manual->properties[strtolower($class->getName()) . "::{$property->getName()}"] ?? '';
+        $lines[] = comment('', $words ?: $manual->ours('properties', "{$class->getName()}::{$property->getName()}"), [])
+            . $visibility($property) . ($property->isStatic() ? ' static' : '') . ($property->isReadOnly() ? ' readonly' : '')
             . ($type === '' ? '' : " $type") . ' $' . $property->getName() . ';';
+    }
+    // Some classes keep their properties from reflection, DateInterval's `y` and `days` among them. Those are
+    // declared as the manual's page for the class declares them: the one place a stub is not PHP's own report.
+    foreach ($class->isEnum() || $class->isInterface() ? [] : $manual->fields[strtolower($class->getName())] ?? [] as [$modifiers, $type, $field]) {
+        if (!$class->hasProperty($field) && $modifiers !== '') {
+            $type = preg_replace_callback('/[A-Za-z_][\w\\\\]*/', fn(array $m): string => in_array(strtolower($m[0]), BUILTIN, true) ? $m[0] : '\\' . $m[0], $type);
+            $lines[] = comment('', $manual->properties[strtolower($class->getName()) . "::$field"] ?? '', []) . $modifiers . ($type === '' ? '' : " $type") . " \$$field;";
+        }
     }
     foreach (array_filter($class->getMethods(), $own) as $method) {
         $abstract = $method->isAbstract();
@@ -343,7 +523,7 @@ function classText(ReflectionClass $class, Manual $manual): string
             . $visibility($method) . ($method->isStatic() ? ' static' : '') . ' ' . signature($method) . ($abstract ? ';' : ' {}');
     }
     $body = $lines ? "\n    {\n        " . implode("\n        ", str_replace("\n", "\n        ", $lines)) . "\n    }" : ' {}';
-    return comment('    ', $manual->classes[strtolower($class->getName())] ?? '', []) . "    $head$body\n";
+    return comment('    ', ($manual->classes[strtolower($class->getName())] ?? '') ?: $manual->ours('classes', $class->getName()), []) . "    $head$body\n";
 }
 
 /** The namespace part of a name, and '' for a global one. */
@@ -358,6 +538,7 @@ if ($argc < 3 || !is_dir($argv[1]) || !is_file("{$argv[2]}/language-snippets.ent
     exit(1);
 }
 $manual = new Manual($argv[2]);
+$manual->ours = require __DIR__ . '/descriptions.php';
 
 // extension => namespace => source of each declaration
 $files = [];
@@ -394,7 +575,8 @@ foreach ($files as $extension => $namespaces) {
     $source = "<?php\n\n// Declarations of PHP's `$extension` extension, generated from PHP " . PHP_VERSION
         . " by scripts/generate-stubs.php.\n// Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.\n"
         . "// The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons\n"
-        . "// Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.\n";
+        . "// Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.\n"
+        . "// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.\n";
     ksort($namespaces);
     foreach ($namespaces as $namespace => $declarations) {
         $source .= "\nnamespace" . ($namespace === '' ? '' : " $namespace") . "\n{\n" . implode('', $declarations) . "}\n";
@@ -403,3 +585,18 @@ foreach ($files as $extension => $namespaces) {
     file_put_contents("{$argv[1]}/" . str_replace(" ", "_", $extension) . ".php", $source);
 }
 echo "Wrote $total declarations in " . count($files) . " files from PHP " . PHP_VERSION . ".\n";
+
+// An entry of descriptions.php that nothing asked for names something PHP no longer has, or that the manual now
+// describes: either way it is to be deleted, so that the file holds only words that are shown.
+$unused = [];
+foreach ($manual->ours as $kind => $entries) {
+    foreach (array_keys($entries) as $name) {
+        if (!isset($manual->taken["$kind $name"])) {
+            $unused[] = "$kind $name";
+        }
+    }
+}
+if ($unused) {
+    fwrite(STDERR, "descriptions.php has " . count($unused) . " unused entries, to delete:\n  " . implode("\n  ", $unused) . "\n");
+    exit(1);
+}

@@ -9,6 +9,7 @@ import { bladeCode } from './embedded';
 import { argument, keyAt } from './keys';
 import { dumped, foldLiteral, foldText } from './fold';
 import { lex } from './lexer';
+import { MAGENTO_GENERATOR } from './magento';
 import { parse } from './parser';
 import { parseDoc, splitTop, type DocNotes } from './phpdoc';
 import { versionNumber } from './versions';
@@ -48,6 +49,8 @@ export interface Completion {
   label: string;
   kind: SymKind | 'variable' | 'keyword';
   detail?: string;
+  /** A variable: its detail, with its type, worked out when the editor asks for it, once the item is chosen in the list. */
+  detailOf?: () => string;
   /** The declaration offered, whose documentation the editor asks for once the item is chosen in the list. */
   sym?: Sym;
   /** The text to insert when it differs from the label. */
@@ -199,6 +202,8 @@ const SUPERGLOBALS = ['$_GET', '$_POST', '$_SERVER', '$_SESSION', '$_COOKIE', '$
 const CAST_TYPES: Record<string, string> = { integer: 'int', boolean: 'bool', double: 'float', real: 'float', binary: 'string', unset: 'null' };
 const MAX_DEPTH = 12;
 const MAX_ITEMS = 200;
+/** The ending of the factory Magento generates for a class, as a typed word is compared. */
+const FACTORY = 'factory';
 /** The types a declaration may name that are not classes. */
 const DECLARABLE = new Set(['int', 'float', 'string', 'bool', 'array', 'iterable', 'callable', 'object', 'mixed', 'null', 'false', 'true', 'void', 'never', 'static']);
 
@@ -1127,6 +1132,12 @@ export class Service {
 
   // Editor answers ----------------------------------------------------------------
 
+  /** A variable as a hover and a completion show it: whether the function takes it as a parameter, its type where one is known, its name. */
+  private variableText({ fn }: { fn: Node }, name: string, type: string | undefined): string {
+    const parameter = fn.kind === 'Function' && fn.params.some((param) => param.name.name === name);
+    return `(${parameter ? 'parameter' : 'local variable'}) ${type ? `${brief(type)} ` : ''}${name}`;
+  }
+
   /** A hover: the declaration as PHP, then what its doc comment says. */
   hover(doc: Doc, offset: number): { span: Span; code: string; docs?: Docs; sym?: Sym } | undefined {
     const found = this.resolveAt(doc, offset);
@@ -1134,9 +1145,7 @@ export class Service {
       return this.literalHover(doc, offset) ?? this.compiledHover(doc, offset) ?? this.constructHover(doc, offset);
     }
     if (found.variable) {
-      const { fn, name } = found.variable;
-      const parameter = fn.kind === 'Function' && fn.params.some((param) => param.name.name === name);
-      return { span: found, code: `(${parameter ? 'parameter' : 'local variable'}) ${found.type ? `${brief(found.type)} ` : ''}${name}` };
+      return { span: found, code: this.variableText(found.variable, found.variable.name, found.type) };
     }
     const [sym] = found.syms;
     return { span: found, code: describe(sym), docs: this.docsOf(sym), sym };
@@ -1249,8 +1258,15 @@ export class Service {
       const name = callee.kind === 'Member' ? callee.name : callee.kind === 'Static' ? callee.member : undefined;
       syms = this.resolve(doc, name ? [...path, callee, name] : [...path, callee])?.syms ?? [];
     }
+    // A plain `strlen()` in a namespace is the namespace's function where one is loaded and PHP's own otherwise.
+    // When another file declares the namespace's, as a test does to stand in for PHP's, which one runs is not known.
+    const [only] = syms;
+    const shadowing = unique && only?.kind === 'function' && only.fqn.includes('\\') && only.uri !== doc.info.uri
+      && node.kind === 'Call' && node.callee.kind === 'Name' && !node.callee.name.includes('\\')
+      && !contextAt(doc.info, node.start).uses.function.has(node.callee.name.toLowerCase())
+      && this.index.lookup('function', node.callee.name).length > 0;
     // A name declared more than once, as a polyfill is, has no single signature to hold a call to.
-    return unique && syms.length !== 1 ? undefined : syms[0];
+    return unique && (syms.length !== 1 || shadowing) ? undefined : only;
   }
 
   /** What implements the class or method at an offset: the classes below it, or their versions of the method. */
@@ -1831,7 +1847,11 @@ export class Service {
     }
     if (/\$\w*$/.test(before)) {
       const names = this.eventsOf(scope).filter((event) => event.at <= offset).map((event) => event.name);
-      return [...new Set([...names, ...(scope.classFqn ? ['$this'] : []), ...SUPERGLOBALS])].map((label) => ({ label, kind: 'variable' as const }));
+      // A variable of the function says what it is as its hover does; a superglobal is not one.
+      const own = new Set([...names, ...(scope.classFqn ? ['$this'] : [])]);
+      return [...new Set([...own, ...SUPERGLOBALS])].map((label) => ({
+        label, kind: 'variable' as const, detailOf: own.has(label) ? () => this.variableText(scope, label, this.varType(scope, label, offset, 0)) : undefined,
+      }));
     }
     // compact('name') takes variables by name: inside one of its strings, the variables the function has so far.
     if (/['"]\w*$/.test(before)) {
@@ -1887,7 +1907,7 @@ export class Service {
     const needle = word.replace(/^\\/, '').toLowerCase();
     const { context } = scope;
     const out: Completion[] = qualified ? [] : parameters.filter((parameter) => fuzzy(parameter.label, needle));
-    const collect =(table: NameKind, make: (sym: Sym) => Completion): void => {
+    const collect = (table: NameKind, make: (sym: Sym) => Completion): void => {
       let count = 0;
       this.index.each(table, (sym) => {
         if (qualified ? sym.fqn.toLowerCase().startsWith(needle) : fuzzy(sym.name, needle)) {
@@ -1897,13 +1917,45 @@ export class Service {
         return count < MAX_ITEMS;
       });
     };
-    collect('class', (sym) => {
+    const listed = (sym: Sym): Completion => {
       if (resolveName(context, sym.name, 'class').toLowerCase() === sym.fqn.toLowerCase()) {
         return item(sym, { detail: sym.fqn });
       }
       // A short name already taken here, or a place no `use` line can go, gets the full name instead of an import.
       return this.importable(context, sym) ? item(sym, { detail: sym.fqn, importEdit: importEdit(context, sym.fqn) }) : item(sym, { detail: sym.fqn, insert: `\\${sym.fqn}` });
-    });
+    };
+    collect('class', listed);
+    // In a Magento project every class has a factory that no file declares. One is offered once the word has
+    // gone past the class's own name, `ProductF`, so the list for `Prod` is not twice as long.
+    if (this.index.lookup('class', MAGENTO_GENERATOR).length > 0) {
+      let count = 0;
+      const offer = (sym: Sym): void => {
+        const [factory] = !sym.generated && (sym.kind === 'class' || sym.kind === 'interface') ? this.index.lookup('class', `${sym.fqn}Factory`) : [];
+        if (factory?.generated) {
+          out.push(qualified ? item(factory, { label: factory.fqn, insert: (word.startsWith('\\') ? '\\' : '') + factory.fqn }) : listed(factory));
+          count++;
+        }
+      };
+      if (qualified) {
+        // A full name past its class is the class's name and the first letters of `Factory`: no walk is needed.
+        for (let cut = 1; cut <= FACTORY.length; cut++) {
+          if (needle.endsWith(FACTORY.slice(0, cut))) {
+            this.index.lookup('class', needle.slice(0, -cut)).slice(0, 1).forEach(offer);
+          }
+        }
+      } else if (FACTORY.includes(needle[needle.length - 1])) {
+        // The word's last letter falls in `Factory`, or the class's own name would have matched. The first letter
+        // is tested here, before a name is put together, as `fuzzy` tests it.
+        const initial = needle.charCodeAt(0);
+        this.index.each('class', (sym) => {
+          const first = sym.name.charCodeAt(0);
+          if ((first >= 65 && first <= 90 ? first + 32 : first) === initial && !fuzzy(sym.name, needle) && fuzzy(`${sym.name}Factory`, needle)) {
+            offer(sym);
+          }
+          return count < MAX_ITEMS;
+        });
+      }
+    }
     if (!classOnly) {
       const outside = (sym: Sym): Partial<Completion> => {
         const namespace = sym.fqn.slice(0, Math.max(sym.fqn.lastIndexOf('\\'), 0));

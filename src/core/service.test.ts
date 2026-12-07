@@ -271,6 +271,16 @@ ${head.includes('interface') ? 'interface Kid' : 'class Kid extends Base'} {
     expect(found).not.toContain('$later');
   });
 
+  test('says of a variable what its hover says, when the editor asks', () => {
+    const { doc, at } = file('test.php', '<?php class A { function f(int $first) { $second = new App\\Model\\User("a"); $third = $_GET; $|; } }');
+    const details = new Map(service.complete(doc, at).map((item) => [item.label, item.detailOf?.()]));
+    expect(details.get('$first')).toBe('(parameter) int $first');
+    expect(details.get('$second')).toBe('(local variable) User $second');
+    expect(details.get('$this')).toBe('(local variable) A $this');
+    // A superglobal is no variable of the function.
+    expect(details.get('$_GET')).toBeUndefined();
+  });
+
   test('offers classes, functions, constants and keywords by name', () => {
     expect(labels('<?php namespace App\\Model; $x = find|')).toContain('find_user');
     expect(labels('<?php strrep|')).toContain('str_replace');

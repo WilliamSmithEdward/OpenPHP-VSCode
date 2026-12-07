@@ -4,11 +4,21 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
+    /**
+     * The version of the libsodium library, as text.
+     */
     const SODIUM_LIBRARY_VERSION = '1.0.18';
+    /**
+     * The major version of the interface of the libsodium library.
+     */
     const SODIUM_LIBRARY_MAJOR_VERSION = 10;
+    /**
+     * The minor version of the interface of the libsodium library.
+     */
     const SODIUM_LIBRARY_MINOR_VERSION = 3;
     /**
      * Only defined on platforms where AES-256-GCM support is compiled in. Defined on aarch64 as of PHP 8.4.0.
@@ -26,80 +36,305 @@ namespace
      * Only defined on platforms where AES-256-GCM support is compiled in. Defined on aarch64 as of PHP 8.4.0.
      */
     const SODIUM_CRYPTO_AEAD_AES256GCM_ABYTES = 16;
+    /**
+     * The length in bytes of a key for sodium_crypto_aead_chacha20poly1305_encrypt().
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_KEYBYTES = 32;
+    /**
+     * The length in bytes of the secret nonce, which this construction does not use.
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_NSECBYTES = 0;
+    /**
+     * The length in bytes of a nonce for sodium_crypto_aead_chacha20poly1305_encrypt().
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_NPUBBYTES = 8;
+    /**
+     * The length in bytes of the authentication tag sodium_crypto_aead_chacha20poly1305_encrypt() adds to the ciphertext.
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_ABYTES = 16;
+    /**
+     * The length in bytes of a key for sodium_crypto_aead_chacha20poly1305_ietf_encrypt().
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_KEYBYTES = 32;
+    /**
+     * The length in bytes of the secret nonce, which this construction does not use.
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_NSECBYTES = 0;
+    /**
+     * The length in bytes of a nonce for sodium_crypto_aead_chacha20poly1305_ietf_encrypt().
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_NPUBBYTES = 12;
+    /**
+     * The length in bytes of the authentication tag sodium_crypto_aead_chacha20poly1305_ietf_encrypt() adds to the ciphertext.
+     */
     const SODIUM_CRYPTO_AEAD_CHACHA20POLY1305_IETF_ABYTES = 16;
+    /**
+     * The length in bytes of a key for sodium_crypto_aead_xchacha20poly1305_ietf_encrypt().
+     */
     const SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES = 32;
+    /**
+     * The length in bytes of the secret nonce, which this construction does not use.
+     */
     const SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NSECBYTES = 0;
+    /**
+     * The length in bytes of a nonce for sodium_crypto_aead_xchacha20poly1305_ietf_encrypt().
+     */
     const SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES = 24;
+    /**
+     * The length in bytes of the authentication tag sodium_crypto_aead_xchacha20poly1305_ietf_encrypt() adds to the ciphertext.
+     */
     const SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_ABYTES = 16;
+    /**
+     * The length in bytes of the tag sodium_crypto_auth() returns.
+     */
     const SODIUM_CRYPTO_AUTH_BYTES = 32;
+    /**
+     * The length in bytes of a key for sodium_crypto_auth().
+     */
     const SODIUM_CRYPTO_AUTH_KEYBYTES = 32;
+    /**
+     * The number of bytes sodium_crypto_box_seal() adds to a message.
+     */
     const SODIUM_CRYPTO_BOX_SEALBYTES = 48;
+    /**
+     * The length in bytes of a secret key for sodium_crypto_box().
+     */
     const SODIUM_CRYPTO_BOX_SECRETKEYBYTES = 32;
+    /**
+     * The length in bytes of a public key for sodium_crypto_box().
+     */
     const SODIUM_CRYPTO_BOX_PUBLICKEYBYTES = 32;
+    /**
+     * The length in bytes of a key pair for sodium_crypto_box(): the secret key, then the public key.
+     */
     const SODIUM_CRYPTO_BOX_KEYPAIRBYTES = 64;
+    /**
+     * The length in bytes of the authentication tag sodium_crypto_box() adds to a message.
+     */
     const SODIUM_CRYPTO_BOX_MACBYTES = 16;
+    /**
+     * The length in bytes of a nonce for sodium_crypto_box().
+     */
     const SODIUM_CRYPTO_BOX_NONCEBYTES = 24;
+    /**
+     * The length in bytes of a seed for sodium_crypto_box_seed_keypair().
+     */
     const SODIUM_CRYPTO_BOX_SEEDBYTES = 32;
+    /**
+     * The length in bytes of the shortest subkey sodium_crypto_kdf_derive_from_key() derives.
+     */
     const SODIUM_CRYPTO_KDF_BYTES_MIN = 16;
+    /**
+     * The length in bytes of the longest subkey sodium_crypto_kdf_derive_from_key() derives.
+     */
     const SODIUM_CRYPTO_KDF_BYTES_MAX = 64;
+    /**
+     * The length in bytes of the context string for sodium_crypto_kdf_derive_from_key().
+     */
     const SODIUM_CRYPTO_KDF_CONTEXTBYTES = 8;
+    /**
+     * The length in bytes of the main key for sodium_crypto_kdf_derive_from_key().
+     */
     const SODIUM_CRYPTO_KDF_KEYBYTES = 32;
+    /**
+     * The length in bytes of a seed for sodium_crypto_kx_seed_keypair().
+     */
     const SODIUM_CRYPTO_KX_SEEDBYTES = 32;
+    /**
+     * The length in bytes of each session key the key exchange functions return.
+     */
     const SODIUM_CRYPTO_KX_SESSIONKEYBYTES = 32;
+    /**
+     * The length in bytes of a public key for the key exchange functions.
+     */
     const SODIUM_CRYPTO_KX_PUBLICKEYBYTES = 32;
+    /**
+     * The length in bytes of a secret key for the key exchange functions.
+     */
     const SODIUM_CRYPTO_KX_SECRETKEYBYTES = 32;
+    /**
+     * The length in bytes of a key pair for the key exchange functions: the secret key, then the public key.
+     */
     const SODIUM_CRYPTO_KX_KEYPAIRBYTES = 64;
+    /**
+     * The number of bytes sodium_crypto_secretstream_xchacha20poly1305_push() adds to each message.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES = 17;
+    /**
+     * The length in bytes of the header an encrypted stream starts with.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES = 24;
+    /**
+     * The length in bytes of a key for the secretstream functions.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES = 32;
+    /**
+     * The length in bytes of the longest message the secretstream functions encrypt in one piece.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_MESSAGEBYTES_MAX = 274877906816;
+    /**
+     * the most common tag, that doesn't add any information about the nature of the message.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE = 0;
+    /**
+     * indicates that the message marks the end of a set of messages, but not the end of the stream. For example, a huge JSON string sent as multiple chunks can use this tag to indicate to the application that the string is complete and that it can be decoded. But the stream itself is not closed, and more data may follow.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_PUSH = 1;
+    /**
+     * "forget" the key used to encrypt this message and the previous ones, and derive a new secret key.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_REKEY = 2;
+    /**
+     * indicates that the message marks the end of the stream, and erases the secret key used to encrypt the previous sequence.
+     */
     const SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL = 3;
+    /**
+     * The default length in bytes of a hash from sodium_crypto_generichash().
+     */
     const SODIUM_CRYPTO_GENERICHASH_BYTES = 32;
+    /**
+     * The length in bytes of the shortest hash sodium_crypto_generichash() makes.
+     */
     const SODIUM_CRYPTO_GENERICHASH_BYTES_MIN = 16;
+    /**
+     * The length in bytes of the longest hash sodium_crypto_generichash() makes.
+     */
     const SODIUM_CRYPTO_GENERICHASH_BYTES_MAX = 64;
+    /**
+     * The recommended length in bytes of a key for sodium_crypto_generichash().
+     */
     const SODIUM_CRYPTO_GENERICHASH_KEYBYTES = 32;
+    /**
+     * The length in bytes of the shortest key sodium_crypto_generichash() takes.
+     */
     const SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MIN = 16;
+    /**
+     * The length in bytes of the longest key sodium_crypto_generichash() takes.
+     */
     const SODIUM_CRYPTO_GENERICHASH_KEYBYTES_MAX = 64;
+    /**
+     * The Argon2i algorithm, version 1.3. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_ALG_ARGON2I13 = 1;
+    /**
+     * The Argon2id algorithm, version 1.3. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13 = 2;
+    /**
+     * The algorithm libsodium recommends at present. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_ALG_DEFAULT = 2;
+    /**
+     * The length in bytes of a salt for sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_SALTBYTES = 16;
+    /**
+     * What a hash made by sodium_crypto_pwhash_str() starts with.
+     */
     const SODIUM_CRYPTO_PWHASH_STRPREFIX = '$argon2id$';
+    /**
+     * The number of passes suited to a sign-in a person waits for. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE = 2;
+    /**
+     * The memory in bytes suited to a sign-in a person waits for. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE = 67108864;
+    /**
+     * The number of passes for more protection than the interactive setting, at more cost. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_OPSLIMIT_MODERATE = 3;
+    /**
+     * The memory in bytes for more protection than the interactive setting, at more cost. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_MEMLIMIT_MODERATE = 268435456;
+    /**
+     * The number of passes suited to highly sensitive data, where taking seconds is acceptable. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_OPSLIMIT_SENSITIVE = 4;
+    /**
+     * The memory in bytes suited to highly sensitive data, where taking seconds is acceptable. For sodium_crypto_pwhash().
+     */
     const SODIUM_CRYPTO_PWHASH_MEMLIMIT_SENSITIVE = 1073741824;
+    /**
+     * The length in bytes of a salt for sodium_crypto_pwhash_scryptsalsa208sha256().
+     */
     const SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_SALTBYTES = 32;
+    /**
+     * What a hash made by sodium_crypto_pwhash_scryptsalsa208sha256_str() starts with.
+     */
     const SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_STRPREFIX = '$7$';
+    /**
+     * The amount of work suited to a sign-in a person waits for. For sodium_crypto_pwhash_scryptsalsa208sha256().
+     */
     const SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_OPSLIMIT_INTERACTIVE = 524288;
+    /**
+     * The memory in bytes suited to a sign-in a person waits for. For sodium_crypto_pwhash_scryptsalsa208sha256().
+     */
     const SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_MEMLIMIT_INTERACTIVE = 16777216;
+    /**
+     * The amount of work suited to highly sensitive data, where taking seconds is acceptable. For sodium_crypto_pwhash_scryptsalsa208sha256().
+     */
     const SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_OPSLIMIT_SENSITIVE = 33554432;
+    /**
+     * The memory in bytes suited to highly sensitive data, where taking seconds is acceptable. For sodium_crypto_pwhash_scryptsalsa208sha256().
+     */
     const SODIUM_CRYPTO_PWHASH_SCRYPTSALSA208SHA256_MEMLIMIT_SENSITIVE = 1073741824;
+    /**
+     * The length in bytes of what sodium_crypto_scalarmult() returns, and of the public key it takes.
+     */
     const SODIUM_CRYPTO_SCALARMULT_BYTES = 32;
+    /**
+     * The length in bytes of the secret key sodium_crypto_scalarmult() takes.
+     */
     const SODIUM_CRYPTO_SCALARMULT_SCALARBYTES = 32;
+    /**
+     * The length in bytes of a hash from sodium_crypto_shorthash().
+     */
     const SODIUM_CRYPTO_SHORTHASH_BYTES = 8;
+    /**
+     * The length in bytes of a key for sodium_crypto_shorthash().
+     */
     const SODIUM_CRYPTO_SHORTHASH_KEYBYTES = 16;
+    /**
+     * The length in bytes of a key for sodium_crypto_secretbox().
+     */
     const SODIUM_CRYPTO_SECRETBOX_KEYBYTES = 32;
+    /**
+     * The length in bytes of the authentication tag sodium_crypto_secretbox() adds to a message.
+     */
     const SODIUM_CRYPTO_SECRETBOX_MACBYTES = 16;
+    /**
+     * The length in bytes of a nonce for sodium_crypto_secretbox().
+     */
     const SODIUM_CRYPTO_SECRETBOX_NONCEBYTES = 24;
+    /**
+     * The length in bytes of a signature from sodium_crypto_sign_detached().
+     */
     const SODIUM_CRYPTO_SIGN_BYTES = 64;
+    /**
+     * The length in bytes of a seed for sodium_crypto_sign_seed_keypair().
+     */
     const SODIUM_CRYPTO_SIGN_SEEDBYTES = 32;
+    /**
+     * The length in bytes of a public key for the signing functions.
+     */
     const SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES = 32;
+    /**
+     * The length in bytes of a secret key for the signing functions.
+     */
     const SODIUM_CRYPTO_SIGN_SECRETKEYBYTES = 64;
+    /**
+     * The length in bytes of a key pair for the signing functions: the secret key, then the public key.
+     */
     const SODIUM_CRYPTO_SIGN_KEYPAIRBYTES = 96;
+    /**
+     * The length in bytes of a nonce for sodium_crypto_stream().
+     */
     const SODIUM_CRYPTO_STREAM_NONCEBYTES = 24;
+    /**
+     * The length in bytes of a key for sodium_crypto_stream().
+     */
     const SODIUM_CRYPTO_STREAM_KEYBYTES = 32;
     /**
      * Available as of PHP 8.1.0.
@@ -109,9 +344,21 @@ namespace
      * Available as of PHP 8.1.0.
      */
     const SODIUM_CRYPTO_STREAM_XCHACHA20_KEYBYTES = 32;
+    /**
+     * Standard Base64, with padding.
+     */
     const SODIUM_BASE64_VARIANT_ORIGINAL = 1;
+    /**
+     * Standard Base64, without padding.
+     */
     const SODIUM_BASE64_VARIANT_ORIGINAL_NO_PADDING = 3;
+    /**
+     * Base64 that is safe in a URL, with - and _ in place of + and /, and with padding.
+     */
     const SODIUM_BASE64_VARIANT_URLSAFE = 5;
+    /**
+     * Base64 that is safe in a URL, with - and _ in place of + and /, and without padding.
+     */
     const SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING = 7;
     /**
      * Available as of PHP 8.1.0.

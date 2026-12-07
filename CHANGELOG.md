@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- More of PHP's own constants show the manual's description in hover and in
+  completion: those of the core, such as `PHP_EOL` and `PHP_INT_MAX`, and
+  those the manual lists in a table, such as the `PREG_` flags and PDO's
+  fetch modes.
+- The properties and enum cases of PHP's own classes show the manual's
+  description too, such as `$node->nodeName` and `RoundingMode::HalfEven`.
+- More of PHP's own methods are described: those of `PharData`, which the
+  manual describes on `Phar`, an enum's `cases()`, `from()` and `tryFrom()`,
+  and many of the newer `Dom\` classes, which take the summary of the older
+  class the manual names as their equivalent. A magic method of one of
+  PHP's classes, such as `__serialize()` or `__debugInfo()`, says what the
+  manual says of that method. A `T_` token constant shows the syntax it
+  stands for, and a constant the manual describes only among the values a
+  parameter takes shows those words.
+- Every function, class, method, property, constant and enum case of PHP
+  now has a description. Where the manual has none, as for the `SODIUM_`
+  lengths, the older `CURLE_` names, `SEEK_SET`, `LOCK_EX` and `ENT_QUOTES`,
+  the words are OpenPHP's own, written by hand in `scripts/descriptions.php`.
+- `$interval->` on a `DateInterval` offers `y`, `m`, `d`, `days` and its
+  other properties, which PHP keeps from reflection and the manual declares.
+- A variable in the completion list shows what its hover shows, such as
+  `(local variable) User $user`, and the description of one of PHP's own
+  names in the list links to its page in the manual. A WordPress hook, a
+  Symfony route, a gate or a binding in the list is described as its hover
+  describes it: what it is, and in how many places it is declared and used.
 - A project opened before its dependencies are installed is no longer full
   of "Undefined class": a namespace counts as known by its vendor and
   package, so `Symfony\Component\Console` in the project says nothing about
@@ -16,6 +41,30 @@
   lacks it.
 - Checking a file of long functions that work one variable out of another is
   two to three times faster.
+- In a Magento project, a class Magento generates when the code first asks
+  for it is no longer reported as undefined: `ProductFactory`,
+  `Session\Proxy`, `Product\Interceptor`, `ProductExtensionInterface` and
+  the like, wherever the class they are generated from is declared.
+- Magento's generated factories, proxies and interceptors have types: a
+  factory's `create()` returns the class it is named after, so
+  `$this->productFactory->create()->` completes, and a proxy or interceptor
+  is the class it stands in for. Go to Definition goes to that class.
+- A virtual type that a Magento `di.xml` declares is a class with
+  everything its type has, and Go to Definition on it goes to its name in
+  the `di.xml`.
+- Magento's extension attributes have types: each `<attribute>` of an
+  `extension_attributes.xml` is a getter and a setter on the generated
+  `ProductExtensionInterface` and `ProductExtension`, and Go to Definition
+  on one goes to the attribute in the XML.
+- A factory Magento generates is offered in completion once the word typed
+  has gone past the class's own name: `ProductF` lists `ProductFactory`.
+- A plain call in a namespace that may reach PHP's function or one another
+  file declares under the same name there, as a test does to stand in for
+  PHP's, is no longer held to either's parameters.
+- Go to Definition, Find All References and the type hierarchy no longer
+  parse a file that is not open to say where in it a name is. In a project
+  whose functions sit in large files, going to one took several milliseconds
+  and now takes about one.
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.

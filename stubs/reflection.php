@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -33,6 +34,9 @@ namespace
      */
     abstract class ReflectionFunctionAbstract implements \Reflector
     {
+        /**
+         * Name of the function. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
         /**
          * Clones function
@@ -342,6 +346,9 @@ namespace
      */
     class ReflectionParameter implements \Reflector
     {
+        /**
+         * Name of the parameter. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
         /**
          * Clone
@@ -491,6 +498,9 @@ namespace
      */
     abstract class ReflectionType implements \Stringable
     {
+        /**
+         * An object of this class cannot be cloned.
+         */
         private function __clone(): void {}
         /**
          * Checks if null is allowed
@@ -505,6 +515,9 @@ namespace
          */
         public function __toString(): string {}
     }
+    /**
+     * A type that is a single name, such as int or a class, with or without a leading question mark.
+     */
     class ReflectionNamedType extends \ReflectionType
     {
         /**
@@ -520,6 +533,9 @@ namespace
          */
         public function isBuiltin(): bool {}
     }
+    /**
+     * A union type, such as int|string, and the types it is made of.
+     */
     class ReflectionUnionType extends \ReflectionType
     {
         /**
@@ -529,6 +545,9 @@ namespace
          */
         public function getTypes(): array {}
     }
+    /**
+     * An intersection type, such as Countable&Traversable, and the types it is made of.
+     */
     class ReflectionIntersectionType extends \ReflectionType
     {
         /**
@@ -567,6 +586,9 @@ namespace
          * Indicates that the method is final. Prior to PHP 7.4.0, the value was 4.
          */
         public const int IS_FINAL = 32;
+        /**
+         * Class name
+         */
         public string $class;
         /**
          * Constructs a ReflectionMethod
@@ -714,7 +736,13 @@ namespace
          * Indicates an object destructor should not be called when resetting it as lazy.
          */
         public const int SKIP_DESTRUCTOR = 16;
+        /**
+         * Name of the class. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
+        /**
+         * An object of this class cannot be cloned.
+         */
         private function __clone(): void {}
         /**
          * Constructs a ReflectionClass
@@ -1178,7 +1206,13 @@ namespace
          * Indicates the property is final. Available as of PHP 8.4.0.
          */
         public const int IS_FINAL = 32;
+        /**
+         * Name of the property. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
+        /**
+         * Name of the class where the property is defined. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $class;
         /**
          * Clone
@@ -1448,8 +1482,17 @@ namespace
          * Indicates final constants. Available as of PHP 8.1.0.
          */
         public const int IS_FINAL = 32;
+        /**
+         * Name of the class constant. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
+        /**
+         * Name of the class where the class constant is defined. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $class;
+        /**
+         * An object of this class cannot be cloned.
+         */
         private function __clone(): void {}
         /**
          * Constructs a ReflectionClassConstant
@@ -1556,6 +1599,9 @@ namespace
      */
     class ReflectionExtension implements \Reflector
     {
+        /**
+         * Name of the extension, same as calling the ReflectionExtension::getName() method.
+         */
         public string $name;
         /**
          * Clones
@@ -1643,6 +1689,9 @@ namespace
      */
     class ReflectionZendExtension implements \Reflector
     {
+        /**
+         * Name of the extension. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
         /**
          * Clone handler
@@ -1698,6 +1747,9 @@ namespace
          * @return string Returns a string of unspecified format.
          */
         public function getId(): string {}
+        /**
+         * An object of this class cannot be cloned.
+         */
         private function __clone(): void {}
         /**
          * Private constructor to disallow direct instantiation
@@ -1713,6 +1765,9 @@ namespace
          * Retrieve attributes using an $instanceof check. Used as the $flags argument of ReflectionClass::getAttributes() and the equivalent methods of the other reflection classes. When set, the $name argument matches attributes whose class is the given class or a subclass of it, or implements the given interface, instead of only matching the exact class name.
          */
         public const int IS_INSTANCEOF = 2;
+        /**
+         * The name of the attribute.
+         */
         public string $name;
         /**
          * Gets the name of the attribute
@@ -1744,7 +1799,13 @@ namespace
          * @return object New instance of the attribute.
          */
         public function newInstance(): object {}
+        /**
+         * The __toString() method allows a class to decide how it will react when it is treated like a string. For example, what echo $obj; will print.
+         */
         public function __toString(): string {}
+        /**
+         * An object of this class cannot be cloned.
+         */
         private function __clone(): void {}
         /**
          * Private constructor to disallow direct instantiation
@@ -1839,6 +1900,9 @@ namespace
          */
         public function getBackingValue(): string|int {}
     }
+    /**
+     * Reports on a fiber: the callable it runs, where it is suspended and its call stack.
+     */
     final class ReflectionFiber
     {
         /**
@@ -1884,6 +1948,9 @@ namespace
      */
     class ReflectionConstant implements \Reflector
     {
+        /**
+         * Name of the constant. Read-only, throws ReflectionException in attempt to write.
+         */
         public string $name;
         /**
          * Constructs a ReflectionConstant
@@ -1959,10 +2026,33 @@ namespace
      */
     enum PropertyHookType: string
     {
+        /**
+         * The hook that runs when the property is read.
+         */
         case Get = 'get';
+        /**
+         * The hook that runs when the property is written.
+         */
         case Set = 'set';
+        /**
+         * Generates a list of cases on an enum
+         *
+         * @return array An array of all defined cases of this enumeration, in order of declaration.
+         */
         public static function cases(): array {}
+        /**
+         * Maps a scalar to an enum instance
+         *
+         * @param string|int $value The scalar value to map to an enum case.
+         * @return static A case instance of this enumeration.
+         */
         public static function from(string|int $value): static {}
+        /**
+         * Maps a scalar to an enum instance or null
+         *
+         * @param string|int $value The scalar value to map to an enum case.
+         * @return ?static A case instance of this enumeration, or null if not found.
+         */
         public static function tryFrom(string|int $value): ?static {}
     }
 }

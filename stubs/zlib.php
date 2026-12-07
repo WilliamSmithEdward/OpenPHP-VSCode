@@ -4,10 +4,17 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
+    /**
+     * The gzip format. The older name of ZLIB_ENCODING_GZIP.
+     */
     const FORCE_GZIP = 31;
+    /**
+     * The zlib format. The older name of ZLIB_ENCODING_DEFLATE.
+     */
     const FORCE_DEFLATE = 15;
     /**
      * DEFLATE algorithm as per RFC 1951.
@@ -21,16 +28,49 @@ namespace
      * ZLIB compression algorithm as per RFC 1950.
      */
     const ZLIB_ENCODING_DEFLATE = 15;
+    /**
+     * Lets the compressor decide how much to hold back before it produces output, which compresses best. For deflate_add() and inflate_add().
+     */
     const ZLIB_NO_FLUSH = 0;
+    /**
+     * Flushes the pending output, without aligning it to a byte boundary. For deflate_add() and inflate_add().
+     */
     const ZLIB_PARTIAL_FLUSH = 1;
+    /**
+     * Flushes the pending output and aligns it to a byte boundary, so that all given so far can be decompressed. For deflate_add() and inflate_add().
+     */
     const ZLIB_SYNC_FLUSH = 2;
+    /**
+     * Flushes as ZLIB_SYNC_FLUSH does, and resets the state so that decompression can restart from this point. For deflate_add() and inflate_add().
+     */
     const ZLIB_FULL_FLUSH = 3;
+    /**
+     * Ends the current block of compressed data, without aligning the output to a byte boundary. For deflate_add() and inflate_add().
+     */
     const ZLIB_BLOCK = 5;
+    /**
+     * Finishes the stream: what is left of the input is processed and the stream is ended. For deflate_add() and inflate_add().
+     */
     const ZLIB_FINISH = 4;
+    /**
+     * A strategy for data a filter or predictor produced, which is mostly small values. For deflate_init().
+     */
     const ZLIB_FILTERED = 1;
+    /**
+     * A strategy of Huffman coding only, with no matching of repeated strings. For deflate_init().
+     */
     const ZLIB_HUFFMAN_ONLY = 2;
+    /**
+     * A strategy of run-length encoding only: fast, and good for PNG image data. For deflate_init().
+     */
     const ZLIB_RLE = 3;
+    /**
+     * A strategy that prevents dynamic Huffman codes, for simpler decoders. For deflate_init().
+     */
     const ZLIB_FIXED = 4;
+    /**
+     * The strategy for ordinary data. For deflate_init().
+     */
     const ZLIB_DEFAULT_STRATEGY = 0;
     /**
      * zlib version number as a string.

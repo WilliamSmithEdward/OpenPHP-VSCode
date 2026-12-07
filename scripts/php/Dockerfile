@@ -110,8 +110,10 @@ RUN set -eux; \
     git init -q /tmp/manual; \
     git -C /tmp/manual fetch -q --depth 1 https://github.com/php/doc-en "${PHP_MANUAL_COMMIT}"; \
     git -C /tmp/manual checkout -q FETCH_HEAD; \
-    mkdir -p /opt/php-manual/language; \
+    mkdir -p /opt/php-manual/language/oop5 /opt/php-manual/appendices; \
+    mv /tmp/manual/language/oop5/magic.xml /opt/php-manual/language/oop5/; \
     mv /tmp/manual/reference /tmp/manual/language-snippets.ent /opt/php-manual/; \
+    mv /tmp/manual/appendices/reserved.constants.core.xml /tmp/manual/appendices/reserved.constants.standard.xml /tmp/manual/appendices/tokens.xml /opt/php-manual/appendices/; \
     mv /tmp/manual/language/predefined /tmp/manual/language/control-structures /opt/php-manual/language/; \
     rm -rf /tmp/manual; \
     apt-get purge -y --auto-remove git; \

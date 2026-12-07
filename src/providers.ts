@@ -155,7 +155,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   /** Where a hook or route is used, all of it or only where it is defined. */
   const keyLocations = async (key: KeyUse, defined: boolean): Promise<vscode.Location[]> => {
     const uses = index.keys(key.kind, key.name).filter(({ use }) => !defined || use.declares);
-    const docs = new Map(await Promise.all([...new Set(uses.map(({ uri }) => uri))].map(async (uri) => [uri, await workspace.docAt(uri)] as const)));
+    const docs = new Map(await Promise.all([...new Set(uses.map(({ uri }) => uri))].map(async (uri) => [uri, await workspace.textAt(uri)] as const)));
     return uses.flatMap(({ uri, use }) => {
       const doc = docs.get(uri);
       return doc ? [new vscode.Location(vscode.Uri.parse(uri), rangeOf(doc, use))] : [];
@@ -196,7 +196,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   };
 
   const locationOf = async (sym: Sym): Promise<vscode.Location | undefined> => {
-    const doc = await workspace.docAt(sym.uri);
+    const doc = await workspace.textAt(sym.uri);
     return doc && new vscode.Location(vscode.Uri.parse(sym.uri), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
   };
 
@@ -271,7 +271,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
 
   /** A class as the type hierarchy shows it. Its detail is the full name, which is how the class is found again. */
   const hierarchyItem = async (sym: Sym): Promise<vscode.TypeHierarchyItem | undefined> => {
-    const doc = await workspace.docAt(sym.uri);
+    const doc = await workspace.textAt(sym.uri);
     return doc && new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
   };
   const related = async (item: vscode.TypeHierarchyItem, of: (sym: Sym) => Sym[]): Promise<vscode.TypeHierarchyItem[]> => {
@@ -291,8 +291,18 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     return found;
   };
 
-  /** The declarations completion items stand for, so an item's documentation is worked out only when it is shown. */
-  const offered = new WeakMap<vscode.CompletionItem, Sym>();
+  /** What fills in the rest of a completion item, its documentation or a variable's type, worked out only when the item is shown. */
+  const chosen = new WeakMap<vscode.CompletionItem, () => void>();
+
+  /** A hook, route, gate or binding as its hover and its completion describe it: what it is, and where it is declared and used. */
+  const keyText = (kind: KeyKind, name: string): vscode.MarkdownString => {
+    const uses = index.keys(kind, name);
+    const defined = uses.filter(({ use }) => use.declares);
+    const detail = keyDetail(defined);
+    return new vscode.MarkdownString()
+      .appendMarkdown(`${keyTitle(kind)} \`${name}\`${detail ? ` \`${detail}\`` : ''}\n\n`)
+      .appendMarkdown(keyCounts(kind, defined.length, uses.length - defined.length));
+  };
 
   /** A function or method as the call hierarchy shows it. The editor hands the item back, and the map says what it stands for. */
   const callables = new WeakMap<vscode.CallHierarchyItem, Sym>();
@@ -316,8 +326,21 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const completionItem = (document: vscode.TextDocument, position: vscode.Position, completion: Completion): vscode.CompletionItem => {
     const item = new vscode.CompletionItem(completion.label, KINDS[completion.kind][1]);
     item.detail = completion.detail;
-    if (completion.sym) {
-      offered.set(item, completion.sym);
+    const { sym, detailOf } = completion;
+    if (sym) {
+      chosen.set(item, () => {
+        const docs = documentation(service.docsOf(sym));
+        // PHP's own names are explained in its manual, as their hovers say.
+        const page = workspace.isStub(sym.uri) ? manualPage(sym) : undefined;
+        if (page) {
+          docs.appendMarkdown(`${docs.value ? '\n\n' : ''}[${vscode.l10n.t('PHP manual')}](${page})`);
+        }
+        item.documentation = docs.value ? docs : undefined;
+      });
+    } else if (detailOf) {
+      chosen.set(item, () => {
+        item.detail = detailOf();
+      });
     }
     item.range = document.getWordRangeAtPosition(position, /\$?[\w\\]+/);
     item.tags = completion.deprecated ? [vscode.CompletionItemTag.Deprecated] : undefined;
@@ -664,6 +687,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             item.detail = key.kind === 'hook' ? vscode.l10n.t('hook')
               : keyDetail(index.keys(key.kind, name).filter(({ use }) => use.declares))
                 ?? (key.kind === 'route' ? vscode.l10n.t('route') : key.kind === 'gate' ? vscode.l10n.t('gate') : vscode.l10n.t('binding'));
+            chosen.set(item, () => {
+              item.documentation = keyText(key.kind, name);
+            });
             return item;
           });
         }
@@ -673,11 +699,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       },
       // The documentation of the item chosen in the list, worked out for that one item.
       resolveCompletionItem(item) {
-        const sym = offered.get(item);
-        if (sym) {
-          const docs = documentation(service.docsOf(sym));
-          item.documentation = docs.value ? docs : undefined;
-        }
+        chosen.get(item)?.();
         return item;
       },
     }, '>', ':', '$', '\\', '\'', '"'),
@@ -748,13 +770,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           return undefined;
         }
         if (key) {
-          const uses = index.keys(key.kind, key.name);
-          const defined = uses.filter(({ use }) => use.declares);
-          const detail = keyDetail(defined);
-          return new vscode.Hover(new vscode.MarkdownString()
-            .appendMarkdown(`${keyTitle(key.kind)} \`${key.name}\`${detail ? ` \`${detail}\`` : ''}\n\n`)
-            .appendMarkdown(keyCounts(key.kind, defined.length, uses.length - defined.length)),
-          rangeOf(doc, key));
+          return new vscode.Hover(keyText(key.kind, key.name), rangeOf(doc, key));
         }
         const hover = service.hover(doc, offset);
         if (!hover) {
@@ -1208,7 +1224,8 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         // On a `namespace` line the whole name is renamed, in every file that declares it or one below it.
         const namespace = namespaceAt(doc, offset);
         const target = namespace ? undefined : service.resolveAt(doc, offset);
-        if (!namespace && (!target || target.syms.some((sym) => workspace.isFixed(sym.uri)))) {
+        // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
+        if (!namespace && (!target || target.syms.some((sym) => workspace.isFixed(sym.uri) || sym.generated))) {
           throw new Error(vscode.l10n.t('This cannot be renamed.'));
         }
         return rangeOf(doc, namespace ?? target!);

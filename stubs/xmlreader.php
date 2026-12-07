@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -100,19 +101,61 @@ namespace
          * Substitute entities and expand references
          */
         public const int SUBST_ENTITIES = 4;
+        /**
+         * The number of attributes on the node
+         */
         public int $attributeCount;
+        /**
+         * The base URI of the node
+         */
         public string $baseURI;
+        /**
+         * Depth of the node in the tree, starting at 0
+         */
         public int $depth;
+        /**
+         * Indicates if node has attributes
+         */
         public bool $hasAttributes;
+        /**
+         * Indicates if node has a text value
+         */
         public bool $hasValue;
+        /**
+         * Indicates if attribute is defaulted from DTD
+         */
         public bool $isDefault;
+        /**
+         * Indicates if node is an empty element tag
+         */
         public bool $isEmptyElement;
+        /**
+         * The local name of the node
+         */
         public string $localName;
+        /**
+         * The qualified name of the node
+         */
         public string $name;
+        /**
+         * The URI of the namespace associated with the node
+         */
         public string $namespaceURI;
+        /**
+         * The node type for the node
+         */
         public int $nodeType;
+        /**
+         * The prefix of the namespace associated with the node
+         */
         public string $prefix;
+        /**
+         * The text value of the node
+         */
         public string $value;
+        /**
+         * The xml:lang scope which the node resides
+         */
         public string $xmlLang;
         /**
          * Close the XMLReader input

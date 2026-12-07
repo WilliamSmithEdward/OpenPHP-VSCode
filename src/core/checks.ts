@@ -6,6 +6,7 @@
 import { walk, type Assign, type Call, type ClassDecl, type Namespace, type New, type Node, type Use, type UseItem, type Variable } from './ast';
 import type { Index } from './index';
 import { lex } from './lexer';
+import { magentoGenerates } from './magento';
 import type { Doc, Service, Span } from './service';
 import { contextAt, keyOf, resolveName, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
 import { newerSyntax } from './versions';
@@ -697,7 +698,7 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           const certain = !named && (kind === 'class' || node.name.includes('\\') || context.uses.function.has(node.name.toLowerCase()));
           // Only a name composer.json keeps in the project, or one in a namespace the index holds code for, is known
           // to be missing; anything else may simply not be indexed.
-          if (certain && (options.autoloads?.(fqn) || service.index.declaresNamespace(fqn, options.builtin))) {
+          if (certain && (options.autoloads?.(fqn) || service.index.declaresNamespace(fqn, options.builtin)) && !(kind === 'class' && magentoGenerates((name) => service.index.lookup('class', name)[0], fqn))) {
             const start = node.end - (node.name.length - node.name.lastIndexOf('\\') - 1);
             report({ start, end: node.end }, `undefined-${kind}`, 'warning', `Undefined ${kind} ${fqn}${kind === 'function' ? '()' : ''}`);
           }

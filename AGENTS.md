@@ -13,6 +13,9 @@ what works and what is planned. This file is what to know before editing.
   dependency looks necessary, write the subset and say why in the code. The
   one thing that is someone else's is text: the stubs' doc comments are the
   PHP manual's words, under CC BY 3.0, credited in README.md and in each stub.
+  Where the manual describes a name nowhere, the words are this project's,
+  one line a name in `scripts/descriptions.php`; the generator fails on an
+  entry there it does not use, which is then deleted.
 - **More code is a liability.** Add a mechanism once and drive it from data:
   the AST walker is generic (`children`, `walk`, `pathAt`), every name lookup
   goes through `Service.resolve`, and the launchpad tree and its commands share
@@ -63,6 +66,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
       phar.ts       PHP archives: the manifest, and a file's contents, stored or gzip
       keys.ts       names plain strings stand for: WordPress hooks, Symfony routes
       idejson.ts    what an ide.json declares: completions by place, Blade directives
+      magento.ts    Magento's classes no file declares: generated factories and proxies, di.xml's virtual types, extension attributes
       codegen.ts    an ide.json's code templates: where each file goes, the stub filled
       paste.ts      the class names copied code writes, the imports a paste needs
       move.ts       the edits a move to another PSR-4 namespace needs, in every file
@@ -87,6 +91,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
                        PHP manual's description of each as its doc comment;
                        generated, never edited (npm run generate:stubs)
     scripts/           the stub generator and the pinned PHP image it runs in;
+                       descriptions.php holds our words for names the manual does not describe;
                        icon.js draws assets/openphp.png (256 px) from the activity bar mark;
                        l10n.js writes l10n/bundle.l10n.json
     fixtures/workspace the project the integration suite and F5 open

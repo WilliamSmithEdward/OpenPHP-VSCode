@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -18,7 +19,13 @@ namespace
      */
     class PDOException extends \RuntimeException
     {
+        /**
+         * SQLSTATE error code. Use PDOException::getCode() to access it.
+         */
         protected $code;
+        /**
+         * Corresponds to PDO::errorInfo() or PDOStatement::errorInfo()
+         */
         public ?array $errorInfo;
     }
     /**
@@ -90,23 +97,77 @@ namespace
          * Event triggered during bound parameter registration allowing the driver to normalize the parameter name.
          */
         public const int PARAM_EVT_NORMALIZE = 6;
+        /**
+         * Special value for using the current default fetch mode.
+         */
         public const int FETCH_DEFAULT = 0;
+        /**
+         * Lazy fetch via PDORow for array- and object-like access.
+         */
         public const int FETCH_LAZY = 1;
+        /**
+         * Array indexed by column name only.
+         */
         public const int FETCH_ASSOC = 2;
+        /**
+         * Array indexed by column number only.
+         */
         public const int FETCH_NUM = 3;
+        /**
+         * Array indexed by both column number and name.
+         */
         public const int FETCH_BOTH = 4;
+        /**
+         * Anonymous (stdClass) object.
+         */
         public const int FETCH_OBJ = 5;
+        /**
+         * Bind values to specified variables.
+         */
         public const int FETCH_BOUND = 6;
+        /**
+         * A single column.
+         */
         public const int FETCH_COLUMN = 7;
+        /**
+         * An object of a specified class.
+         */
         public const int FETCH_CLASS = 8;
+        /**
+         * Update an existing object.
+         */
         public const int FETCH_INTO = 9;
+        /**
+         * Use a function to create the return value. (PDOStatement::fetchAll() only)
+         */
         public const int FETCH_FUNC = 10;
+        /**
+         * Results are grouped by the first column.
+         */
         public const int FETCH_GROUP = 32;
+        /**
+         * Results are (uniquely) indexed by the first column.
+         */
         public const int FETCH_UNIQUE = 64;
+        /**
+         * Key-value pairs, indexed by the first column.
+         */
         public const int FETCH_KEY_PAIR = 12;
+        /**
+         * Use the first column as the class name.
+         */
         public const int FETCH_CLASSTYPE = 128;
+        /**
+         * Use PHP serialized data. Deprecated as of PHP 8.1.0.
+         */
         public const int FETCH_SERIALIZE = 512;
+        /**
+         * Call the constructor before setting properties.
+         */
         public const int FETCH_PROPS_LATE = 256;
+        /**
+         * Variant of PDO::FETCH_ASSOC that retains duplicated columns.
+         */
         public const int FETCH_NAMED = 11;
         /**
          * If this value is false, PDO attempts to disable autocommit so that the connection begins a transaction.
@@ -136,6 +197,9 @@ namespace
          * This is a read only attribute; it will return some meta information about the database server to which PDO is connected.
          */
         public const int ATTR_SERVER_INFO = 6;
+        /**
+         * The status of the connection, in the words of the driver. Read with PDO::getAttribute().
+         */
         public const int ATTR_CONNECTION_STATUS = 7;
         /**
          * Force column names to a specific case specified by the PDO::CASE_* constants.
@@ -185,6 +249,9 @@ namespace
          * Whether to enable or disable emulation of prepared statements. Some drivers either do not support native prepared statements or have only limited support for them. When set to true, PDO always emulates prepared statements; when set to false, it uses the driver's native prepared statements.
          */
         public const int ATTR_EMULATE_PREPARES = 20;
+        /**
+         * Set the default fetch mode. A description of the modes and how to use them is available in the PDOStatement::fetch() documentation.
+         */
         public const int ATTR_DEFAULT_FETCH_MODE = 19;
         /**
          * Sets the default string parameter type, which can be either PDO::PARAM_STR_NATL or PDO::PARAM_STR_CHAR.
@@ -214,8 +281,17 @@ namespace
          * Force column names to upper case.
          */
         public const int CASE_UPPER = 1;
+        /**
+         * Leaves null and empty strings as they are. For PDO::ATTR_ORACLE_NULLS.
+         */
         public const int NULL_NATURAL = 0;
+        /**
+         * Empty strings get converted to null.
+         */
         public const int NULL_EMPTY_STRING = 1;
+        /**
+         * null gets converted to an empty string.
+         */
         public const int NULL_TO_STRING = 2;
         /**
          * Corresponds to SQLSTATE '00000', meaning that the SQL statement was successfully issued with no errors or warnings. This constant is a convenience constant to help when checking PDO::errorCode() or PDOStatement::errorCode() to determine if an error occurred. This is usually known by examining the return code from the method that raised the error condition anyway.
@@ -411,6 +487,9 @@ namespace
      */
     class PDOStatement implements \IteratorAggregate
     {
+        /**
+         * Used query string.
+         */
         public string $queryString;
         /**
          * Bind a column to a PHP variable
@@ -561,6 +640,9 @@ namespace
      */
     final class PDORow
     {
+        /**
+         * Query string used by the PDOStatement that returned the PDORow object.
+         */
         public string $queryString;
     }
 }

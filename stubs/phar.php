@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -16,21 +17,69 @@ namespace
      */
     class Phar extends \RecursiveDirectoryIterator implements \Countable, \ArrayAccess
     {
+        /**
+         * bzip2 compression
+         */
         public const int BZ2 = 8192;
+        /**
+         * zlib (gzip) compression
+         */
         public const int GZ = 4096;
+        /**
+         * no compression
+         */
         public const int NONE = 0;
+        /**
+         * phar file format
+         */
         public const int PHAR = 1;
+        /**
+         * tar file format
+         */
         public const int TAR = 2;
+        /**
+         * zip file format
+         */
         public const int ZIP = 3;
+        /**
+         * bitmask that can be used with file flags to determine if any compression is present
+         */
         public const int COMPRESSED = 61440;
+        /**
+         * used to instruct the mimeoverrides parameter of Phar::webPhar() that the extension should be parsed as a PHP file
+         */
         public const int PHP = 0;
+        /**
+         * used to instruct the mimeoverrides parameter of Phar::webPhar() that the extension should be parsed as a PHP source file through highlight_file()
+         */
         public const int PHPS = 1;
+        /**
+         * signature with md5 hash algorithm
+         */
         public const int MD5 = 1;
+        /**
+         * signature with OpenSSL public/private key pair. This is a true, asymmetric key signature.
+         */
         public const int OPENSSL = 16;
+        /**
+         * signature with OpenSSL, using the sha256 hash algorithm
+         */
         public const int OPENSSL_SHA256 = 17;
+        /**
+         * signature with OpenSSL, using the sha512 hash algorithm
+         */
         public const int OPENSSL_SHA512 = 18;
+        /**
+         * signature with sha1 hash algorithm
+         */
         public const int SHA1 = 2;
+        /**
+         * signature with sha256 hash algorithm (requires hash extension)
+         */
         public const int SHA256 = 3;
+        /**
+         * signature with sha512 hash algorithm (requires hash extension)
+         */
         public const int SHA512 = 4;
         /**
          * Construct a Phar archive object
@@ -512,6 +561,12 @@ namespace
          * @return true Always returns true.
          */
         public function copy(string $from, string $to): true {}
+        /**
+         * Returns the number of entries (files) in the Phar archive
+         *
+         * @param int $mode $mode is an integer value specifying the counting mode to be used. By default, it is set to COUNT_NORMAL, which counts only the number of items in the archive that have not been deleted or hidden. When set to COUNT_RECURSIVE, it counts all items in the archive, including those that have been deleted or hidden.
+         * @return int The number of files contained within this phar, or 0 (the number zero) if none.
+         */
         public function count(int $mode = COUNT_NORMAL): int {}
         /**
          * Delete a file within a tar/zip archive
@@ -535,16 +590,70 @@ namespace
          * @return bool returns true on success, but it is better to check for thrown exception, and assume success if none is thrown.
          */
         public function extractTo(string $directory, array|string|null $files = null, bool $overwrite = false): bool {}
+        /**
+         * Get the alias for Phar
+         *
+         * @return ?string Returns the alias or null if there's no alias.
+         */
         public function getAlias(): ?string {}
+        /**
+         * Get the real path to the Phar archive on disk
+         */
         public function getPath(): string {}
+        /**
+         * Returns phar archive meta-data
+         *
+         * @return mixed Any PHP value that can be serialized and is stored as meta-data for the Phar archive, or null if no meta-data is stored.
+         */
         public function getMetadata(array $unserializeOptions = []): mixed {}
+        /**
+         * Return whether phar was modified
+         *
+         * @return bool true if the phar has been modified since opened, false if not.
+         */
         public function getModified(): bool {}
+        /**
+         * Return MD5/SHA1/SHA256/SHA512/OpenSSL signature of a Phar archive
+         *
+         * @return array|false Array with the opened archive's signature in hash key and MD5, SHA-1, SHA-256, SHA-512, or OpenSSL in hash_type. This signature is a hash calculated on the entire phar's contents, and may be used to verify the integrity of the archive. A valid signature is absolutely required of all executable phar archives if the phar.require_hash INI variable is set to true. If there is no signature, the function returns false.
+         */
         public function getSignature(): array|false {}
+        /**
+         * Return the PHP loader or bootstrap stub of a Phar archive
+         *
+         * @return string Returns a string containing the contents of the bootstrap loader (stub) of the current Phar archive.
+         */
         public function getStub(): string {}
+        /**
+         * Return version info of Phar archive
+         *
+         * @return string The opened archive's API version. This is not to be confused with the API version that the loaded phar extension will use to create new phars. Each Phar archive has the API version hard-coded into its manifest. See Phar file format documentation for more information.
+         */
         public function getVersion(): string {}
+        /**
+         * Returns whether phar has global meta-data
+         *
+         * @return bool Returns true if meta-data has been set, and false if not.
+         */
         public function hasMetadata(): bool {}
+        /**
+         * Used to determine whether Phar write operations are being buffered, or are flushing directly to disk
+         *
+         * @return bool Returns true if the write operations are being buffer, false otherwise.
+         */
         public function isBuffering(): bool {}
+        /**
+         * Returns Phar::GZ or PHAR::BZ2 if the entire phar archive is compressed (.tar.gz/tar.bz and so on)
+         *
+         * @return int|false Phar::GZ, Phar::BZ2 or false.
+         */
         public function isCompressed(): int|false {}
+        /**
+         * Returns true if the phar archive is based on the tar/phar/zip file format depending on the parameter
+         *
+         * @param int $format Either Phar::PHAR, Phar::TAR, or Phar::ZIP to test for the format of the archive.
+         * @return bool Returns true if the phar archive matches the file format requested by the parameter
+         */
         public function isFileFormat(int $format): bool {}
         /**
          * Returns true if the tar/zip archive can be modified
@@ -552,7 +661,19 @@ namespace
          * @return bool Returns true if the tar/zip archive can be modified
          */
         public function isWritable(): bool {}
+        /**
+         * Determines whether a file exists in the phar
+         *
+         * @param mixed $localName The filename (relative path) to look for in a Phar.
+         * @return bool Returns true if the file exists within the phar, or false if not.
+         */
         public function offsetExists($localName): bool {}
+        /**
+         * Gets a PharFileInfo object for a specific file
+         *
+         * @param mixed $localName The filename (relative path) to look for in a Phar.
+         * @return \SplFileInfo A PharFileInfo object is returned that can be used to iterate over a file's contents or to retrieve information about the current file.
+         */
         public function offsetGet($localName): \SplFileInfo {}
         /**
          * Set the contents of a file within the tar/zip to those of an external file or string
@@ -602,22 +723,117 @@ namespace
          * @return true Always returns true.
          */
         public function setStub($stub, int $length = null): true {}
+        /**
+         * Start buffering Phar write operations, do not modify the Phar object on disk
+         */
         public function startBuffering(): void {}
+        /**
+         * Stop buffering write requests to the Phar archive, and save changes to disk
+         */
         public function stopBuffering(): void {}
+        /**
+         * Returns the api version
+         *
+         * @return string The API version string as in "1.0.0".
+         */
         final public static function apiVersion(): string {}
+        /**
+         * Returns whether phar extension supports compression using either zlib or bzip2
+         *
+         * @param int $compression Either Phar::GZ or Phar::BZ2 can be used to test whether compression is possible with a specific compression algorithm (zlib or bzip2).
+         * @return bool true if compression/decompression is available, false if not.
+         */
         final public static function canCompress(int $compression = 0): bool {}
+        /**
+         * Returns whether phar extension supports writing and creating phars
+         *
+         * @return bool true if write access is enabled, false if it is disabled.
+         */
         final public static function canWrite(): bool {}
+        /**
+         * Create a phar-file format specific stub
+         *
+         * @param ?string $index Relative path within the phar archive to run if accessed on the command-line
+         * @param ?string $webIndex Relative path within the phar archive to run if accessed through a web browser
+         * @return string Returns a string containing the contents of a customized bootstrap loader (stub) that allows the created Phar archive to work with or without the Phar extension enabled.
+         */
         final public static function createDefaultStub(?string $index = null, ?string $webIndex = null): string {}
+        /**
+         * Return array of supported compression algorithms
+         *
+         * @return array Returns an array containing any of Phar::GZ or Phar::BZ2, depending on the availability of the zlib extension or the bz2 extension.
+         */
         final public static function getSupportedCompression(): array {}
+        /**
+         * Return array of supported signature types
+         *
+         * @return array Returns an array containing any of MD5, SHA-1, SHA-256, SHA-512, or OpenSSL.
+         */
         final public static function getSupportedSignatures(): array {}
+        /**
+         * Instructs phar to intercept fopen, file_get_contents, opendir, and all of the stat-related functions
+         */
         final public static function interceptFileFuncs(): void {}
+        /**
+         * Returns whether the given filename is a valid phar filename
+         *
+         * @param string $filename The name or full path to a phar archive not yet created
+         * @param bool $executable This parameter determines whether the filename should be treated as a phar executable archive, or a data non-executable archive
+         * @return bool Returns true if the filename is valid, false if not.
+         */
         final public static function isValidPharFilename(string $filename, bool $executable = true): bool {}
+        /**
+         * Loads any phar archive with an alias
+         *
+         * @param string $filename the full or relative path to the phar archive to open
+         * @param ?string $alias The alias that may be used to refer to the phar archive. Note that many phar archives specify an explicit alias inside the phar archive, and a PharException will be thrown if a new alias is specified in this case.
+         * @return bool Returns true on success or false on failure.
+         */
         final public static function loadPhar(string $filename, ?string $alias = null): bool {}
+        /**
+         * Reads the currently executed file (a phar) and registers its manifest
+         *
+         * @param ?string $alias The alias that can be used in phar:// URLs to refer to this archive, rather than its full path.
+         * @param int $offset Unused variable, here for compatibility with PEAR's PHP_Archive.
+         * @return bool Returns true on success or false on failure.
+         */
         final public static function mapPhar(?string $alias = null, int $offset = 0): bool {}
+        /**
+         * Returns the full path on disk or full phar URL to the currently executing Phar archive
+         *
+         * @param bool $returnPhar If false, the full path on disk to the phar archive is returned. If true, a full phar URL is returned.
+         * @return string Returns the filename if valid, empty string otherwise.
+         */
         final public static function running(bool $returnPhar = true): string {}
+        /**
+         * Mount an external path or file to a virtual location within the phar archive
+         *
+         * @param string $pharPath The internal path within the phar archive to use as the mounted path location. This must be a relative path within the phar archive, and must not already exist.
+         * @param string $externalPath A path or URL to an external file or directory to mount within the phar archive
+         */
         final public static function mount(string $pharPath, string $externalPath): void {}
+        /**
+         * Defines a list of up to 4 $_SERVER variables that should be modified for execution
+         *
+         * @param array $variables An array of any of the strings REQUEST_URI, PHP_SELF, SCRIPT_NAME and SCRIPT_FILENAME. Other values trigger an exception, and Phar::mungServer() is case-sensitive.
+         */
         final public static function mungServer(array $variables): void {}
+        /**
+         * Completely remove a phar archive from disk and from memory
+         *
+         * @param string $filename The path on disk to the phar archive.
+         * @return true Always returns true.
+         */
         final public static function unlinkArchive(string $filename): true {}
+        /**
+         * Routes a request from a web browser to an internal file within the phar archive
+         *
+         * @param ?string $alias The alias that can be used in phar:// URLs to refer to this archive, rather than its full path.
+         * @param ?string $index The location within the phar of the directory index.
+         * @param ?string $fileNotFoundScript The location of the script to run when a file is not found. This script should output the proper HTTP 404 headers.
+         * @param array $mimeTypes An array mapping additional file extensions to MIME type. If the default mapping is sufficient, pass an empty array. By default, these extensions are mapped to these MIME types:
+         * @param ?callable $rewrite The rewrites function is passed a string as its only parameter and must return a string or false.
+         */
         final public static function webPhar(?string $alias = null, ?string $index = null, ?string $fileNotFoundScript = null, array $mimeTypes = [], ?callable $rewrite = null): void {}
     }
     /**
