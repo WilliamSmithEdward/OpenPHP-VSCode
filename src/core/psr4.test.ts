@@ -66,4 +66,10 @@ test('checks the words given to composer require as Composer names packages', ()
   expect(requireProblem(['laravel/framework', 'Monolog/Monolog'])).toBe(`'Monolog/Monolog' is not a package name. Composer names packages in lower case as vendor/package.`);
   expect(requireProblem(['monolog'])).toMatch(/^'monolog' is not/);
   expect(requireProblem(['vendor/-bad'])).toMatch(/^'vendor\/-bad' is not/);
+  expect(requireProblem(['a.b_c-d/e--f.g_h'])).toBeUndefined();
+  expect(requireProblem(['a--b/c'])).toMatch(/^'a--b\/c' is not/);
+  // A long name of one character with a wrong ending once took exponential time to refuse.
+  const started = Date.now();
+  expect(requireProblem([`${'0'.repeat(5000)}/${'0'.repeat(5000)}!`])).toMatch(/is not/);
+  expect(Date.now() - started).toBeLessThan(1000);
 });

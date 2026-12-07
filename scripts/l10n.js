@@ -59,7 +59,7 @@ function translationProblems(english, name) {
   const source = JSON.parse(fs.readFileSync(english, 'utf8'));
   for (const folder of places) {
     for (const file of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
-      if (!new RegExp(`^${name.replace(/\./g, '\\.')}\\.[\\w-]+\\.json$`).test(file)) {
+      if (!new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.[\\w-]+\\.json$`).test(file)) {
         continue;
       }
       const where = path.relative(root, path.join(folder, file));

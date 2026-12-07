@@ -32,7 +32,9 @@ export function parseXml(src: string): Xml {
     open.lastIndex = at;
     const name = open.exec(src)?.[1] ?? fail();
     at = open.lastIndex;
-    const node: Xml = { name, attrs: {}, children: [], text: '' };
+    // Attribute names come off the wire: gathered as entries and made into own properties at once, so a name such as
+    // `__proto__` is an attribute like any other and never reaches an object's prototype.
+    const attrs: [string, string][] = [];
     for (;;) {
       const attr = /\s*([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
       attr.lastIndex = at;
@@ -40,9 +42,10 @@ export function parseXml(src: string): Xml {
       if (!found) {
         break;
       }
-      node.attrs[found[1]] = unescape(found[2] ?? found[3]);
+      attrs.push([found[1], unescape(found[2] ?? found[3])]);
       at = attr.lastIndex;
     }
+    const node: Xml = { name, attrs: Object.fromEntries(attrs), children: [], text: '' };
     const close = /\s*(\/?)>/y;
     close.lastIndex = at;
     const closed = close.exec(src) ?? fail();

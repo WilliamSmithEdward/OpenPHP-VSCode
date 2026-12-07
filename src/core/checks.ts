@@ -86,7 +86,7 @@ export function arrayKey(src: string, key: Node): string | undefined {
     const digits = written.replace(/_/g, '').toLowerCase();
     let value: bigint;
     try {
-      value = BigInt(/^0[0-7]+$/.test(digits) ? `0o${digits.slice(1)}` : digits.replace(/^0o/, '0o'));
+      value = BigInt(/^0[0-7]+$/.test(digits) ? `0o${digits.slice(1)}` : digits);
     } catch {
       return undefined;
     }

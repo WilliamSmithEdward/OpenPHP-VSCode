@@ -30,7 +30,9 @@ export function namespaceFor(folder: string, composerJson: unknown): string | un
 }
 
 /** Composer's rule for a package name: lower case, `vendor/package`, with `.`, `_` and `-` between the parts. */
-const PACKAGE = /^[a-z0-9]([_.-]?[a-z0-9]+)*\/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$/;
+// Runs of letters and digits joined by separators: the same names as Composer's own pattern, written so that no run
+// can be split two ways, which would make a long name of one character take exponential time to refuse.
+const PACKAGE = /^[a-z0-9]+(?:[_.-][a-z0-9]+)*\/[a-z0-9]+(?:(?:[_.]|-{1,2})[a-z0-9]+)*$/;
 
 /**
  * What is wrong with the words given to `composer require`, or undefined: each is a flag such as `--dev`, or a

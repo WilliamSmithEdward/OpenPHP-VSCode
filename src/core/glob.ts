@@ -26,7 +26,7 @@ export function globToRegExp(glob: string): RegExp {
     } else if (c === ',' && depth > 0) {
       source += '|';
     } else {
-      source += c.replace(/[.+^$()|[\]\\]/, '\\$&');
+      source += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
     }
   }
   return new RegExp(`^${source}${')'.repeat(depth)}$`);
