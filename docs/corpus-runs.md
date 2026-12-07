@@ -563,3 +563,41 @@ No file made the engine throw, and no file had a syntax error or compile error.
   statement (all genuine, including `FlexSectionContainer`'s `@todo` unused
   properties and a leftover `$b = 1;` in `Schema/Parser/Parser.php`); and 230
   deprecated hints.
+
+## Ninth run: PrestaShop
+
+On 2026-12-07 the harness was run over `PrestaShop/PrestaShop` at commit
+`29e9d56d`: 8,169 PHP files, 29.1 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error or compile error.
+
+### Speed and memory
+
+| Measure                  | PrestaShop |
+| ------------------------ | ---------: |
+| Index every file         |     4.29 s |
+| Heap after indexing      |     114 MB |
+| Parse one file, p99      |    1.40 ms |
+| Parse one file, slowest  |   14.03 ms |
+| Check every file         |     5.08 s |
+| Check one file, p99      |    5.77 ms |
+| Hover, p99               |    0.04 ms |
+| Completion, p95          |    0.61 ms |
+| Completion, p99          |    1.00 ms |
+| Completion, slowest      |    9.74 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors** across 8,169 PHP files
+  spanning legacy global `*Core` classes and modern Symfony CQRS/DDD; every
+  single parse (up to 317 KB `classes/Product.php`) and every single sampled
+  completion (9,358 queries) finished under 16 ms.
+- **218 undefined classes:** 211 are PrestaShop's runtime autoloader proxy
+  namespace `PrestaShop\PrestaShop\Adapter\Entity\*` (dynamically aliased to
+  global `*Core` classes by `PrestaShopAutoload`), plus 7 from uninstalled
+  modules/annotations.
+- **Other reports:** 24 unused variables, 3 unused private members, 1
+  unreachable `break;` after `die()` in `admin-dev/filemanager/execute.php`,
+  1 unused import, and 784 deprecated hints — with 0 `undefined-method`,
+  0 `undefined-property`, 0 `undefined-function`, 0 `undefined-variable`, and
+  0 `too-few-arguments` across all 8,169 files.
