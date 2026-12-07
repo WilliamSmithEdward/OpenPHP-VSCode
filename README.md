@@ -16,7 +16,7 @@ OpenPHP reads your project the way PHP does: namespaces, `use` imports,
 inheritance, traits, enums and doc comments. It answers from the text in the
 editor, saved or not, and it ships no third-party code at run time.
 
-## What works today (0.1.0)
+## What works today
 
 ### Editing
 
