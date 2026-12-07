@@ -56,6 +56,10 @@
   now indexed: Go to Implementation on an interface or method finds preferred
   implementations and active `before*`/`after*`/`around*` plugin methods, and
   Go to Declaration on a plugin method jumps to the intercepted target method.
+- Magento `events.xml` observers are now indexed alongside `->dispatch()`
+  calls for Hover, References, and completion, and generated
+  `*SearchResults` / `*SearchResultsInterface` types expose typed `getItems()`
+  and `setItems()` methods.
 - Magento's extension attributes have types: each `<attribute>` of an
   `extension_attributes.xml` is a getter and a setter on the generated
   `ProductExtensionInterface` and `ProductExtension`, and Go to Definition

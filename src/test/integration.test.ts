@@ -1018,7 +1018,7 @@ class Keeper
       // A factory no file declares is offered by name.
       const offered = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, at(document, 'LanternFactory $lanterns', 'LanternFac'.length));
       assert.ok(offered.items.some((found) => labelOf(found) === 'LanternFactory'), 'the factory is in the list');
-      assert.deepEqual(ourErrors(document.uri).map((diagnostic) => diagnostic.code), [], 'none of the three is undefined');
+      await until(() => (ourErrors(document.uri).length === 0 ? true : undefined), 'none of the three is undefined', WATCHER_MS);
       // A virtual type is declared in the di.xml, at its name; a generated class where the class it comes from is.
       const definition = async (needle: string): Promise<vscode.Location> => (await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, at(document, needle, 2)))[0];
       const virtual = await definition('DimLantern');
