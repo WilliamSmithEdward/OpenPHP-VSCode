@@ -1,0 +1,1259 @@
+/** The editor's language features. Each provider is a thin adapter: the answers come from the core service. */
+import * as vscode from 'vscode';
+import { actions, docTemplate, fixAll } from './core/actions';
+import { check as runChecks, unsilenced } from './core/checks';
+import { compile } from './core/compile';
+import { bladeView, embedded, indentBlade, layout, layoutEdits } from './core/embedded';
+import { format, FORMAT_PRESETS, type FormatOptions } from './core/format';
+import { globToRegExp, matchesAny } from './core/glob';
+import { keyAt, type KeyKind, type KeyUse } from './core/keys';
+import { folds, includes, selections, todos } from './core/ranges';
+import { manualPage, openDoc, TOKEN_MODIFIERS, TOKEN_TYPES, type Completion, type Doc, type Docs, type Resolved, type Span } from './core/service';
+import type { Sym, SymKind } from './core/symbols';
+import { namespaceOf, phpVersionOf } from './launchpad';
+import type { Tools } from './tools';
+import { rangeOf, type Workspace } from './workspace';
+
+const SELECTOR: vscode.DocumentSelector = { language: 'php' };
+const LEGEND = new vscode.SemanticTokensLegend([...new Set(Object.values(TOKEN_TYPES))], [...TOKEN_MODIFIERS]);
+/** PHP files and Blade templates: both have HTML around their PHP, a template in its echoes, directives and @php blocks. */
+const WITH_BLADE: vscode.DocumentSelector = [{ language: 'php' }, { language: 'blade' }];
+const HTML_SCHEME = 'openphp-html';
+const HTML_REFRESH_MS = 500;
+const REMOVE_UNUSED = vscode.CodeActionKind.Source.append('removeUnusedImports');
+const FIX_ALL = vscode.CodeActionKind.SourceFixAll.append('openphp');
+const SEVERITIES = { error: vscode.DiagnosticSeverity.Error, warning: vscode.DiagnosticSeverity.Warning, information: vscode.DiagnosticSeverity.Information, hint: vscode.DiagnosticSeverity.Hint };
+const TAGS = { unnecessary: vscode.DiagnosticTag.Unnecessary, deprecated: vscode.DiagnosticTag.Deprecated };
+const DIAGNOSTIC_DELAY_MS = 250;
+
+/**
+ * A doc comment's words as a hover, a completion item and signature help show them, laid out as Visual Studio shows
+ * XML documentation: whether it is deprecated, the summary, then what it returns and what it throws. A parameter's
+ * words are shown by signature help, against the parameter being typed.
+ */
+function documentation(docs: Docs | undefined, into = new vscode.MarkdownString()): vscode.MarkdownString {
+  const { summary, notes, deprecated } = docs ?? {};
+  const parts: string[] = [];
+  if (deprecated) {
+    parts.push(`**${vscode.l10n.t('Deprecated.')}**${notes?.deprecated ? ` ${notes.deprecated}` : ''}`);
+  }
+  if (summary) {
+    parts.push(summary);
+  }
+  // As Visual Studio lays out Quick Info: each section's name on its own line, what it says below it.
+  if (notes?.returns) {
+    parts.push(`${vscode.l10n.t('Returns:')}  \n${notes.returns}`);
+  }
+  if (notes?.throws?.length) {
+    parts.push(`${vscode.l10n.t('Exceptions:')}  \n${notes.throws.map((thrown) => `\`${thrown.type.replace(/^\\/, '')}\`${thrown.text ? ` ${thrown.text}` : ''}`).join('  \n')}`);
+  }
+  return into.appendMarkdown(parts.join('\n\n'));
+}
+
+/** What `openphp.format.preset` says a file is formatted with, before the settings written anywhere, which win over it. */
+const presetOf = (document: vscode.TextDocument): (typeof FORMAT_PRESETS)[string] =>
+  FORMAT_PRESETS[vscode.workspace.getConfiguration('openphp.format', document).get<string>('preset', 'none')] ?? {};
+
+/** A formatting setting for a file: as written in any settings, else as its preset has it, else its default. */
+function formatSetting<K extends 'braces' | 'align' | 'trailingCommas'>(document: vscode.TextDocument, name: K, fallback: NonNullable<FormatOptions[K]>): NonNullable<FormatOptions[K]> {
+  const set = vscode.workspace.getConfiguration('openphp.format', document).inspect<NonNullable<FormatOptions[K]>>(name);
+  return set?.workspaceFolderLanguageValue ?? set?.workspaceLanguageValue ?? set?.globalLanguageValue
+    ?? set?.workspaceFolderValue ?? set?.workspaceValue ?? set?.globalValue ?? presetOf(document)[name] ?? fallback;
+}
+/** How long the files on disk wait after a change before the whole workspace is checked again. */
+const WORKSPACE_CHECK_DELAY_MS = 1500;
+/** How long the background check of the workspace works before it lets the editor run. */
+const WORKSPACE_CHECK_SLICE_MS = 16;
+const FOLDS = { comment: vscode.FoldingRangeKind.Comment, imports: vscode.FoldingRangeKind.Imports, region: vscode.FoldingRangeKind.Region };
+
+const LENSES = ['references', 'implementations', 'overrides'] as const;
+
+/** A lens that counts references or implementations, or names the method a method overrides. It is worked out only when the editor shows it, and it remembers which document it is in. */
+class CountLens extends vscode.CodeLens {
+  constructor(range: vscode.Range, readonly document: vscode.TextDocument, readonly counts: typeof LENSES[number], readonly sym: Sym) {
+    super(range);
+  }
+}
+
+const KINDS: Record<SymKind | 'variable' | 'keyword', [vscode.SymbolKind, vscode.CompletionItemKind]> = {
+  class: [vscode.SymbolKind.Class, vscode.CompletionItemKind.Class],
+  interface: [vscode.SymbolKind.Interface, vscode.CompletionItemKind.Interface],
+  trait: [vscode.SymbolKind.Class, vscode.CompletionItemKind.Class],
+  enum: [vscode.SymbolKind.Enum, vscode.CompletionItemKind.Enum],
+  function: [vscode.SymbolKind.Function, vscode.CompletionItemKind.Function],
+  const: [vscode.SymbolKind.Constant, vscode.CompletionItemKind.Constant],
+  method: [vscode.SymbolKind.Method, vscode.CompletionItemKind.Method],
+  property: [vscode.SymbolKind.Property, vscode.CompletionItemKind.Property],
+  classConst: [vscode.SymbolKind.Constant, vscode.CompletionItemKind.Constant],
+  case: [vscode.SymbolKind.EnumMember, vscode.CompletionItemKind.EnumMember],
+  variable: [vscode.SymbolKind.Variable, vscode.CompletionItemKind.Variable],
+  keyword: [vscode.SymbolKind.Key, vscode.CompletionItemKind.Keyword],
+};
+
+/** How often a hook is fired and listened to, a route declared and used, or a binding bound and made, in a sentence of its own for each. */
+function keyCounts(kind: KeyKind, defined: number, used: number): string {
+  const places = (n: number): string => (n === 1 ? vscode.l10n.t('1 place') : vscode.l10n.t('{0} places', n.toLocaleString()));
+  if (kind === 'hook') {
+    return defined ? vscode.l10n.t('Fired in {0}; listened to in {1}.', places(defined), places(used))
+      : vscode.l10n.t('Fired nowhere the index holds; listened to in {0}.', places(used));
+  }
+  if (kind === 'binding') {
+    return defined ? vscode.l10n.t('Bound in {0}; used in {1}.', places(defined), places(used))
+      : vscode.l10n.t('Bound nowhere the index holds; used in {0}.', places(used));
+  }
+  if (kind === 'gate') {
+    return defined ? vscode.l10n.t('Defined in {0}; checked in {1}.', places(defined), places(used))
+      : vscode.l10n.t('Defined nowhere the index holds; checked in {0}.', places(used));
+  }
+  return defined ? vscode.l10n.t('Declared in {0}; used in {1}.', places(defined), places(used))
+    : vscode.l10n.t('Declared nowhere the index holds; used in {0}.', places(used));
+}
+
+/**
+ * Whether Symfony route names are another extension's to answer in this document: Wicker, by the same publisher,
+ * reads every route from Symfony's console, where OpenPHP sees only `#[Route]` attributes, and both answering
+ * would list each route twice. Only its completion, hover, definition and references stand down.
+ */
+const routesYielded = (document: vscode.TextDocument): boolean =>
+  vscode.extensions.getExtension('WilliamSmithE.wicker') !== undefined && vscode.workspace.getConfiguration('wicker', document.uri).get('enable', true);
+
+/** The name of a kind of key, as a hover starts with it. */
+const keyTitle = (kind: KeyKind): string => (kind === 'hook' ? vscode.l10n.t('Hook') : kind === 'route' ? vscode.l10n.t('Route')
+  : kind === 'gate' ? vscode.l10n.t('Gate') : vscode.l10n.t('Binding'));
+
+/** What a key's definitions say of it beside its name: a route's path, the class a binding makes, when every definition agrees. */
+function keyDetail(defined: readonly { use: KeyUse }[]): string | undefined {
+  const details = new Set(defined.map(({ use }) => use.path ?? (use.target ? `\\${use.target}` : undefined)));
+  return details.size === 1 ? [...details][0] : undefined;
+}
+
+export function registerProviders(workspace: Workspace, tools: Tools): vscode.Disposable[] {
+  const { service, index } = workspace;
+  const offsetOf = (document: vscode.TextDocument, position: vscode.Position): [Doc, number] => [workspace.doc(document), document.offsetAt(position)];
+  /** Whether a position in a Blade template is outside its PHP, in the HTML or on a directive's name: nothing to answer for. */
+  const inBladeHtml = (document: vscode.TextDocument, position: vscode.Position): boolean => {
+    if (document.languageId !== 'blade') {
+      return false;
+    }
+    const offset = document.offsetAt(position);
+    return !bladeView(document.getText()).regions.some((region) => region.start <= offset && offset <= region.end);
+  };
+
+  /** The hook or route named at a position, when it has a name. */
+  const keyIn = (doc: Doc, offset: number): KeyUse | undefined => {
+    const use = keyAt(doc.info.keys, offset);
+    return use?.name ? use : undefined;
+  };
+  /** Where a hook or route is used, all of it or only where it is defined. */
+  const keyLocations = async (key: KeyUse, defined: boolean): Promise<vscode.Location[]> => {
+    const uses = index.keys(key.kind, key.name).filter(({ use }) => !defined || use.declares);
+    const docs = new Map(await Promise.all([...new Set(uses.map(({ uri }) => uri))].map(async (uri) => [uri, await workspace.docAt(uri)] as const)));
+    return uses.flatMap(({ uri, use }) => {
+      const doc = docs.get(uri);
+      return doc ? [new vscode.Location(vscode.Uri.parse(uri), rangeOf(doc, use))] : [];
+    });
+  };
+
+  /** The text of each HTML copy that has been asked about, by its URI. */
+  const htmlText = new Map<string, string>();
+  const htmlChanged = new vscode.EventEmitter<vscode.Uri>();
+  const htmlUri = (document: vscode.TextDocument): vscode.Uri => vscode.Uri.from({ scheme: HTML_SCHEME, path: `/${encodeURIComponent(document.uri.toString())}.html` });
+  /** The HTML copy of a PHP file, brought up to date, when the position is in HTML. */
+  const htmlAt = async (document: vscode.TextDocument, position: vscode.Position): Promise<vscode.Uri | undefined> => {
+    const { html, covers } = embedded(document.getText(), document.languageId === 'blade');
+    if (!covers(document.offsetAt(position))) {
+      return undefined;
+    }
+    const uri = htmlUri(document);
+    await serve(uri, html);
+    return uri;
+  };
+  /** Makes a copy's text what it is asked about, and waits for the editor to read it again if it holds an older one. */
+  const serve = async (uri: vscode.Uri, html: string): Promise<void> => {
+    const stale = vscode.workspace.textDocuments.find((open) => open.uri.toString() === uri.toString() && open.getText() !== html);
+    htmlText.set(uri.toString(), html);
+    if (stale) {
+      // The editor reads the copy again when told it changed; the answer waits for that, and not for long.
+      await new Promise<void>((done) => {
+        const timer = setTimeout(() => finish(), HTML_REFRESH_MS);
+        const changed = vscode.workspace.onDidChangeTextDocument((event) => (event.document === stale ? finish() : undefined));
+        const finish = (): void => {
+          clearTimeout(timer);
+          changed.dispose();
+          done();
+        };
+        htmlChanged.fire(uri);
+      });
+    }
+  };
+
+  const locationOf = async (sym: Sym): Promise<vscode.Location | undefined> => {
+    const doc = await workspace.docAt(sym.uri);
+    return doc && new vscode.Location(vscode.Uri.parse(sym.uri), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+  };
+
+  /** Shows locations in the peek view at the cursor, or says `empty` when there are none, and returns them. */
+  const peek = async (editor: vscode.TextEditor, located: (vscode.Location | undefined)[], empty: string): Promise<vscode.Location[]> => {
+    const found = located.filter((location) => location !== undefined);
+    if (found.length === 0) {
+      void vscode.window.showInformationMessage(empty);
+    } else {
+      await vscode.commands.executeCommand('editor.action.peekLocations', editor.document.uri, editor.selection.active, found, 'peek');
+    }
+    return found;
+  };
+
+  /**
+   * The editor's HTML formatter's edits to the HTML around the PHP, or a Blade template's: it formats a copy in which
+   * each stretch of code is one word, and only the white space it changes comes back, each change proved to be no
+   * more than that. In a Blade template the lines inside block directives are indented a step too.
+   */
+  const htmlFormatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions): Promise<vscode.TextEdit[]> => {
+    const blade = document.languageId === 'blade';
+    const laid = layout(document.getText(), blade);
+    if (!laid.hasHtml || !vscode.workspace.getConfiguration('openphp.format', document).get<boolean>('html', true)) {
+      return [];
+    }
+    const uri = vscode.Uri.from({ scheme: HTML_SCHEME, path: `/${encodeURIComponent(document.uri.toString())}.format.html` });
+    await serve(uri, laid.text);
+    const copy = await vscode.workspace.openTextDocument(uri);
+    const edits = await vscode.commands.executeCommand<vscode.TextEdit[] | undefined>('vscode.executeFormatDocumentProvider', uri, options) ?? [];
+    let formatted = [...edits].sort((a, b) => copy.offsetAt(b.range.start) - copy.offsetAt(a.range.start))
+      .reduce((text, edit) => text.slice(0, copy.offsetAt(edit.range.start)) + edit.newText + text.slice(copy.offsetAt(edit.range.end)), copy.getText());
+    if (blade) {
+      formatted = indentBlade(formatted, laid, options.insertSpaces ? ' '.repeat(options.tabSize) : '\t');
+    }
+    return (layoutEdits(laid, formatted) ?? [])
+      .map((edit) => vscode.TextEdit.replace(new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)), edit.text));
+  };
+
+  /**
+   * The formatter's edits, for the whole file or the lines of a range: the PHP's, and unless it is a line being typed,
+   * the HTML's around it, which win where the two would change the same white space. A file with a syntax error is
+   * left as it is.
+   */
+  const formatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions, range?: vscode.Range, typing = false): Promise<vscode.TextEdit[]> => {
+    const html = typing ? [] : await htmlFormatEdits(document, options);
+    const inRange = (edit: vscode.TextEdit): boolean => !range || (edit.range.start.line >= range.start.line && edit.range.end.line <= range.end.line);
+    if (document.languageId === 'blade') {
+      return html.filter(inRange);
+    }
+    const php = (await phpFormatEdits(document, options, typing)).filter((edit) => !html.some((other) => other.range.intersection(edit.range)));
+    return [...php, ...html].filter(inRange);
+  };
+
+  const phpFormatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions, typing = false): Promise<vscode.TextEdit[]> => {
+    const config = vscode.workspace.getConfiguration('openphp.format', document);
+    // The project's PHP CS Fixer or phpcbf, when the settings choose one, formats the PHP instead; a line being typed
+    // is left to it at the next format.
+    if (config.get<string>('engine', 'openphp') !== 'openphp') {
+      return typing ? [] : await tools.format(document) ?? [];
+    }
+    const preset = presetOf(document);
+    const trailingCommas = formatSetting(document, 'trailingCommas', false);
+    // Which lists may end in a comma depends on the PHP version the project is for.
+    const phpVersion = trailingCommas && document.uri.scheme === 'file' ? await phpVersionOf(vscode.Uri.joinPath(document.uri, '..')).catch(() => undefined) : undefined;
+    const doc = workspace.doc(document);
+    const edits = doc.errors.length > 0 ? undefined : format(doc.src, {
+      tabSize: preset.tabSize ?? options.tabSize, insertSpaces: preset.insertSpaces ?? options.insertSpaces, braces: formatSetting(document, 'braces', 'keep'),
+      align: formatSetting(document, 'align', false), trailingCommas, phpVersion, wrapAt: config.get<number>('wrapAt', 0),
+    });
+    return (edits ?? []).map((edit) => vscode.TextEdit.replace(rangeOf(doc, edit), edit.text));
+  };
+
+  /** A class as the type hierarchy shows it. Its detail is the full name, which is how the class is found again. */
+  const hierarchyItem = async (sym: Sym): Promise<vscode.TypeHierarchyItem | undefined> => {
+    const doc = await workspace.docAt(sym.uri);
+    return doc && new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+  };
+  const related = async (item: vscode.TypeHierarchyItem, of: (sym: Sym) => Sym[]): Promise<vscode.TypeHierarchyItem[]> => {
+    const sym = index.lookup('class', item.detail ?? '').find((candidate) => candidate.uri === item.uri.toString());
+    return (await Promise.all((sym ? of(sym) : []).map(hierarchyItem))).filter((made) => made !== undefined);
+  };
+
+  /** Every reference to a target, across the workspace. Files that do not mention the name are never parsed. */
+  const referencesTo = async (doc: Doc, target: Resolved, token: vscode.CancellationToken): Promise<vscode.Location[]> => {
+    const inDoc = (other: Doc): vscode.Location[] =>
+      service.references(other, target).map((span) => new vscode.Location(vscode.Uri.parse(other.uri), rangeOf(other, span)));
+    if (target.variable) {
+      return inDoc(doc);
+    }
+    const found: vscode.Location[] = [];
+    await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => void found.push(...inDoc(other)));
+    return found;
+  };
+
+  /** The declarations completion items stand for, so an item's documentation is worked out only when it is shown. */
+  const offered = new WeakMap<vscode.CompletionItem, Sym>();
+
+  /** A function or method as the call hierarchy shows it. The editor hands the item back, and the map says what it stands for. */
+  const callables = new WeakMap<vscode.CallHierarchyItem, Sym>();
+  const searched = new WeakMap<vscode.SymbolInformation, Sym>();
+  const callItem = (doc: Doc, sym: Sym | undefined): vscode.CallHierarchyItem => {
+    const uri = vscode.Uri.parse(doc.uri);
+    // Calls made outside any function belong to the file.
+    const item = sym
+      ? new vscode.CallHierarchyItem(KINDS[sym.kind][0], sym.name, sym.container ?? '', uri, rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }))
+      : new vscode.CallHierarchyItem(vscode.SymbolKind.File, vscode.workspace.asRelativePath(uri), '', uri, rangeOf(doc, doc.program), new vscode.Range(0, 0, 0, 0));
+    if (sym) {
+      callables.set(item, sym);
+    }
+    return item;
+  };
+  /** The names a file must mention to call the function: its own, and for a constructor the classes that `new` reaches it through. */
+  const callNames = (sym: Sym): string[] => (sym.name.toLowerCase() === '__construct' && sym.container
+    ? [sym.name, ...[...index.lookup('class', sym.container), ...index.descendants(sym.container)].map((cls) => cls.name)]
+    : [sym.name]);
+
+  const completionItem = (document: vscode.TextDocument, position: vscode.Position, completion: Completion): vscode.CompletionItem => {
+    const item = new vscode.CompletionItem(completion.label, KINDS[completion.kind][1]);
+    item.detail = completion.detail;
+    if (completion.sym) {
+      offered.set(item, completion.sym);
+    }
+    item.range = document.getWordRangeAtPosition(position, /\$?[\w\\]+/);
+    item.tags = completion.deprecated ? [vscode.CompletionItemTag.Deprecated] : undefined;
+    const text = completion.insert ?? completion.label;
+    const followedByParen = document.getText(new vscode.Range(position, position.translate(0, 1))) === '(';
+    const escape = (snippet: string): string => snippet.replace(/[$}\\]/g, '\\$&');
+    // A method's braces go where the brace style puts them, when nothing follows on the line to collide with them.
+    if (completion.body !== undefined && document.lineAt(position.line).text.slice(position.character).trim() === '') {
+      const sameLine = formatSetting(document, 'braces', 'keep') === 'k&r';
+      item.insertText = new vscode.SnippetString(`${escape(text)}${sameLine ? ' {' : '\n{'}\n\t${completion.body ? `${escape(completion.body)}$0` : '$0'}\n}`);
+    } else if (completion.call === 'args' && !followedByParen) {
+      item.insertText = new vscode.SnippetString(`${escape(text)}($0)`);
+      item.command = { command: 'editor.action.triggerParameterHints', title: vscode.l10n.t('Show parameters') };
+    } else {
+      item.insertText = completion.call === 'none' && !followedByParen ? `${text}()` : text;
+    }
+    // The editor filters on what was typed: a qualified name matches the full name, a short one the label.
+    const range = item.range as vscode.Range | undefined;
+    item.filterText = range && document.getText(range).includes('\\') ? text : completion.label;
+    if (completion.importEdit) {
+      item.additionalTextEdits = [vscode.TextEdit.insert(document.positionAt(completion.importEdit.offset), completion.importEdit.text)];
+    }
+    return item;
+  };
+
+  const documentSymbol = (doc: Doc, sym: Sym): vscode.DocumentSymbol => {
+    const made = new vscode.DocumentSymbol(sym.name, sym.type ?? '', KINDS[sym.kind][0], rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+    // Members a class only documents have no place of their own in the file, and one still being typed has no name yet.
+    made.children = (sym.members ?? []).filter((member) => member.nameStart !== sym.nameStart && member.name !== '').map((member) => documentSymbol(doc, member));
+    return made;
+  };
+
+  const diagnostics = vscode.languages.createDiagnosticCollection('openphp');
+  const timers = new Map<string, NodeJS.Timeout>();
+  // The namespace composer.json gives each folder and the PHP version it is for, read once and again when a
+  // composer.json or the setting changes.
+  const folders = new Map<string, Promise<unknown>>();
+  const autoloaded = new Map<string, string | undefined>();
+  const versions = new Map<string, string | undefined>();
+  // The text that puts a problem right, for the quick fix the light bulb shows on it.
+  const replacements = new WeakMap<vscode.Diagnostic, string>();
+  /** Reads the namespace and PHP version of a file's folder once; settles when they are known. */
+  const readFolder = (uri: vscode.Uri): Promise<unknown> => {
+    const folder = vscode.Uri.joinPath(uri, '..').toString();
+    if (uri.scheme === 'file' && !folders.has(folder)) {
+      const at = vscode.Uri.parse(folder);
+      folders.set(folder, Promise.all([namespaceOf(at).catch(() => undefined), phpVersionOf(at).catch(() => undefined)]).then(([namespace, version]) => {
+        autoloaded.set(folder, namespace);
+        versions.set(folder, version);
+      }));
+    }
+    return folders.get(folder) ?? Promise.resolve();
+  };
+  /** Whether a file's problems are shown at all: the setting is on and `openphp.diagnostics.exclude` does not leave it out. */
+  const diagnosed = (uri: vscode.Uri): boolean => {
+    const config = vscode.workspace.getConfiguration('openphp.diagnostics', uri);
+    return config.get('enable', true) && !matchesAny(vscode.workspace.asRelativePath(uri, false), config.get<string[]>('exclude', []).map(globToRegExp));
+  };
+  const check = (document: vscode.TextDocument): void => {
+    if (document.languageId !== 'php') {
+      return;
+    }
+    const folder = vscode.Uri.joinPath(document.uri, '..').toString();
+    if (document.uri.scheme === 'file' && !folders.has(folder)) {
+      void readFolder(document.uri).then(() => check(document));
+    }
+    const key = document.uri.toString();
+    clearTimeout(timers.get(key));
+    timers.set(key, setTimeout(() => {
+      timers.delete(key);
+      if (document.isClosed || !diagnosed(document.uri)) {
+        diagnostics.delete(document.uri);
+        return;
+      }
+      diagnostics.set(document.uri, diagnose(workspace.doc(document), document.uri));
+    }, DIAGNOSTIC_DELAY_MS));
+  };
+  /** The problems of a parsed file, as the editor shows them. */
+  const diagnose = (doc: Doc, uri: vscode.Uri): vscode.Diagnostic[] => {
+    const key = uri.toString();
+    const folder = vscode.Uri.joinPath(uri, '..').toString();
+    const config = vscode.workspace.getConfiguration('openphp.diagnostics', uri);
+    const diagnostic = (span: Span, message: string, severity: vscode.DiagnosticSeverity, code?: string, tag?: vscode.DiagnosticTag): vscode.Diagnostic => {
+      const made = new vscode.Diagnostic(rangeOf(doc, span), message, severity);
+      made.source = 'OpenPHP';
+      made.code = code;
+      made.tags = tag === undefined ? undefined : [tag];
+      return made;
+    };
+    // A name is only known to be missing once every file has been read.
+    // A stub is generated and never run. PHP reports `exit`, `die` and `clone` as functions, and no file may declare those.
+    const stub = workspace.isFixed(key);
+    const problems = config.get('problems', true) && !stub
+      ? runChecks(service, doc, {
+        undefinedNames: workspace.indexed && !workspace.indexing && config.get('undefinedSymbols', true),
+        builtin: (uri) => workspace.isStub(uri),
+        autoloadNamespace: autoloaded.get(folder),
+        phpVersion: versions.get(folder),
+      }) : [];
+    // What PHP's compiler refuses in a file that parses. It knows what a built-in function takes and what a
+    // built-in constant holds, so the stubs are asked. A deprecated constant is one PHP leaves by its name.
+    const builtin = (table: 'function' | 'const' | 'class', name: string): Sym | undefined => index.lookup(table, name).find((sym) => workspace.isStub(sym.uri));
+    // How two of PHP's own classes stand to each other is said only where no file of the project declares either again.
+    const native = (name: string, of?: string): boolean | undefined => {
+      if (of === undefined || !builtin('class', name) || !builtin('class', of)) {
+        return builtin('class', name) !== undefined;
+      }
+      const above = index.hierarchy(name);
+      return above.every((cls) => workspace.isStub(cls.uri) && index.lookup('class', cls.fqn).length === 1) ? above.includes(builtin('class', of)!) : undefined;
+    };
+    const { errors, deprecations } = stub || doc.errors.length > 0 ? { errors: doc.errors, deprecations: [] }
+      : compile(doc.program, doc.src, (name) => builtin('function', name)?.params,
+        (name) => (builtin('const', name)?.deprecated ? undefined : builtin('const', name)?.value), native);
+    // `openphp.diagnostics.severity` sets a problem's severity by its code, or turns it off. Syntax errors keep theirs.
+    const chosen = config.get<Record<string, string>>('severity', {});
+    // A `// openphp-ignore` comment silences what is reported on its line.
+    const reported = unsilenced(doc.src, [
+      ...deprecations.map((item) => ({ ...item, code: 'deprecated', severity: 'hint' as const, tag: 'deprecated' as const })),
+      ...problems,
+    ]).filter((problem) => chosen[problem.code] !== 'off');
+    return stub ? [] : [
+      ...errors.map((error) => diagnostic(error, error.message, vscode.DiagnosticSeverity.Error)),
+      ...reported.map((problem) => {
+        const made = diagnostic(problem, problem.message, SEVERITIES[chosen[problem.code] as keyof typeof SEVERITIES] ?? SEVERITIES[problem.severity],
+          problem.code, problem.tag && TAGS[problem.tag]);
+        if ('replacement' in problem && problem.replacement !== undefined) {
+          replacements.set(made, problem.replacement);
+        }
+        return made;
+      }),
+    ];
+  };
+
+  // With `openphp.diagnostics.scope` set to `workspace`, every indexed file's problems are shown, not only open
+  // files'. The files on disk are checked in the background, a batch at a time, and again after files change;
+  // a newer run stops an older one.
+  const fromDisk = new Set<string>();
+  let run = 0;
+  let rerun: NodeJS.Timeout | undefined;
+  const checkWorkspace = async (): Promise<void> => {
+    const mine = ++run;
+    const wide = vscode.workspace.getConfiguration('openphp.diagnostics').get<string>('scope', 'open') === 'workspace';
+    const open = new Set(vscode.workspace.textDocuments.map((document) => document.uri.toString()));
+    if (!wide) {
+      fromDisk.forEach((key) => !open.has(key) && diagnostics.delete(vscode.Uri.parse(key)));
+      fromDisk.clear();
+      return;
+    }
+    await workspace.ready;
+    const keys = [...index.files.keys()].filter((key) => !workspace.isFixed(key) && !open.has(key));
+    for (const key of [...fromDisk].filter((key) => !index.files.has(key))) {
+      diagnostics.delete(vscode.Uri.parse(key));
+      fromDisk.delete(key);
+    }
+    let since = Date.now();
+    for (let i = 0; i < keys.length; i++) {
+      const uri = vscode.Uri.parse(keys[i]);
+      if (uri.scheme !== 'file' || !diagnosed(uri)) {
+        if (fromDisk.delete(keys[i])) {
+          diagnostics.delete(uri);
+        }
+        continue;
+      }
+      await readFolder(uri);
+      const doc = await workspace.docAt(keys[i]);
+      if (mine !== run) {
+        return;
+      }
+      if (doc && !vscode.workspace.textDocuments.some((document) => document.uri.toString() === keys[i])) {
+        diagnostics.set(uri, diagnose(doc, uri));
+        fromDisk.add(keys[i]);
+      }
+      // The editor stays responsive: other work runs whenever a frame's worth of checking has been done.
+      if (Date.now() - since > WORKSPACE_CHECK_SLICE_MS) {
+        await new Promise((resolve) => setImmediate(resolve));
+        since = Date.now();
+      }
+    }
+  };
+  const checkWorkspaceSoon = (): void => {
+    clearTimeout(rerun);
+    rerun = setTimeout(() => void checkWorkspace(), WORKSPACE_CHECK_DELAY_MS);
+  };
+  // What one file reports depends on the others: a class it uses may have just been declared, renamed or removed.
+  const checkAll = (): void => vscode.workspace.textDocuments.forEach(check);
+  checkAll();
+  checkWorkspaceSoon();
+  const lensesChanged = new vscode.EventEmitter<void>();
+  const manifests = vscode.workspace.createFileSystemWatcher('**/composer.json');
+  const reread = (): void => {
+    folders.clear();
+    autoloaded.clear();
+    versions.clear();
+    checkAll();
+    checkWorkspaceSoon();
+  };
+
+  return [
+    diagnostics,
+    manifests,
+    manifests.onDidChange(reread),
+    manifests.onDidCreate(reread),
+    manifests.onDidDelete(reread),
+    lensesChanged,
+    workspace.onDidChange(() => lensesChanged.fire()),
+    vscode.workspace.onDidOpenTextDocument(check),
+    vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? checkAll() : undefined)),
+    // A closed file keeps its problems only when the whole workspace is checked, from what is on disk.
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      diagnostics.delete(document.uri);
+      checkWorkspaceSoon();
+    }),
+    workspace.onDidChange(checkAll),
+    workspace.onDidChange(checkWorkspaceSoon),
+    { dispose: () => clearTimeout(rerun) },
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('openphp.php.version')) {
+        reread();
+      } else if (event.affectsConfiguration('openphp.diagnostics')) {
+        checkAll();
+        checkWorkspaceSoon();
+      }
+      if (event.affectsConfiguration('openphp.codeLens')) {
+        lensesChanged.fire();
+      }
+    }),
+
+    vscode.languages.registerCodeActionsProvider(SELECTOR, {
+      async provideCodeActions(document, range, context) {
+        const doc = workspace.doc(document);
+        const span = { start: document.offsetAt(range.start), end: document.offsetAt(range.end) };
+        // Fix All, and `source.fixAll` in `editor.codeActionsOnSave`, ask for this alone.
+        if (context.only && vscode.CodeActionKind.SourceFixAll.contains(context.only)) {
+          const edits = fixAll(doc);
+          const made = new vscode.CodeAction('Fix all: remove unused imports', FIX_ALL);
+          made.edit = new vscode.WorkspaceEdit();
+          made.edit.set(document.uri, edits.map((edit) => vscode.TextEdit.replace(rangeOf(doc, edit), edit.text)));
+          return edits.length > 0 ? [made] : [];
+        }
+        // A problem that says what it should read gets a fix that writes that.
+        const replacing = context.diagnostics.flatMap((diagnostic) => {
+          const text = replacements.get(diagnostic);
+          if (text === undefined) {
+            return [];
+          }
+          const made = new vscode.CodeAction(`Change to ${text}`, vscode.CodeActionKind.QuickFix);
+          made.edit = new vscode.WorkspaceEdit();
+          made.edit.replace(document.uri, diagnostic.range, text);
+          made.diagnostics = [diagnostic];
+          made.isPreferred = true;
+          return [made];
+        });
+        // Any problem of ours but a syntax error, which has no code, can be silenced on its line, last in the list.
+        const silencing = context.diagnostics.filter((diagnostic) => diagnostic.source === 'OpenPHP' && typeof diagnostic.code === 'string').map((diagnostic) => {
+          const line = document.lineAt(diagnostic.range.start.line);
+          const made = new vscode.CodeAction(`Ignore '${diagnostic.code}' on this line`, vscode.CodeActionKind.QuickFix);
+          made.edit = new vscode.WorkspaceEdit();
+          made.edit.insert(document.uri, line.range.start, `${line.text.slice(0, line.firstNonWhitespaceCharacterIndex)}// openphp-ignore-next-line ${diagnostic.code}\n`);
+          made.diagnostics = [diagnostic];
+          return made;
+        });
+        // A guess at a misspelt name is offered only on the problem it answers.
+        const reported = (action: { fixes?: string }): boolean => context.diagnostics.some((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
+        const offered = (await actions(service, doc, span, (uri) => workspace.docAt(uri))).filter((action) => !action.guess || reported(action));
+        return [...replacing, ...offered.map((action) => {
+          const kind = action.organize ? vscode.CodeActionKind.SourceOrganizeImports : action.refactor === 'extract' ? vscode.CodeActionKind.RefactorExtract
+            : action.refactor === 'inline' ? vscode.CodeActionKind.RefactorInline
+            : action.refactor ? vscode.CodeActionKind.RefactorRewrite
+            : action.wholeFile && !action.fixes ? REMOVE_UNUSED : vscode.CodeActionKind.QuickFix;
+          const made = new vscode.CodeAction(action.title, kind);
+          made.edit = new vscode.WorkspaceEdit();
+          if (action.created) {
+            // An empty file, then its text: a file's contents in the edit itself are refused when the edit is applied.
+            const created = vscode.Uri.joinPath(document.uri, '..', action.created.name);
+            made.edit.createFile(created);
+            made.edit.insert(created, new vscode.Position(0, 0), action.created.text);
+          }
+          for (const edit of action.edits) {
+            made.edit.replace(document.uri, rangeOf(doc, edit), edit.text);
+          }
+          made.diagnostics = context.diagnostics.filter((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
+          return made;
+        }), ...silencing];
+      },
+    }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix, vscode.CodeActionKind.RefactorRewrite, vscode.CodeActionKind.RefactorExtract, vscode.CodeActionKind.RefactorInline, REMOVE_UNUSED, vscode.CodeActionKind.SourceOrganizeImports, FIX_ALL] }),
+
+    vscode.languages.registerCompletionItemProvider(WITH_BLADE, {
+      provideCompletionItems(document, position) {
+        if (inBladeHtml(document, position)) {
+          return undefined;
+        }
+        const [doc, offset] = offsetOf(document, position);
+        // In the name of a hook, the hooks the workspace fires; in a route's or a binding's, those it declares. A route or
+        // binding being declared is a new name.
+        const key = keyAt(doc.info.keys, offset);
+        if (key?.kind === 'route' && routesYielded(document)) {
+          return undefined;
+        }
+        if (key) {
+          const range = new vscode.Range(document.positionAt(key.start), document.positionAt(key.end));
+          return key.kind !== 'hook' && key.declares ? [] : index.definedKeys(key.kind).map((name) => {
+            const item = new vscode.CompletionItem(name, key.kind === 'hook' ? vscode.CompletionItemKind.Event : vscode.CompletionItemKind.Reference);
+            item.range = range;
+            item.detail = key.kind === 'hook' ? vscode.l10n.t('hook')
+              : keyDetail(index.keys(key.kind, name).filter(({ use }) => use.declares))
+                ?? (key.kind === 'route' ? vscode.l10n.t('route') : key.kind === 'gate' ? vscode.l10n.t('gate') : vscode.l10n.t('binding'));
+            return item;
+          });
+        }
+        const items = service.complete(doc, offset).map((completion) => completionItem(document, position, completion));
+        // A long list was cut short, so the editor asks again as more is typed.
+        return new vscode.CompletionList(items, items.length >= 200);
+      },
+      // The documentation of the item chosen in the list, worked out for that one item.
+      resolveCompletionItem(item) {
+        const sym = offered.get(item);
+        if (sym) {
+          const docs = documentation(service.docsOf(sym));
+          item.documentation = docs.value ? docs : undefined;
+        }
+        return item;
+      },
+    }, '>', ':', '$', '\\', '\'', '"'),
+
+    // `/**` above a declaration offers its doc comment: a summary to type, and the parameters, return type and throws it has.
+    vscode.languages.registerCompletionItemProvider(SELECTOR, {
+      provideCompletionItems(document, position) {
+        const line = document.lineAt(position.line).text;
+        const before = /\/\*\*$/.exec(line.slice(0, position.character));
+        const after = /^\s*(\*\/)?\s*$/.exec(line.slice(position.character));
+        if (!before || !after) {
+          return undefined;
+        }
+        // Unless the editor closed the comment as it was typed, the rest of the file is inside it, so it is read as if closed.
+        const lineEnd = document.offsetAt(new vscode.Position(position.line, line.length));
+        const doc = after[1] ? workspace.doc(document) : openDoc(document.uri.toString(), `${document.getText().slice(0, lineEnd)} */${document.getText().slice(lineEnd)}`);
+        const template = docTemplate(doc, after[1] ? lineEnd : lineEnd + 3);
+        if (!template) {
+          return undefined;
+        }
+        const escape = (text: string): string => text.replace(/[$}\\]/g, '\\$&');
+        let stop = 1;
+        const tags = [
+          ...template.params.map((param) => `@param ${param.type ? escape(param.type) : `\${${++stop}:mixed}`} ${escape(param.name)}`),
+          ...(template.returns ? [`@return ${escape(template.returns)}`] : []),
+          ...template.throws.map((name) => `@throws ${escape(name)}`),
+        ];
+        const body = ['/**', ' * ${1}', ...(tags.length ? [' *', ...tags.map((tag) => ` * ${tag}`)] : []), ' */'].join('\n');
+        const description = ({
+          function: vscode.l10n.t('Doc comment for this function'), class: vscode.l10n.t('Doc comment for this class'),
+          property: vscode.l10n.t('Doc comment for this property'), const: vscode.l10n.t('Doc comment for this constant'),
+        } as Record<string, string>)[template.kind] ?? vscode.l10n.t('Doc comment');
+        const item = new vscode.CompletionItem({ label: '/** */', description }, vscode.CompletionItemKind.Snippet);
+        item.insertText = new vscode.SnippetString(body);
+        item.range = new vscode.Range(position.line, position.character - 3, position.line, line.length);
+        item.filterText = '/**';
+        item.sortText = '\0';
+        item.preselect = true;
+        return [item];
+      },
+    }, '*'),
+
+    // The HTML around the PHP is the editor's to answer for: the same positions are asked of an HTML copy of the file.
+    htmlChanged,
+    vscode.workspace.registerTextDocumentContentProvider(HTML_SCHEME, { onDidChange: htmlChanged.event, provideTextDocumentContent: (uri) => htmlText.get(uri.toString()) ?? '' }),
+    vscode.workspace.onDidCloseTextDocument((document) => htmlText.delete(htmlUri(document).toString())),
+    vscode.languages.registerCompletionItemProvider(WITH_BLADE, {
+      async provideCompletionItems(document, position, _token, context) {
+        const uri = await htmlAt(document, position);
+        return uri && vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, position, context.triggerCharacter);
+      },
+    }, '<', '/', '"', '=', '.', ':'),
+    vscode.languages.registerHoverProvider(WITH_BLADE, {
+      async provideHover(document, position) {
+        const uri = await htmlAt(document, position);
+        return uri && (await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', uri, position))[0];
+      },
+    }),
+
+    vscode.languages.registerHoverProvider(WITH_BLADE, {
+      provideHover(document, position) {
+        if (inBladeHtml(document, position)) {
+          return undefined;
+        }
+        const [doc, offset] = offsetOf(document, position);
+        const key = keyIn(doc, offset);
+        if (key?.kind === 'route' && routesYielded(document)) {
+          return undefined;
+        }
+        if (key) {
+          const uses = index.keys(key.kind, key.name);
+          const defined = uses.filter(({ use }) => use.declares);
+          const detail = keyDetail(defined);
+          return new vscode.Hover(new vscode.MarkdownString()
+            .appendMarkdown(`${keyTitle(key.kind)} \`${key.name}\`${detail ? ` \`${detail}\`` : ''}\n\n`)
+            .appendMarkdown(keyCounts(key.kind, defined.length, uses.length - defined.length)),
+          rangeOf(doc, key));
+        }
+        const hover = service.hover(doc, offset);
+        if (!hover) {
+          return undefined;
+        }
+        // The editor's PHP grammar colours nothing before `<?php`; the manifest's openphp-code grammar starts in PHP.
+        const text = documentation(hover.docs, new vscode.MarkdownString().appendCodeblock(hover.code, 'openphp-code'));
+        // PHP's own functions and classes are explained in its manual.
+        const page = hover.sym && workspace.isStub(hover.sym.uri) ? manualPage(hover.sym) : undefined;
+        if (page) {
+          text.appendMarkdown(`\n\n[${vscode.l10n.t('PHP manual')}](${page})`);
+        }
+        return new vscode.Hover(text, rangeOf(doc, hover.span));
+      },
+    }),
+
+    vscode.languages.registerSignatureHelpProvider(WITH_BLADE, {
+      provideSignatureHelp(document, position) {
+        if (inBladeHtml(document, position)) {
+          return undefined;
+        }
+        const signature = service.signature(...offsetOf(document, position));
+        if (!signature) {
+          return undefined;
+        }
+        const info = new vscode.SignatureInformation(signature.label, documentation(signature.docs));
+        const words = signature.docs.notes?.params;
+        // Each parameter by where it is in the label, which starts with the return type: a search for its text could stop there.
+        let from = signature.label.indexOf('(') + 1;
+        info.parameters = signature.params.map((label, at) => {
+          const start = signature.label.indexOf(label, from);
+          from = start + label.length;
+          return new vscode.ParameterInformation([start, start + label.length], words?.[signature.names[at]]
+            ? new vscode.MarkdownString(`\`${signature.names[at]}\` ${words[signature.names[at]]}`) : undefined);
+        });
+        const help = new vscode.SignatureHelp();
+        help.signatures = [info];
+        help.activeParameter = signature.active;
+        return help;
+      },
+    }, '(', ','),
+
+    vscode.languages.registerDefinitionProvider(WITH_BLADE, {
+      async provideDefinition(document, position) {
+        if (inBladeHtml(document, position)) {
+          return undefined;
+        }
+        const [doc, offset] = offsetOf(document, position);
+        // A hook is defined where it is fired, a route where it is declared.
+        const key = keyIn(doc, offset);
+        if (key?.kind === 'route' && routesYielded(document)) {
+          return undefined;
+        }
+        if (key) {
+          return keyLocations(key, true);
+        }
+        const target = service.resolveAt(doc, offset);
+        if (target?.variable) {
+          // A variable has no declaration: its first appearance in the function stands in for one.
+          const [first] = service.references(doc, target);
+          return first && new vscode.Location(document.uri, rangeOf(doc, first));
+        }
+        return (await Promise.all((target?.syms ?? []).map(locationOf))).filter((location) => location !== undefined);
+      },
+    }),
+
+    vscode.languages.registerImplementationProvider(SELECTOR, {
+      async provideImplementation(document, position) {
+        return (await Promise.all(service.implementations(...offsetOf(document, position)).map(locationOf))).filter((location) => location !== undefined);
+      },
+    }),
+
+    vscode.languages.registerTypeHierarchyProvider(SELECTOR, {
+      async prepareTypeHierarchy(document, position) {
+        const syms = service.resolveAt(...offsetOf(document, position))?.syms.filter((sym) => sym.members && !sym.container) ?? [];
+        return (await Promise.all(syms.map(hierarchyItem))).filter((item) => item !== undefined);
+      },
+      provideTypeHierarchySupertypes: (item) => related(item, (sym) =>
+        [...(sym.extends ?? []), ...(sym.implements ?? []), ...(sym.traits ?? [])].flatMap((name) => index.lookup('class', name).slice(0, 1))),
+      provideTypeHierarchySubtypes: (item) => related(item, (sym) => index.subtypes(sym.fqn)),
+    }),
+
+    vscode.languages.registerCallHierarchyProvider(SELECTOR, {
+      async prepareCallHierarchy(document, position) {
+        // A class stands for its constructor, as `new` calls it.
+        const callable = (service.resolveAt(...offsetOf(document, position))?.syms ?? [])
+          .map((sym) => (sym.members && !sym.container ? index.member(sym.fqn, ['method'], '__construct') : sym))
+          .filter((sym): sym is Sym => sym !== undefined && (sym.kind === 'function' || sym.kind === 'method') && !sym.magic);
+        const items = await Promise.all(callable.map(async (sym) => {
+          const doc = await workspace.docAt(sym.uri);
+          return doc && callItem(doc, sym);
+        }));
+        return items.filter((item) => item !== undefined);
+      },
+      async provideCallHierarchyIncomingCalls(item, token) {
+        const target = callables.get(item);
+        const callers = new Map<string, vscode.CallHierarchyIncomingCall>();
+        await workspace.eachMentioning(target ? callNames(target) : [], token, (doc) => {
+          for (const call of target ? service.callsTo(doc, target) : []) {
+            const key = `${doc.uri}#${call.from?.nameStart ?? ''}`;
+            const caller = callers.get(key) ?? new vscode.CallHierarchyIncomingCall(callItem(doc, call.from), []);
+            caller.fromRanges.push(rangeOf(doc, call.span));
+            callers.set(key, caller);
+          }
+        });
+        return [...callers.values()];
+      },
+      async provideCallHierarchyOutgoingCalls(item) {
+        const from = callables.get(item);
+        const doc = from && await workspace.docAt(from.uri);
+        const callees = new Map<Sym, vscode.Range[]>();
+        for (const call of doc ? service.callsFrom(doc, from) : []) {
+          callees.set(call.to, [...(callees.get(call.to) ?? []), rangeOf(doc!, call.span)]);
+        }
+        const calls = await Promise.all([...callees].map(async ([to, ranges]) => {
+          const target = await workspace.docAt(to.uri);
+          return target && new vscode.CallHierarchyOutgoingCall(callItem(target, to), ranges);
+        }));
+        return calls.filter((call) => call !== undefined);
+      },
+    }),
+
+    vscode.languages.registerCodeLensProvider(SELECTOR, {
+      onDidChangeCodeLenses: lensesChanged.event,
+      provideCodeLenses(document) {
+        const config = vscode.workspace.getConfiguration('openphp.codeLens', document);
+        const shown = LENSES.filter((counts) => config.get(counts, true));
+        if (shown.length === 0 || workspace.isStub(document.uri.toString())) {
+          return [];
+        }
+        const doc = workspace.doc(document);
+        const declared = (syms: Sym[]): Sym[] => syms.flatMap((sym) => [
+          ...(sym.members || sym.kind === 'function' || sym.kind === 'method' ? [sym] : []),
+          ...declared((sym.members ?? []).filter((member) => !member.magic)),
+        ]);
+        // What is there to be implemented always says how often it is; anything else only when something overrides it.
+        const owners = new Map(doc.info.symbols.map((sym) => [sym.fqn, sym]));
+        const demanding = (sym: Sym): boolean => sym.kind === 'interface' || sym.kind === 'trait' || sym.modifiers.includes('abstract')
+          || (sym.kind === 'method' && owners.get(sym.container ?? '')?.kind === 'interface');
+        const wanted = (counts: typeof LENSES[number], sym: Sym): boolean => counts === 'references'
+          || (counts === 'overrides' ? service.base(sym) !== undefined
+            : sym.name.toLowerCase() !== '__construct' && (demanding(sym) || service.implemented(sym)));
+        return declared(doc.info.symbols).flatMap((sym) => {
+          const range = rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd });
+          return shown.filter((counts) => wanted(counts, sym)).map((counts) => new CountLens(range, document, counts, sym));
+        });
+      },
+      async resolveCodeLens(lens: CountLens, token) {
+        const { document } = lens;
+        if (lens.counts === 'overrides') {
+          // The nearest method above, as `parent::` would reach it: implements when that is an interface's.
+          const base = service.base(lens.sym);
+          const location = base && await locationOf(base);
+          const member = `${base?.container?.slice(base.container.lastIndexOf('\\') + 1)}::${base?.name}`;
+          const title = index.lookup('class', base?.container ?? '')[0]?.kind === 'interface'
+            ? vscode.l10n.t('implements {0}', member) : vscode.l10n.t('overrides {0}', member);
+          lens.command = base && location
+            ? { title, command: 'editor.action.showReferences', arguments: [document.uri, lens.range.start, [location]] }
+            : { title: '', command: '' };
+          return lens;
+        }
+        const doc = workspace.doc(document);
+        const target = lens.counts === 'references' ? service.resolveAt(doc, document.offsetAt(lens.range.start)) : undefined;
+        // The declaration is a reference to itself, and it is not counted.
+        const found = lens.counts === 'implementations'
+          ? (await Promise.all(service.implementationsOf(lens.sym).map(locationOf))).filter((location) => location !== undefined)
+          : target ? (await referencesTo(doc, target, token)).filter((location) => !(location.uri.toString() === doc.uri && location.range.isEqual(lens.range))) : undefined;
+        const n = found?.length ?? 0;
+        lens.command = found ? {
+          title: lens.counts === 'references'
+            ? (n === 1 ? vscode.l10n.t('1 reference') : vscode.l10n.t('{0} references', n))
+            // A trait is not implemented: classes use it.
+            : lens.sym.kind === 'trait' ? (n === 1 ? vscode.l10n.t('used by 1 class') : vscode.l10n.t('used by {0} classes', n))
+              : (n === 1 ? vscode.l10n.t('1 implementation') : vscode.l10n.t('{0} implementations', n)),
+          command: found.length > 0 ? 'editor.action.showReferences' : '',
+          arguments: [document.uri, lens.range.start, found],
+        } : { title: '', command: '' };
+        return lens;
+      },
+    }),
+
+    vscode.languages.registerInlayHintsProvider(SELECTOR, {
+      provideInlayHints(document, range) {
+        const config = vscode.workspace.getConfiguration('openphp.inlayHints', document);
+        const show = { names: config.get<'none' | 'literals' | 'all'>('parameterNames', 'literals'), variables: config.get('variableTypes', false), returns: config.get('returnTypes', false) };
+        if (show.names === 'none' && !show.variables && !show.returns) {
+          return [];
+        }
+        const doc = workspace.doc(document);
+        return service.inlayHints(doc, { start: document.offsetAt(range.start), end: document.offsetAt(range.end) }, show).map((hint) => {
+          const position = document.positionAt(hint.offset);
+          const made = new vscode.InlayHint(position, hint.label, hint.kind === 'type' ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter);
+          made.paddingRight = hint.kind === 'parameter';
+          made.textEdits = hint.insert === undefined ? undefined : [vscode.TextEdit.insert(position, hint.insert)];
+          return made;
+        });
+      },
+    }),
+
+    // Colors by what a name is, asked for the lines in view, as inlay hints are, so a long file costs no more than a short one.
+    vscode.languages.registerDocumentRangeSemanticTokensProvider(SELECTOR, {
+      provideDocumentRangeSemanticTokens(document, range) {
+        const doc = workspace.doc(document);
+        const builder = new vscode.SemanticTokensBuilder(LEGEND);
+        const builtin = (uri: string): boolean => workspace.isStub(uri);
+        for (const token of service.semanticTokens(doc, { start: document.offsetAt(range.start), end: document.offsetAt(range.end) }, builtin)) {
+          builder.push(rangeOf(doc, token), token.type, token.modifiers);
+        }
+        return builder.build();
+      },
+    }, LEGEND),
+
+    vscode.commands.registerTextEditorCommand('openphp.copyQualifiedName', async (editor) => {
+      const name = service.qualifiedName(...offsetOf(editor.document, editor.selection.active));
+      if (name) {
+        await vscode.env.clipboard.writeText(name);
+        vscode.window.setStatusBarMessage(vscode.l10n.t('Copied {0}', name), 3000);
+      } else {
+        void vscode.window.showInformationMessage(vscode.l10n.t('Put the cursor on a class, function, constant or member to copy its name.'));
+      }
+    }),
+
+    // Formats the PHP files of a folder, the Explorer's selection, or the workspace, after asking whether to review the
+    // changes first or make them at once, as one edit Undo takes back. `review` answers that for a caller. Files
+    // `openphp.diagnostics.exclude` leaves out (vendor/) are not the project's, and stay as they are.
+    vscode.commands.registerCommand('openphp.formatFiles', async (resource?: vscode.Uri, selected?: vscode.Uri[], review?: boolean) => {
+      const exclude = vscode.workspace.getConfiguration('openphp.diagnostics').get<string[]>('exclude', []);
+      const roots = selected?.length ? selected : resource ? [resource] : vscode.workspace.workspaceFolders?.map((folder) => folder.uri) ?? [];
+      const pending: [vscode.Uri, vscode.TextEdit[]][] = [];
+      const skipped: string[] = [];
+      const changed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Formatting PHP files'), cancellable: true }, async (progress, token) => {
+        const found = await Promise.all(roots.map(async (root) => ((await vscode.workspace.fs.stat(root)).type & vscode.FileType.Directory
+          ? vscode.workspace.findFiles(new vscode.RelativePattern(root, '**/*.php'), exclude.length > 0 ? `{${exclude.join(',')}}` : null, undefined, token)
+          : [root])));
+        const files = [...new Map(found.flat().map((uri) => [uri.toString(), uri])).values()];
+        for (const uri of files) {
+          if (token.isCancellationRequested) {
+            return undefined;
+          }
+          progress.report({ message: vscode.workspace.asRelativePath(uri), increment: 100 / files.length });
+          const document = await vscode.workspace.openTextDocument(uri);
+          const editor = vscode.workspace.getConfiguration('editor', { uri, languageId: 'php' });
+          const edits = await formatEdits(document, { tabSize: editor.get<number>('tabSize', 4), insertSpaces: editor.get<boolean>('insertSpaces', true) });
+          if (workspace.doc(document).errors.length > 0) {
+            skipped.push(vscode.workspace.asRelativePath(uri));
+          }
+          if (edits.length > 0) {
+            pending.push([uri, edits]);
+          }
+        }
+        return pending.length;
+      });
+      if (changed === undefined) {
+        return undefined;
+      }
+      if (skipped.length > 0) {
+        void vscode.window.showWarningMessage(vscode.l10n.t('{0} files have syntax errors and were left as they are: {1}', skipped.length, skipped.slice(0, 5).join(', ')));
+      }
+      if (changed === 0) {
+        void vscode.window.showInformationMessage(vscode.l10n.t('Every PHP file is already formatted.'));
+        return 0;
+      }
+      const reviewChanges = vscode.l10n.t('Review Changes');
+      const formatAll = vscode.l10n.t('Format All');
+      const chosen = review === undefined
+        ? await vscode.window.showInformationMessage(vscode.l10n.t('{0} PHP files would change.', changed), reviewChanges, formatAll)
+        : review ? reviewChanges : formatAll;
+      if (!chosen) {
+        return undefined;
+      }
+      // Reviewed, each file waits for a tick in the Refactor Preview, and the preview stays open until it is applied or
+      // discarded: the command does not wait for that.
+      const edit = new vscode.WorkspaceEdit();
+      for (const [uri, edits] of pending) {
+        const metadata = { label: vscode.workspace.asRelativePath(uri), needsConfirmation: chosen === reviewChanges };
+        edits.forEach((made) => edit.replace(uri, made.range, made.newText, metadata));
+      }
+      const applied = vscode.workspace.applyEdit(edit, { isRefactoring: true });
+      if (chosen === formatAll && !(await applied)) {
+        void vscode.window.showWarningMessage(vscode.l10n.t('The files changed while they were being formatted. Run the command again.'));
+        return undefined;
+      }
+      return changed;
+    }),
+
+    // What the class or function at the cursor needs, and what needs it, in the peek view. Each command also returns its list.
+    vscode.commands.registerCommand('openphp.showDependencies', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        return [];
+      }
+      const [doc, offset] = offsetOf(editor.document, editor.selection.active);
+      // A class or function named at the cursor, else the one the cursor is in, else the file.
+      const owner = service.resolveAt(doc, offset)?.syms.find((sym) => !sym.container && (sym.members || sym.kind === 'function'))
+        ?? service.declarationAt(doc, offset);
+      const home = owner ? await workspace.docAt(owner.uri) : doc;
+      const needs = home ? service.dependencies(home, owner ?? home.program, owner).filter((sym) => !workspace.isStub(sym.uri)) : [];
+      return peek(editor, await Promise.all(needs.map(locationOf)), owner
+        ? vscode.l10n.t('{0} needs nothing else declared in the workspace.', owner.name)
+        : vscode.l10n.t('This file needs nothing else declared in the workspace.'));
+    }),
+    vscode.commands.registerCommand('openphp.showDependants', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) {
+        return [];
+      }
+      const [doc, offset] = offsetOf(editor.document, editor.selection.active);
+      // A class, function or constant named at the cursor, else the class or function the cursor is in.
+      const named = service.resolveAt(doc, offset);
+      const around = service.declarationAt(doc, offset);
+      const target = named && !named.variable && named.syms.some((sym) => !sym.container) ? named : around && service.resolveAt(doc, around.nameStart);
+      if (!target) {
+        void vscode.window.showInformationMessage(vscode.l10n.t('Put the cursor on a class, function or constant to see what needs it.'));
+        return [];
+      }
+      const found: Promise<vscode.Location | undefined>[] = [];
+      // Every file that mentions the name is read, which takes a while in a large workspace: say so, and let it be stopped.
+      const scanned = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Finding what needs it'), cancellable: true }, async (_, token) => {
+        await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => {
+          for (const { from, span } of workspace.isStub(other.uri) ? [] : service.dependants(other, target)) {
+            found.push(from ? locationOf(from) : Promise.resolve(new vscode.Location(vscode.Uri.parse(other.uri), rangeOf(other, span))));
+          }
+        });
+        return !token.isCancellationRequested;
+      });
+      if (!scanned) {
+        return [];
+      }
+      return peek(editor, await Promise.all(found), vscode.l10n.t('Nothing in the workspace needs {0}.', target.syms[0].name));
+    }),
+
+    vscode.languages.registerDeclarationProvider(SELECTOR, {
+      // A method's declaration is the one it overrides or implements, as far up as that goes.
+      async provideDeclaration(document, position) {
+        const bases = service.resolveAt(...offsetOf(document, position))?.syms.flatMap((sym) => service.bases(sym)) ?? [];
+        return (await Promise.all(bases.map(locationOf))).filter((location) => location !== undefined);
+      },
+    }),
+
+    vscode.languages.registerTypeDefinitionProvider(SELECTOR, {
+      async provideTypeDefinition(document, position) {
+        return (await Promise.all(service.typeTargets(...offsetOf(document, position)).map(locationOf))).filter((location) => location !== undefined);
+      },
+    }),
+
+    vscode.languages.registerFoldingRangeProvider(SELECTOR, {
+      provideFoldingRanges(document) {
+        const doc = workspace.doc(document);
+        return folds(doc).flatMap((fold) => {
+          const start = document.positionAt(fold.start).line;
+          const end = document.positionAt(fold.end).line;
+          return end > start ? [new vscode.FoldingRange(start, end, fold.kind && FOLDS[fold.kind])] : [];
+        });
+      },
+    }),
+
+    vscode.languages.registerSelectionRangeProvider(SELECTOR, {
+      provideSelectionRanges(document, positions) {
+        const doc = workspace.doc(document);
+        return positions.map((position) => selections(doc, document.offsetAt(position))
+          .reduceRight<vscode.SelectionRange | undefined>((parent, span) => new vscode.SelectionRange(rangeOf(doc, span), parent), undefined)
+          ?? new vscode.SelectionRange(new vscode.Range(position, position)));
+      },
+    }),
+
+    vscode.languages.registerDocumentLinkProvider(SELECTOR, {
+      async provideDocumentLinks(document) {
+        const doc = workspace.doc(document);
+        const links = await Promise.all(includes(doc).map(async ({ span, path }) => {
+          const target = vscode.Uri.joinPath(document.uri, '..', path);
+          const exists = await Promise.resolve(vscode.workspace.fs.stat(target)).then(() => true, () => false);
+          return exists ? new vscode.DocumentLink(rangeOf(doc, span), target) : undefined;
+        }));
+        // `@see` in a doc comment links to the declaration it names, opened at its line.
+        const seen = await Promise.all(service.seeReferences(doc).map(async (see) => {
+          const location = await locationOf(see.sym);
+          const start = location?.range.start;
+          const link = location && new vscode.DocumentLink(rangeOf(doc, see), location.uri.with({ fragment: `L${start!.line + 1},${start!.character + 1}` }));
+          if (link) {
+            link.tooltip = vscode.l10n.t('Go to {0}', see.sym.kind === 'method' || see.sym.kind === 'function' ? `${see.sym.fqn}()` : see.sym.fqn);
+          }
+          return link;
+        }));
+        return [...links, ...seen].filter((link) => link !== undefined);
+      },
+    }),
+
+    // While a debug session is paused, the values of the variables the function has used so far are shown beside the code.
+    vscode.languages.registerInlineValuesProvider(SELECTOR, {
+      provideInlineValues(document, viewPort, context) {
+        const doc = workspace.doc(document);
+        const stop = document.offsetAt(document.lineAt(context.stoppedLocation.end.line).range.end);
+        return service.inlineValues(doc, document.offsetAt(viewPort.start), stop)
+          .map(({ span, name }) => new vscode.InlineValueVariableLookup(rangeOf(doc, span), name, false));
+      },
+    }),
+
+    vscode.languages.registerDocumentFormattingEditProvider([{ language: 'php' }, { language: 'blade' }], {
+      provideDocumentFormattingEdits: (document, options) => formatEdits(document, options),
+    }),
+    vscode.languages.registerDocumentRangeFormattingEditProvider([{ language: 'php' }, { language: 'blade' }], {
+      provideDocumentRangeFormattingEdits: (document, range, options) => formatEdits(document, options, range),
+    }),
+
+    // With editor.formatOnType on, the line a `}` or `;` ends is formatted as it is typed.
+    vscode.languages.registerOnTypeFormattingEditProvider(SELECTOR, {
+      provideOnTypeFormattingEdits: (document, position, _typed, options) => formatEdits(document, options, new vscode.Range(position, position), true),
+    }, '}', ';'),
+
+    vscode.languages.registerReferenceProvider(WITH_BLADE, {
+      async provideReferences(document, position, _context, token) {
+        if (inBladeHtml(document, position)) {
+          return undefined;
+        }
+        const [doc, offset] = offsetOf(document, position);
+        const key = keyIn(doc, offset);
+        if (key?.kind === 'route' && routesYielded(document)) {
+          return undefined;
+        }
+        if (key) {
+          return keyLocations(key, false);
+        }
+        const target = service.resolveAt(doc, offset);
+        return target ? referencesTo(doc, target, token) : [];
+      },
+    }),
+
+    vscode.languages.registerDocumentHighlightProvider(WITH_BLADE, {
+      provideDocumentHighlights(document, position) {
+        if (inBladeHtml(document, position)) {
+          return undefined;
+        }
+        const [doc, offset] = offsetOf(document, position);
+        const key = keyIn(doc, offset);
+        if (key) {
+          return doc.info.keys.filter((use) => use.kind === key.kind && use.name === key.name)
+            .map((use) => new vscode.DocumentHighlight(rangeOf(doc, use), use.declares ?vscode.DocumentHighlightKind.Write : vscode.DocumentHighlightKind.Read));
+        }
+        const target = service.resolveAt(doc, offset);
+        return target && service.references(doc, target).map((span) =>
+          new vscode.DocumentHighlight(rangeOf(doc, span), span.write ? vscode.DocumentHighlightKind.Write : vscode.DocumentHighlightKind.Read));
+      },
+    }),
+
+    vscode.languages.registerRenameProvider(SELECTOR, {
+      prepareRename(document, position) {
+        const [doc, offset] = offsetOf(document, position);
+        const target = service.resolveAt(doc, offset);
+        if (!target || target.syms.some((sym) => workspace.isFixed(sym.uri))) {
+          throw new Error(vscode.l10n.t('This cannot be renamed.'));
+        }
+        return rangeOf(doc, target);
+      },
+      async provideRenameEdits(document, position, newName, token) {
+        const name = newName.replace(/^\$/, '');
+        if (!/^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*$/.test(name)) {
+          throw new Error(vscode.l10n.t("'{0}' is not a valid PHP name.", newName));
+        }
+        const [doc, offset] = offsetOf(document, position);
+        const target = service.resolveAt(doc, offset);
+        const edit = new vscode.WorkspaceEdit();
+        // A class in a file of its own name, as PSR-4 has it, takes the file with it: only when the file declares nothing else.
+        // The editor applies a move before the text edits that follow it, so those address the file by its new name.
+        const [renamed] = target?.syms ?? [];
+        const from = renamed && vscode.Uri.parse(renamed.uri);
+        const declared = renamed && index.files.get(renamed.uri)?.symbols.filter((sym) => sym.members || sym.kind === 'function');
+        const to = from && renamed.members && !renamed.container && target!.syms.length === 1 && declared?.length === 1
+          && from.path.endsWith(`/${renamed.name}.php`) && name !== renamed.name ? vscode.Uri.joinPath(from, '..', `${name}.php`) : undefined;
+        if (from && to) {
+          edit.renameFile(from, to, { overwrite: false });
+        }
+        // A file inside a PHAR cannot be changed, so its uses keep the old name.
+        for (const location of (target ? await referencesTo(doc, target, token) : []).filter((found) => !workspace.isFixed(found.uri.toString()))) {
+          // A variable and a property declaration carry a `$` that `->name` does not.
+          const other = await vscode.workspace.openTextDocument(location.uri);
+          const moved = to && location.uri.toString() === from!.toString() ? to : location.uri;
+          edit.replace(moved, location.range, (other.getText(location.range).startsWith('$') ? '$' : '') + name);
+        }
+        return edit;
+      },
+    }),
+
+    vscode.languages.registerDocumentSymbolProvider(SELECTOR, {
+      provideDocumentSymbols(document) {
+        const doc = workspace.doc(document);
+        return doc.info.symbols.filter((sym) => sym.name !== '').map((sym) => documentSymbol(doc, sym));
+      },
+    }),
+
+    vscode.languages.registerWorkspaceSymbolProvider({
+      provideWorkspaceSymbols(query) {
+        workspace.flush();
+        return index.search(query, 200, (uri) => workspace.isStub(uri)).map((sym) => {
+          const container = sym.container ?? sym.fqn.slice(0, Math.max(0, sym.fqn.length - sym.name.length - 1));
+          const symbol = new vscode.SymbolInformation(sym.name, KINDS[sym.kind][0], container, new vscode.Location(vscode.Uri.parse(sym.uri), new vscode.Position(0, 0)));
+          searched.set(symbol, sym);
+          return symbol;
+        });
+      },
+      async resolveWorkspaceSymbol(symbol) {
+        const sym = searched.get(symbol);
+        symbol.location = (sym && await locationOf(sym)) ?? symbol.location;
+        return symbol;
+      },
+    }),
+  ];
+}
+
+/**
+ * TODO, FIXME and the other words of `openphp.todo.keywords` in comments stand out in the editors that show PHP, and
+ * mark the scroll bar. `shown` holds what each editor's document has marked, for the integration suite.
+ */
+export function registerTodos(): { disposables: vscode.Disposable[]; shown: ReadonlyMap<string, vscode.Range[]> } {
+  const shown = new Map<string, vscode.Range[]>();
+  const color = new vscode.ThemeColor('openphp.todoForeground');
+  const decoration = vscode.window.createTextEditorDecorationType({
+    color, fontWeight: 'bold', overviewRulerColor: color, overviewRulerLane: vscode.OverviewRulerLane.Right,
+  });
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const mark = (editor: vscode.TextEditor): void => {
+    const { document } = editor;
+    if (document.languageId !== 'php') {
+      return;
+    }
+    const words = vscode.workspace.getConfiguration('openphp.todo', document.uri).get<string[]>('keywords', []);
+    const ranges = todos(document.getText(), words).map((span) => new vscode.Range(document.positionAt(span.start), document.positionAt(span.end)));
+    shown.set(document.uri.toString(), ranges);
+    editor.setDecorations(decoration, ranges);
+  };
+  const markAll = (): void => vscode.window.visibleTextEditors.forEach(mark);
+  markAll();
+  return {
+    shown,
+    disposables: [
+      decoration,
+      vscode.window.onDidChangeVisibleTextEditors(markAll),
+      vscode.workspace.onDidChangeConfiguration((event) => (event.affectsConfiguration('openphp.todo') ? markAll() : undefined)),
+      // Typing moves the marks with the text until the pause after it, when they are worked out again.
+      vscode.workspace.onDidChangeTextDocument(({ document }) => {
+        const key = document.uri.toString();
+        clearTimeout(timers.get(key));
+        timers.set(key, setTimeout(() => {
+          timers.delete(key);
+          vscode.window.visibleTextEditors.filter((editor) => editor.document === document).forEach(mark);
+        }, DIAGNOSTIC_DELAY_MS));
+      }),
+      { dispose: () => timers.forEach(clearTimeout) },
+    ],
+  };
+}

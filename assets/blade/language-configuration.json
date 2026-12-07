@@ -1,0 +1,44 @@
+{
+  "comments": {
+    "blockComment": ["{{--", "--}}"]
+  },
+  "brackets": [
+    ["{{--", "--}}"],
+    ["{!!", "!!}"],
+    ["{{", "}}"],
+    ["<", ">"],
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"]
+  ],
+  "autoClosingPairs": [
+    { "open": "{{--", "close": " --}}", "notIn": ["string", "comment"] },
+    { "open": "{!!", "close": " !!}", "notIn": ["string", "comment"] },
+    { "open": "{{", "close": " }}", "notIn": ["string", "comment"] },
+    { "open": "{", "close": "}", "notIn": ["string", "comment"] },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "'", "close": "'", "notIn": ["string", "comment"] },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
+    { "open": "<!--", "close": " -->", "notIn": ["comment", "string"] }
+  ],
+  "surroundingPairs": [
+    ["'", "'"],
+    ["\"", "\""],
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"],
+    ["<", ">"]
+  ],
+  "folding": {
+    "markers": {
+      "start": "^\\s*(@(if|unless|isset|empty|auth|guest|production|env|hasSection|sectionMissing|switch|for|foreach|forelse|while|section|push|prepend|once|php|verbatim|component|slot|fragment|error|can|cannot|canany|session|context|pushOnce|prependOnce|teleport)\\b(?!.*@(end|stop|show|overwrite|append)))|^\\s*<!--\\s*#region\\b",
+      "end": "^\\s*(@(end\\w+|stop|show|overwrite|append)\\b)|^\\s*<!--\\s*#endregion\\b"
+    }
+  },
+  "wordPattern": "(-?\\d*\\.\\d\\w*)|(\\$?[^\\s`~!@#%^&*()\\-=+\\[{\\]}\\\\|;:'\",.<>/?]+)",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*@(if|elseif|else|unless|isset|empty|auth|guest|switch|case|default|for|foreach|forelse|empty|while|section|push|prepend|once|php|component|slot|error|can|cannot|canany)\\b(?!.*@end)|<(?!area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|!--)([\\w-]+)(?=\\s|>)\\b[^>]*>(?!.*</\\1>)\\s*$",
+    "decreaseIndentPattern": "^\\s*(@(end\\w+|elseif|else|empty|case|default|stop|show)\\b|</[\\w-]+>)"
+  }
+}

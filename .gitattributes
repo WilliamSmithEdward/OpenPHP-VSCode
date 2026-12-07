@@ -1,0 +1,5 @@
+# Every text file keeps LF line ends on every machine: the fixtures and tests
+# compare exact bytes, and the formatter's tests hold CRLF cases of their own.
+* text=auto eol=lf
+*.phar binary
+*.png binary

@@ -1,0 +1,12 @@
+# Exclude everything, then allow what ships. A forgotten exclusion would
+# publish something by accident, and a marketplace version cannot be replaced.
+**
+!out/extension.js
+!stubs/**
+!assets/**
+!package.json
+!package.nls*.json
+!l10n/**
+!README.md
+!CHANGELOG.md
+!LICENSE

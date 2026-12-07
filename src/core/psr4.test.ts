@@ -1,0 +1,69 @@
+import { expect, test } from 'vitest';
+import { classSource, composerKeys, composerScripts, installedPackage, namespaceFor, requireProblem } from './psr4';
+
+const composer = {
+  autoload: { 'psr-4': { 'App\\': 'src/', 'App\\Admin\\': ['admin/src', 'legacy/'] } },
+  'autoload-dev': { 'psr-4': { 'App\\Tests\\': 'tests' } },
+};
+
+test('maps a folder to its PSR-4 namespace', () => {
+  expect(namespaceFor('src', composer)).toBe('App');
+  expect(namespaceFor('src/Model/Billing', composer)).toBe('App\\Model\\Billing');
+  expect(namespaceFor('admin\\src\\Users', composer)).toBe('App\\Admin\\Users');
+  expect(namespaceFor('./tests/Unit/', composer)).toBe('App\\Tests\\Unit');
+});
+
+test('has no namespace for a folder outside every mapped path', () => {
+  expect(namespaceFor('public', composer)).toBeUndefined();
+  expect(namespaceFor('srcs', composer)).toBeUndefined();
+  expect(namespaceFor('src', {})).toBeUndefined();
+  expect(namespaceFor('src', null)).toBeUndefined();
+});
+
+test('writes a new file with strict types and its namespace', () => {
+  expect(classSource('enum', 'Suit', 'App\\Cards')).toBe('<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Cards;\n\nenum Suit\n{\n}\n');
+  expect(classSource('class', 'Loose', undefined)).toBe('<?php\n\ndeclare(strict_types=1);\n\nclass Loose\n{\n}\n');
+});
+
+test('finds the scripts composer.json declares, where their names are written', () => {
+  const text = '{"name": "a/b", "extra": {"scripts": {"no": 1}}, "scripts": {"test": "phpunit", "lint\\u0021": ["a", {"deep": 1}], "post-install-cmd": "@test"}, "after": {"x": 1}}';
+  const found = composerScripts(text);
+  expect(found.map((script) => script.name)).toEqual(['test', 'lint!', 'post-install-cmd']);
+  expect(text.slice(found[0].start, found[0].end)).toBe('"test"');
+  expect(composerScripts('{"scripts": {"a": "b",')).toEqual([{ section: 'scripts', name: 'a', start: 13, end: 16 }]);
+  expect(composerScripts('not json')).toEqual([]);
+});
+
+test('finds the packages composer.json requires, by section', () => {
+  const text = '{"require": {"php": ">=8.1", "monolog/monolog": "^3.0"}, "config": {"require": {"no/no": 1}}, "require-dev": {"phpunit/phpunit": "^11"}}';
+  expect(composerKeys(text, ['require', 'require-dev']).map((key) => `${key.section} ${key.name}`)).toEqual(['require php', 'require monolog/monolog', 'require-dev phpunit/phpunit']);
+});
+
+test('reads what Composer recorded of an installed package', () => {
+  // As Composer 2 writes vendor/composer/installed.json.
+  const installed = {
+    packages: [{
+      name: 'brianium/paratest', version: 'v7.29.0', description: 'Parallel testing for PHP', homepage: 'https://github.com/paratestphp/paratest',
+      'install-path': '../brianium/paratest', source: { type: 'git', url: 'https://github.com/paratestphp/paratest.git', reference: '2e4bbc8' },
+    }, { name: 'a/b', version: '1.0.0', description: '' }],
+    dev: true,
+    'dev-package-names': [],
+  };
+  expect(installedPackage(installed, 'brianium/paratest')).toEqual({
+    version: 'v7.29.0', description: 'Parallel testing for PHP', homepage: 'https://github.com/paratestphp/paratest',
+    source: 'https://github.com/paratestphp/paratest.git', installPath: '../brianium/paratest',
+  });
+  expect(installedPackage(installed, 'a/b')).toEqual({ version: '1.0.0' });
+  // Composer 1 wrote the list alone.
+  expect(installedPackage(installed.packages, 'a/b')?.version).toBe('1.0.0');
+  expect(installedPackage(installed, 'c/d')).toBeUndefined();
+  expect(installedPackage(null, 'a/b')).toBeUndefined();
+});
+
+test('checks the words given to composer require as Composer names packages', () => {
+  expect(requireProblem(['monolog/monolog'])).toBeUndefined();
+  expect(requireProblem(['symfony/http-foundation:^7.1', 'phpunit/phpunit=11.*', '--dev', '-W'])).toBeUndefined();
+  expect(requireProblem(['laravel/framework', 'Monolog/Monolog'])).toBe(`'Monolog/Monolog' is not a package name. Composer names packages in lower case as vendor/package.`);
+  expect(requireProblem(['monolog'])).toMatch(/^'monolog' is not/);
+  expect(requireProblem(['vendor/-bad'])).toMatch(/^'vendor\/-bad' is not/);
+});

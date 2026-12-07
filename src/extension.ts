@@ -1,0 +1,60 @@
+import * as vscode from 'vscode';
+import { registerBlade } from './blade';
+import { registerCodegen } from './codegen';
+import { registerPaste } from './paste';
+import { registerDebugger } from './debugger';
+import { registerLaunchpad } from './launchpad';
+import { registerMove } from './move';
+import { registerPhar } from './phar';
+import { registerProfiler } from './profiler';
+import { registerProviders, registerTodos } from './providers';
+import { registerTesting, type Mode, type Outcome } from './testing';
+import { registerTools } from './tools';
+import { Workspace } from './workspace';
+
+/** What the integration suite reads: when the first index is ready, and what it holds. */
+export interface OpenPhpApi {
+  ready(): Promise<void>;
+  stats(): { files: number; symbols: number };
+  /** Runs the tests with these ids (`Ns\Class` or `Ns\Class::method`), or all of them, and says how each ended. */
+  runTests(ids?: string[], mode?: Mode): Promise<Map<string, Outcome>>;
+  /** The lines that ran in the last coverage run, by file URI. */
+  covered(): ReadonlyMap<string, number[]>;
+  /** How many test runs have ended, watch mode's included. */
+  testRuns(): number;
+  /** The TODO and FIXME words marked in a document shown in an editor. */
+  todos(uri: vscode.Uri): vscode.Range[];
+  /** What the open profile shows at the end of lines of a document shown in an editor, as `line: cost`. */
+  profileCosts(uri: vscode.Uri): string[];
+  /** The `use` lines a copy of `range` in `from` needs pasted at `at` in `to`. */
+  pasteImports(from: vscode.TextDocument, range: vscode.Range, to: vscode.TextDocument, at: vscode.Position): vscode.WorkspaceEdit | undefined;
+  /** Whether this VS Code has the paste API, so that paste adds imports. */
+  pasteProvided: boolean;
+}
+
+export function activate(context: vscode.ExtensionContext): OpenPhpApi {
+  const log = vscode.window.createOutputChannel('OpenPHP', { log: true });
+  // Before the workspace: its scan reads the files inside archives through this.
+  context.subscriptions.push(...registerPhar());
+  const workspace = new Workspace(vscode.Uri.joinPath(context.extensionUri, 'stubs'), log);
+  const testing = registerTesting(workspace);
+  const todos = registerTodos();
+  const profiler = registerProfiler();
+  const paste = registerPaste(workspace);
+  const tools = registerTools(log);
+  context.subscriptions.push(log, workspace, ...registerProviders(workspace, tools), ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...registerDebugger(), ...profiler.disposables,
+    ...registerBlade(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace));
+  // Providers answer from the open document at once; the rest of the workspace arrives as the scan runs.
+  void workspace.scan();
+  return {
+    ready: () => workspace.ready,
+    stats: () => ({ files: workspace.index.files.size, symbols: workspace.index.symbolCount }),
+    runTests: testing.run,
+    covered: () => testing.covered,
+    testRuns: () => testing.runs(),
+    todos: (uri) => todos.shown.get(uri.toString()) ?? [],
+    profileCosts: (uri) => profiler.shown.get(uri.toString()) ?? [],
+    pasteImports: paste.imports,
+    pasteProvided: paste.disposables.length > 0,
+  };
+}

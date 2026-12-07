@@ -1,0 +1,492 @@
+/** Every declaration the workspace and the stubs hold, by fully qualified name. */
+import { castType, MODEL, modelTable, type ColumnEvent } from './eloquent';
+import type { KeyKind, KeyUse } from './keys';
+import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbols';
+
+const memberKey = (sym: Sym): string => (sym.kind === 'method' ? `m:${sym.name.toLowerCase()}` : sym.kind === 'property' ? `p:${sym.name}` : `c:${sym.name}`);
+
+/** What a class inherits from: its direct parents, and what is true of everything above it. */
+interface Lineage {
+  parents: Sym[];
+  /** The class and everything above it, nearest first; made when first asked for. */
+  list?: Sym[];
+  /** Whether every class, interface and trait named anywhere above is in the index. */
+  complete: boolean;
+  /** Whether anything in the list is an interface or declares an abstract method, which a concrete class then has to implement. */
+  demands: boolean;
+}
+
+export class Index {
+  readonly files = new Map<string, FileInfo>();
+  private readonly tables: Record<NameKind, Map<string, Sym[]>> = { class: new Map(), function: new Map(), const: new Map() };
+  /** A class's members with inherited ones, kept until any file changes. */
+  private readonly memberCache = new Map<string, Sym[]>();
+  /** The classes whose members are being worked out through a `@mixin`, so a cycle of mixins ends. */
+  private readonly mixing = new Set<string>();
+  private lineages = new Map<Sym, Lineage>();
+  /** The members of one cached list by lower-case name; it goes when the list does. */
+  private readonly memberNames = new WeakMap<Sym[], Map<string, Sym[]>>();
+  /** The top-level namespaces that hold a declaration, lower-cased; rebuilt on demand after a change. */
+  private roots?: Set<string>;
+  /** Direct subtypes by parent name, lower-cased; rebuilt on demand after a change. */
+  private children?: Map<string, Sym[]>;
+  /** The methods classes declare themselves, by lower-case name; rebuilt on demand after a change. */
+  private methodsByName?: Map<string, Sym[]>;
+  /** Every use of a hook or a route, by its kind and name, with the file it is in. */
+  private readonly keyTable = new Map<string, { uri: string; use: KeyUse }[]>();
+  /** What every migration adds to a table and drops from it, by the table's name, with the file it is in. */
+  private readonly columnTable = new Map<string, { uri: string; event: ColumnEvent }[]>();
+
+  /** Where a hook or a route is defined and used. Its name is matched exactly, as WordPress and Symfony match it. */
+  keys(kind: KeyKind, name: string): readonly { uri: string; use: KeyUse }[] {
+    return this.keyTable.get(`${kind}:${name}`) ?? [];
+  }
+
+  /** The class a container binding makes, when every binding of the name names the same one. */
+  bound(name: string): string | undefined {
+    const targets = new Set(this.keys('binding', name).filter(({ use }) => use.declares).map(({ use }) => use.target));
+    return targets.size === 1 ? [...targets][0] : undefined;
+  }
+
+  /** The names of the hooks something fires, or the routes something declares, each once. */
+  definedKeys(kind: KeyKind): string[] {
+    return [...this.keyTable.values()].flatMap((uses) => {
+      const { use } = uses[0];
+      return use.kind === kind && use.name && uses.some((other) => other.use.declares) ? [use.name] : [];
+    });
+  }
+
+  /** Adds a file, or replaces what the index held for it. */
+  set(info: FileInfo): void {
+    this.delete(info.uri);
+    this.memberCache.clear();
+    this.lineages = new Map();
+    this.roots = undefined;
+    this.children = undefined;
+    this.methodsByName = undefined;
+    this.files.set(info.uri, info);
+    for (const use of info.keys) {
+      const key = `${use.kind}:${use.name}`;
+      const uses = this.keyTable.get(key);
+      if (uses) {
+        uses.push({ uri: info.uri, use });
+      } else {
+        this.keyTable.set(key, [{ uri: info.uri, use }]);
+      }
+    }
+    for (const event of info.columns ?? []) {
+      const events = this.columnTable.get(event.table);
+      if (events) {
+        events.push({ uri: info.uri, event });
+      } else {
+        this.columnTable.set(event.table, [{ uri: info.uri, event }]);
+      }
+    }
+    for (const sym of info.symbols) {
+      const table = this.tables[tableOf(sym.kind)];
+      const key = keyOf(tableOf(sym.kind), sym.fqn);
+      const declared = table.get(key);
+      if (declared) {
+        declared.push(sym);
+      } else {
+        table.set(key, [sym]);
+      }
+    }
+  }
+
+  delete(uri: string): void {
+    const info = this.files.get(uri);
+    if (!info) {
+      return;
+    }
+    this.files.delete(uri);
+    this.memberCache.clear();
+    this.lineages = new Map();
+    this.roots = undefined;
+    this.children = undefined;
+    this.methodsByName = undefined;
+    for (const key of new Set(info.keys.map((use) => `${use.kind}:${use.name}`))) {
+      const rest = this.keyTable.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.keyTable.set(key, rest);
+      } else {
+        this.keyTable.delete(key);
+      }
+    }
+    for (const table of new Set((info.columns ?? []).map((event) => event.table))) {
+      const rest = this.columnTable.get(table)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.columnTable.set(table, rest);
+      } else {
+        this.columnTable.delete(table);
+      }
+    }
+    for (const sym of info.symbols) {
+      const table = this.tables[tableOf(sym.kind)];
+      const key = keyOf(tableOf(sym.kind), sym.fqn);
+      // A file that declares a name twice has already had it removed by the first declaration.
+      const rest = table.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        table.set(key, rest);
+      } else {
+        table.delete(key);
+      }
+    }
+  }
+
+  /** Every declaration of a name. More than one means the name is declared twice, as a polyfill does. */
+  lookup(table: NameKind, fqn: string): Sym[] {
+    return this.tables[table].get(keyOf(table, fqn)) ?? [];
+  }
+
+  /** Calls `each` with the first declaration of every name in a table, until it returns false. */
+  each(table: NameKind, each: (sym: Sym) => boolean | void): void {
+    for (const syms of this.tables[table].values()) {
+      if (each(syms[0]) === false) {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Whether the index holds a class or function in the top-level namespace of
+   * `fqn`. A missing name there is really missing; a name under a namespace
+   * the index has never seen belongs to code that is simply not indexed.
+   */
+  declaresNamespace(fqn: string): boolean {
+    if (!this.roots) {
+      this.roots = new Set();
+      for (const table of [this.tables.class, this.tables.function]) {
+        for (const key of table.keys()) {
+          const cut = key.indexOf('\\');
+          if (cut > 0) {
+            this.roots.add(key.slice(0, cut));
+          }
+        }
+      }
+    }
+    const cut = fqn.indexOf('\\');
+    return cut > 0 && this.roots.has(fqn.slice(0, cut).toLowerCase());
+  }
+
+  /** The classes that extend, implement or use `fqn` directly. */
+  subtypes(fqn: string): Sym[] {
+    if (!this.children) {
+      this.children = new Map();
+      for (const [cls] of this.tables.class.values()) {
+        for (const parent of [...(cls.extends ?? []), ...(cls.implements ?? []), ...(cls.traits ?? [])]) {
+          const key = parent.toLowerCase();
+          const list = this.children.get(key);
+          if (list) {
+            list.push(cls);
+          } else {
+            this.children.set(key, [cls]);
+          }
+        }
+      }
+    }
+    return this.children.get(fqn.toLowerCase()) ?? [];
+  }
+
+  /** The methods named `name` that classes, interfaces and traits declare themselves. */
+  methodsNamed(name: string): Sym[] {
+    if (!this.methodsByName) {
+      this.methodsByName = new Map();
+      for (const [cls] of this.tables.class.values()) {
+        for (const member of cls.members ?? []) {
+          if (member.kind === 'method' && !member.magic) {
+            const key = member.name.toLowerCase();
+            const list = this.methodsByName.get(key);
+            if (list) {
+              list.push(member);
+            } else {
+              this.methodsByName.set(key, [member]);
+            }
+          }
+        }
+      }
+    }
+    return this.methodsByName.get(name.toLowerCase()) ?? [];
+  }
+
+  /** Every class below `fqn`, nearest first. */
+  descendants(fqn: string): Sym[] {
+    const out: Sym[] = [];
+    const seen = new Set([fqn.toLowerCase()]);
+    const queue = [fqn];
+    for (let i = 0; i < queue.length; i++) {
+      for (const child of this.subtypes(queue[i])) {
+        if (!seen.has(child.fqn.toLowerCase())) {
+          seen.add(child.fqn.toLowerCase());
+          out.push(child);
+          queue.push(child.fqn);
+        }
+      }
+    }
+    return out;
+  }
+
+  get symbolCount(): number {
+    return this.tables.class.size + this.tables.function.size + this.tables.const.size;
+  }
+
+  /** A class's own members, then those of its traits, parents and interfaces that it does not redeclare. */
+  members(fqn: string): Sym[] {
+    const cached = this.memberCache.get(fqn.toLowerCase());
+    if (cached) {
+      return cached;
+    }
+    const seen = new Set<string>();
+    const out: Sym[] = [];
+    const hierarchy = this.hierarchy(fqn);
+    const excluded = new Set(hierarchy.flatMap((owner) => owner.excludes ?? []));
+    for (const owner of hierarchy) {
+      for (const member of owner.members ?? []) {
+        if (!seen.has(memberKey(member)) && !(member.kind === 'method' && excluded.has(member.fqn.toLowerCase()))) {
+          seen.add(memberKey(member));
+          out.push(member.aliasOf ? this.aliased(owner, member) : member);
+        }
+      }
+    }
+    for (const column of [...this.columnsOf(hierarchy), ...this.loadedBy(hierarchy)]) {
+      if (!seen.has(memberKey(column))) {
+        seen.add(memberKey(column));
+        out.push(column);
+      }
+    }
+    // A `@mixin` class's public members answer through `__call` and `__get`, after the class's own. A mixin that
+    // leads back to a class already being worked out adds nothing more.
+    // A facade's static calls go through `__callStatic` to the public methods of the class its accessor names.
+    const accessor = hierarchy.find((owner) => owner.facade);
+    const facade = accessor?.facade?.startsWith("'") ? this.bound(accessor.facade.slice(1)) : accessor?.facade;
+    const mixins = [...facade ? [facade] : [], ...hierarchy.flatMap((owner) => owner.mixins ?? [])];
+    if (mixins.length > 0) {
+      this.mixing.add(fqn.toLowerCase());
+      for (const mixin of mixins.filter((name) => !this.mixing.has(name.toLowerCase()))) {
+        for (const member of this.members(mixin)) {
+          if (!seen.has(memberKey(member)) && !member.modifiers.some((modifier) => modifier === 'private' || modifier === 'protected')
+            && (mixin !== facade || member.kind === 'method')) {
+            seen.add(memberKey(member));
+            out.push(mixin !== facade || member.modifiers.includes('static') ? member : { ...member, modifiers: [...member.modifiers, 'static'] });
+          }
+        }
+      }
+      this.mixing.delete(fqn.toLowerCase());
+    }
+    // A list worked out inside another class's mixins left that class out, so it is kept only at the top.
+    if (this.mixing.size === 0) {
+      this.memberCache.set(fqn.toLowerCase(), out);
+    }
+    return out;
+  }
+
+  /**
+   * An Eloquent model's columns, which it has as properties through `__get`: what the migrations of its table add
+   * and do not drop, taking files in order of name as Laravel runs them. A cast decides the type where there is one.
+   */
+  private columnsOf(hierarchy: readonly Sym[]): Sym[] {
+    const root = hierarchy[0];
+    const plain = (name: string): string => name.replace(/^\\/, '').toLowerCase();
+    if (!root || root.kind !== 'class' || plain(root.fqn) === MODEL
+      || !hierarchy.some((owner) => owner.extends?.some((parent) => plain(parent) === MODEL))) {
+      return [];
+    }
+    const table = hierarchy.find((owner) => owner.table)?.table ?? modelTable(root.name);
+    const events = [...this.columnTable.get(table) ?? []].sort((a, b) => (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0));
+    const columns = new Map<string, { uri: string; event: ColumnEvent }>();
+    for (const at of events) {
+      if (at.event.drop) {
+        columns.delete(at.event.name);
+      } else {
+        columns.set(at.event.name, at);
+      }
+    }
+    const casts: Record<string, string> = Object.assign({}, ...hierarchy.map((owner) => owner.casts ?? {}).reverse());
+    return [...columns.values()].map(({ uri, event }) => {
+      const cast = casts[event.name];
+      // A class cast is the attribute's type only when it is an enum; another class casts through its own rules.
+      const type = cast === undefined ? event.type
+        : cast.startsWith('\\') ? (this.lookup('class', cast.slice(1))[0]?.kind === 'enum' ? cast : undefined)
+          : castType(cast);
+      return {
+        kind: 'property', name: event.name, fqn: `${root.fqn}::${event.name}`, uri, container: root.fqn,
+        start: event.start, end: event.end, nameStart: event.start, nameEnd: event.end,
+        modifiers: ['public'], magic: true, type: type && event.nullable ? `${type}|null` : type,
+      } satisfies Sym;
+    });
+  }
+
+  /**
+   * What a CodeIgniter class and those above it load with `$this->load`, as properties typed by the class loaded:
+   * a model's own class, and for a library CodeIgniter's `CI_` class, a project's `MY_` extension of it winning, or
+   * else the project's own. A class the index does not hold gives the property no type.
+   */
+  private loadedBy(hierarchy: readonly Sym[]): Sym[] {
+    const root = hierarchy[0];
+    const out = new Map<string, Sym>();
+    for (const owner of hierarchy) {
+      for (const load of owner.loads ?? []) {
+        if (out.has(load.property)) {
+          continue;
+        }
+        const names = load.kind === 'model' ? [load.cls] : [`MY_${load.cls}`, `CI_${load.cls}`, load.cls];
+        const cls = names.find((name) => this.lookup('class', name).length > 0);
+        out.set(load.property, {
+          kind: 'property', name: load.property, fqn: `${root.fqn}::${load.property}`, uri: owner.uri, container: root.fqn,
+          start: load.start, end: load.end, nameStart: load.start, nameEnd: load.end, modifiers: ['public'], magic: true,
+          type: cls ? `\\${this.lookup('class', cls)[0].fqn}` : undefined,
+        });
+      }
+    }
+    return [...out.values()];
+  }
+
+  /** A method declared by `as`, with the signature of the trait method it stands for. */
+  private aliased(owner: Sym, alias: Sym): Sym {
+    const wanted = alias.aliasOf!.method.toLowerCase();
+    const traits = alias.aliasOf!.trait ? [alias.aliasOf!.trait] : owner.traits ?? [];
+    const source = traits.flatMap((trait) => this.lookup('class', trait)[0]?.members ?? [])
+      .find((member) => member.kind === 'method' && !member.aliasOf && member.name.toLowerCase() === wanted);
+    if (!source) {
+      return alias;
+    }
+    // `as protected` replaces the visibility; `as final` adds to it.
+    const visibility = /^(public|protected|private)$/;
+    const replaces = alias.modifiers.some((modifier) => visibility.test(modifier));
+    const modifiers = [...alias.modifiers, ...source.modifiers.filter((modifier) => !alias.modifiers.includes(modifier) && !(replaces && visibility.test(modifier)))];
+    return { ...alias, params: source.params, type: source.type, summary: source.summary, deprecated: source.deprecated, modifiers };
+  }
+
+  member(fqn: string, kinds: Sym['kind'][], name: string): Sym | undefined {
+    const members = this.members(fqn);
+    // By lower-case name, built when a class is first asked: a generated class can have thousands of members.
+    let named = this.memberNames.get(members);
+    if (!named) {
+      named = new Map();
+      for (const sym of members) {
+        const key = sym.name.toLowerCase();
+        const list = named.get(key);
+        if (list) {
+          list.push(sym);
+        } else {
+          named.set(key, [sym]);
+        }
+      }
+      this.memberNames.set(members, named);
+    }
+    const wanted = kinds.includes('method') ? name.toLowerCase() : name;
+    return named.get(name.toLowerCase())?.find((sym) => kinds.includes(sym.kind) && (sym.kind === 'method' ? sym.name.toLowerCase() : sym.name) === wanted);
+  }
+
+  /** Whether every class, interface and trait the class inherits from is in the index, so its members are all known. */
+  complete(fqn: string): boolean {
+    return this.lineage(fqn)?.complete ?? false;
+  }
+
+  /** Whether the class inherits from an interface or from anything with an abstract method. */
+  demands(fqn: string): boolean {
+    return this.lineage(fqn)?.demands ?? false;
+  }
+
+  /** The class and everything it inherits from, nearest first. A cycle in broken code is visited once. The list is shared: do not change it. */
+  hierarchy(fqn: string): readonly Sym[] {
+    const root = this.lookup('class', fqn)[0];
+    const lineage = this.lineage(fqn);
+    if (!root || !lineage) {
+      return [];
+    }
+    if (!lineage.list) {
+      // Depth first, as inheritance is looked up: traits, then parents, then interfaces.
+      const list: Sym[] = [];
+      const seen = new Set<Sym>();
+      const pending = [root];
+      while (pending.length > 0) {
+        const cls = pending.pop()!;
+        if (!seen.has(cls)) {
+          seen.add(cls);
+          list.push(cls);
+          const parents = this.lineages.get(cls)?.parents ?? [];
+          for (let n = parents.length - 1; n >= 0; n--) {
+            pending.push(parents[n]);
+          }
+        }
+      }
+      lineage.list = list;
+    }
+    return lineage.list;
+  }
+
+  /**
+   * What a class inherits, worked out parents first and kept until any file
+   * changes. Nothing here recurses, and the full list is made only when it is
+   * asked for: a chain of classes can be as long as a generator cares to make it.
+   */
+  private lineage(fqn: string): Lineage | undefined {
+    const root = this.lookup('class', fqn)[0];
+    const pending = root ? [root] : [];
+    const started = new Set<Sym>();
+    while (pending.length > 0) {
+      const cls = pending[pending.length - 1];
+      if (this.lineages.has(cls)) {
+        pending.pop();
+        continue;
+      }
+      const names = [...(cls.traits ?? []), ...(cls.extends ?? []), ...(cls.implements ?? [])];
+      const parents = names.flatMap((name) => this.lookup('class', name)[0] ?? []);
+      // Parents first. One that is already under way is this class's own descendant, in code that cannot run.
+      const waiting = started.has(cls) ? [] : parents.filter((parent) => !this.lineages.has(parent) && !started.has(parent));
+      started.add(cls);
+      if (waiting.length > 0) {
+        pending.push(...waiting);
+        continue;
+      }
+      let complete = parents.length === names.length;
+      let demands = cls.kind === 'interface' || (cls.members ?? []).some((member) => member.modifiers.includes('abstract'));
+      for (const parent of parents) {
+        const above = this.lineages.get(parent);
+        complete &&= above?.complete ?? true;
+        demands ||= above?.demands ?? false;
+      }
+      this.lineages.set(cls, { parents, complete, demands });
+      pending.pop();
+    }
+    return root && this.lineages.get(root);
+  }
+
+  /**
+   * Declarations for workspace symbol search, members included. The query's
+   * letters need only appear in order, as the editor ranks what it is given:
+   * `GrSe` finds `GreeterService`. A query holding `\` or `::` is matched
+   * against the full name, so `User::sa` finds `App\User::save`. The name
+   * itself comes first, then names that start with the query, then those that
+   * hold it, then the rest.
+   */
+  search(query: string, limit: number, skip?: (uri: string) => boolean): Sym[] {
+    const needle = query.toLowerCase().replace(/\s+/g, '');
+    const full = /[\\:]/.test(needle);
+    const tiers: Sym[][] = [[], [], [], []];
+    const inOrder = (text: string): boolean => {
+      let at = 0;
+      for (let n = 0; n < text.length && at < needle.length; n++) {
+        at += text.charCodeAt(n) === needle.charCodeAt(at) ? 1 : 0;
+      }
+      return at === needle.length;
+    };
+    const visit = (syms: Sym[]): void => {
+      for (const sym of syms) {
+        const text = (full ? sym.fqn : sym.name).toLowerCase();
+        const tier = text === needle ? 0 : text.startsWith(needle) ? 1 : text.includes(needle) ? 2 : inOrder(text) ? 3 : -1;
+        if (tier >= 0 && tiers[tier].length < limit) {
+          tiers[tier].push(sym);
+        }
+        visit(sym.members ?? []);
+      }
+    };
+    for (const [uri, info] of this.files) {
+      if (!skip?.(uri)) {
+        visit(info.symbols);
+      }
+    }
+    return tiers.flat().slice(0, limit);
+  }
+}

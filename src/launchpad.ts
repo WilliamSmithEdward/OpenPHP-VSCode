@@ -1,0 +1,589 @@
+/**
+ * The OpenPHP side bar and the commands behind it. One table lists the
+ * actions; the tree draws it, and the same commands are in the Command Palette.
+ */
+import { execFile } from 'node:child_process';
+import * as vscode from 'vscode';
+import { classSource, composerKeys, composerScripts, installedPackage, namespaceFor, requireProblem, type ClassKind } from './core/psr4';
+import { lowestVersion } from './core/versions';
+import type { Workspace } from './workspace';
+
+interface Action {
+  label: string;
+  /** What the action does, in a sentence, for its tooltip. */
+  tip?: string;
+  icon: string;
+  command: string;
+  args?: unknown[];
+  /** Acts on the PHP file in the editor, which the row names. */
+  onFile?: boolean;
+}
+
+/**
+ * The launchpad's groups and their actions, in the order the tree shows them. A label and a tip are the English
+ * text, and are translated where they are shown, so code and tests can name an action by its label. No two actions
+ * share an icon, so each can be found again by it.
+ */
+export const GROUPS: { label: string; actions: Action[] }[] = [
+  {
+    label: 'Run',
+    actions: [
+      { label: 'Run Current File', tip: 'Runs the PHP file in the editor with openphp.php.executable, in the Terminal panel.', icon: 'play', command: 'openphp.runFile', onFile: true },
+      { label: 'Start Built-in Web Server', tip: "Serves the workspace folder with PHP's built-in web server, at openphp.server.address.", icon: 'globe', command: 'openphp.startServer' },
+    ],
+  },
+  {
+    label: 'Debug',
+    actions: [
+      { label: 'Debug Current File', tip: 'Runs the PHP file in the editor with Xdebug, stopping at breakpoints.', icon: 'debug-alt', command: 'openphp.debugFile', onFile: true },
+      { label: 'Debug Built-in Web Server', tip: "Starts PHP's built-in web server with Xdebug, so every request it answers stops at breakpoints.", icon: 'debug', command: 'openphp.debugServer' },
+      { label: 'Listen for Xdebug', tip: 'Waits for Xdebug to connect, from a web server, a container or a command line started elsewhere.', icon: 'radio-tower', command: 'openphp.listenForXdebug' },
+    ],
+  },
+  {
+    label: 'Profile',
+    actions: [
+      { label: 'Profile Current File', tip: "Runs the PHP file in the editor with Xdebug's profiler and shows where the time went.", icon: 'dashboard', command: 'openphp.profileFile', onFile: true },
+      { label: 'Open Xdebug Profile...', tip: 'Opens a cachegrind.out file Xdebug wrote, in the Profile view below.', icon: 'folder-opened', command: 'openphp.openProfile' },
+    ],
+  },
+  {
+    label: 'Test',
+    actions: [
+      { label: 'Run All Tests', tip: 'Runs every test the Testing view lists, PHPUnit and Pest tests among them.', icon: 'run-all', command: 'testing.runAll' },
+      { label: 'Open Test Explorer', tip: 'Shows the tests in the Testing view, to run, debug or cover them one by one.', icon: 'beaker', command: 'workbench.view.testing.focus' },
+    ],
+  },
+  {
+    label: 'Composer',
+    actions: [
+      { label: 'Install', tip: 'Runs composer install: the packages composer.lock names, at their locked versions.', icon: 'cloud-download', command: 'openphp.composer', args: ['install'] },
+      { label: 'Update', tip: 'Runs composer update: the newest versions composer.json allows, written to composer.lock.', icon: 'sync', command: 'openphp.composer', args: ['update'] },
+      { label: 'Dump Autoload', tip: "Runs composer dump-autoload, so Composer's autoloader finds classes added or moved.", icon: 'list-tree', command: 'openphp.composer', args: ['dump-autoload'] },
+      { label: 'Require Package...', tip: 'Asks for packages and adds them to composer.json with composer require.', icon: 'add', command: 'openphp.composer', args: ['require'] },
+      { label: 'Run Script...', tip: 'Runs one of the scripts composer.json declares.', icon: 'terminal', command: 'openphp.composer', args: ['run-script'] },
+    ],
+  },
+  {
+    label: 'Create',
+    actions: [
+      { label: 'New Class...', tip: "Creates a class file in the active file's folder, in the namespace composer.json gives it.", icon: 'symbol-class', command: 'openphp.newFile', args: [{ kind: 'class' }] },
+      { label: 'New Interface...', tip: "Creates an interface file in the active file's folder, in the namespace composer.json gives it.", icon: 'symbol-interface', command: 'openphp.newFile', args: [{ kind: 'interface' }] },
+      { label: 'New Trait...', tip: "Creates a trait file in the active file's folder, in the namespace composer.json gives it.", icon: 'symbol-structure', command: 'openphp.newFile', args: [{ kind: 'trait' }] },
+      { label: 'New Enum...', tip: "Creates an enum file in the active file's folder, in the namespace composer.json gives it.", icon: 'symbol-enum', command: 'openphp.newFile', args: [{ kind: 'enum' }] },
+    ],
+  },
+  {
+    label: 'Workspace',
+    actions: [
+      { label: 'Analyse Workspace', tip: "Runs the project's own PHPStan, Psalm and PHP_CodeSniffer, those it has, over the whole project and lists their problems.", icon: 'checklist', command: 'openphp.analyseWorkspace' },
+      { label: 'Reindex Workspace', tip: 'Reads every PHP file in the workspace again, for when the index has missed a change.', icon: 'refresh', command: 'openphp.reindex' },
+      { label: 'Open Settings', tip: "Shows OpenPHP's settings.", icon: 'gear', command: 'openphp.openSettings' },
+      { label: 'Show Log', tip: "Shows OpenPHP's log in the Output panel.", icon: 'output', command: 'openphp.showLog' },
+      { label: 'Get Started', tip: 'Opens the walkthrough: PHP, the PHP version, finding your way around, debugging, tests and the brace style.', icon: 'mortar-board', command: 'workbench.action.openWalkthrough', args: ['WilliamSmithE.openphp#openphp.start', false] },
+    ],
+  },
+];
+/** The Composer commands the quick pick offers, named in words. Made when asked for, so each label is in the editor's language. */
+const composerCommands = (): (vscode.QuickPickItem & { command: string })[] => [
+  ['install', vscode.l10n.t('Install')], ['update', vscode.l10n.t('Update')], ['dump-autoload', vscode.l10n.t('Dump Autoload')],
+  ['require', vscode.l10n.t('Require')], ['run-script', vscode.l10n.t('Run Script')], ['validate', vscode.l10n.t('Validate')],
+  ['outdated', vscode.l10n.t('Outdated')],
+].map(([command, label]) => ({ label, description: `composer ${command}`, command }));
+/** The kinds New PHP File creates, with the icon and words each has. */
+const classKinds = (): (vscode.QuickPickItem & { classKind: ClassKind })[] => [
+  { label: `$(symbol-class) ${vscode.l10n.t('Class')}`, classKind: 'class' },
+  { label: `$(symbol-interface) ${vscode.l10n.t('Interface')}`, classKind: 'interface' },
+  { label: `$(symbol-structure) ${vscode.l10n.t('Trait')}`, classKind: 'trait' },
+  { label: `$(symbol-enum) ${vscode.l10n.t('Enum')}`, classKind: 'enum' },
+];
+
+type Row = { group: (typeof GROUPS)[number] } | { action: Action } | { status: string; detail: string; icon: string; tooltip?: string; warn?: boolean; action?: Action };
+
+export interface NewFileRequest {
+  kind?: ClassKind;
+  name?: string;
+  folder?: vscode.Uri;
+}
+
+const setting = <T>(name: string, scope?: vscode.Uri): T => vscode.workspace.getConfiguration('openphp', scope).get<T>(name)!;
+
+/** The workspace folder an action applies to: the active file's, else the first. */
+export function activeFolder(): vscode.WorkspaceFolder | undefined {
+  const active = vscode.window.activeTextEditor?.document.uri;
+  return (active && vscode.workspace.getWorkspaceFolder(active)) ?? vscode.workspace.workspaceFolders?.[0];
+}
+
+async function exists(uri: vscode.Uri): Promise<boolean> {
+  return vscode.workspace.fs.stat(uri).then(() => true, () => false);
+}
+
+/** Runs a program in the Terminal panel as a task, so its output stays readable and it can be stopped or rerun. */
+function runTask(name: string, executable: string, args: string[], folder: vscode.WorkspaceFolder | undefined, cwd = folder?.uri): Thenable<vscode.TaskExecution> {
+  const task = new vscode.Task(
+    { type: 'openphp', task: name }, folder ?? vscode.TaskScope.Workspace, name, 'OpenPHP',
+    new vscode.ShellExecution(executable, args, { cwd: cwd?.fsPath }),
+  );
+  task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, clear: true };
+  return vscode.tasks.executeTask(task);
+}
+
+/** The installed PHP version, or undefined when the configured executable does not run. */
+function phpVersion(): Promise<string | undefined> {
+  if (!vscode.workspace.isTrusted) {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve) => {
+    execFile(setting<string>('php.executable'), ['--version'], { timeout: 5000 }, (error, stdout) => {
+      resolve(error ? undefined : /^PHP (\S+)/.exec(stdout)?.[1]);
+    });
+  });
+}
+
+/**
+ * Whether the PHP executable can be started at all. When the system finds no
+ * such program, says so with a way to the setting, rather than leaving a task
+ * to fail in the terminal with the shell's own message. Anything else, a
+ * wrapper that does not take `--version` among them, is left to the task.
+ */
+function phpFound(scope?: vscode.Uri): Promise<boolean> {
+  const executable = setting<string>('php.executable', scope);
+  return new Promise((resolve) => {
+    execFile(executable, ['--version'], { timeout: 5000 }, (error) => {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+        resolve(true);
+        return;
+      }
+      const open = vscode.l10n.t('Open Settings');
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t("PHP was not found at '{0}'. Set openphp.php.executable to the PHP to run, or to a command that runs PHP in a container.", executable), open,
+      ).then((chosen) => chosen === open && vscode.commands.executeCommand('workbench.action.openSettings', 'openphp.php.executable'));
+      resolve(false);
+    });
+  });
+}
+
+/** The file to run, debug or profile: the one the Explorer passes, else the active editor's when it holds PHP on disk. */
+export function phpFileOf(resource?: vscode.Uri): vscode.Uri | undefined {
+  const document = vscode.window.activeTextEditor?.document;
+  const uri = resource ?? (document?.languageId === 'php' ? document.uri : undefined);
+  return uri?.scheme === 'file' ? uri : undefined;
+}
+
+async function runFile(resource?: vscode.Uri): Promise<void> {
+  const uri = phpFileOf(resource);
+  if (!uri) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('Open a PHP file to run it.'));
+    return;
+  }
+  await vscode.workspace.textDocuments.find((document) => document.uri.toString() === uri.toString())?.save();
+  if (!(await phpFound(uri))) {
+    return;
+  }
+  // The task starts in the workspace folder, and the path is given from there. PHP on this machine reads it the same
+  // as a full path, and a PHP executable that is a wrapper around a container finds the file where the folder is mounted.
+  const folder = vscode.workspace.getWorkspaceFolder(uri);
+  const relative = vscode.workspace.asRelativePath(uri, false);
+  await runTask(vscode.l10n.t('Run {0}', relative), setting('php.executable', uri), [folder ? relative : uri.fsPath], folder);
+}
+
+async function startServer(): Promise<void> {
+  const folder = activeFolder();
+  if (!folder) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('Open a folder to serve it.'));
+    return;
+  }
+  if (!(await phpFound(folder.uri))) {
+    return;
+  }
+  const address = setting<string>('server.address', folder.uri);
+  await runTask(vscode.l10n.t('Serve {0}', folder.name), setting('php.executable', folder.uri), ['-S', address, '-t', await serverRoot(folder)], folder);
+  await offerBrowser(vscode.l10n.t("PHP's built-in web server is starting on {0}.", address), address);
+}
+
+/** The folder the built-in web server serves, relative to the workspace folder: the setting's, else `public` when there is one. */
+export async function serverRoot(folder: vscode.WorkspaceFolder): Promise<string> {
+  return setting<string>('server.documentRoot', folder.uri) || (await exists(vscode.Uri.joinPath(folder.uri, 'public')) ? 'public' : '.');
+}
+
+/** Says the server is starting, with a button that opens its address in the browser. */
+export async function offerBrowser(message: string, address: string): Promise<void> {
+  const open = vscode.l10n.t('Open in Browser');
+  if (await vscode.window.showInformationMessage(message, open) === open) {
+    await vscode.env.openExternal(vscode.Uri.parse(`http://${address}`));
+  }
+}
+
+/**
+ * Runs a Composer command in the folder of a composer.json: the one given, else the active folder's. `require`
+ * asks for the package, and `run-script` for the script when none is given.
+ */
+async function composer(subcommand?: string, script?: string, manifest?: vscode.Uri): Promise<void> {
+  const chosen = subcommand ?? (await vscode.window.showQuickPick(composerCommands(), {
+    title: vscode.l10n.t('Run Composer Command'), placeHolder: vscode.l10n.t('Composer command to run'),
+  }))?.command;
+  if (!chosen) {
+    return;
+  }
+  const folder = manifest ? vscode.workspace.getWorkspaceFolder(manifest) : activeFolder();
+  const json = manifest ?? (folder && vscode.Uri.joinPath(folder.uri, 'composer.json'));
+  // Without a composer.json Composer has nothing to work on, except `require`, which writes one.
+  if (chosen !== 'require' && !(json && await exists(json))) {
+    void vscode.window.showWarningMessage(folder ? vscode.l10n.t('There is no composer.json in {0}.', folder.name)
+      : vscode.l10n.t('Open a folder with a composer.json to run Composer in it.'));
+    return;
+  }
+  if (!folder && !manifest) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('Open a folder to run Composer in it.'));
+    return;
+  }
+  const args = [chosen];
+  if (chosen === 'require') {
+    // Composer takes several packages, each with an optional version, and flags such as --dev: each is a word of its own.
+    const name = await vscode.window.showInputBox({
+      title: vscode.l10n.t('Composer: Require Package'),
+      prompt: vscode.l10n.t('Packages to require, each as vendor/package or vendor/package:^1.0, and any flags such as --dev'),
+      placeHolder: 'vendor/package',
+      validateInput: (value) => requireProblem(value.trim().split(/\s+/).filter(Boolean)),
+    });
+    if (!name?.trim()) {
+      return;
+    }
+    args.push(...name.trim().split(/\s+/));
+  } else if (chosen === 'run-script') {
+    const names = json && await exists(json) ? composerScripts(new TextDecoder().decode(await vscode.workspace.fs.readFile(json))).map((found) => found.name) : [];
+    const name = script ?? (names.length > 0
+      ? await vscode.window.showQuickPick(names, { title: vscode.l10n.t('Composer: Run Script'), placeHolder: vscode.l10n.t('Script to run') })
+      : void vscode.window.showInformationMessage(vscode.l10n.t('composer.json declares no scripts.')));
+    if (!name) {
+      return;
+    }
+    args.push(name);
+  }
+  // A composer.json below the workspace folder is run where it is.
+  const cwd = json && vscode.Uri.joinPath(json, '..');
+  await runTask(`composer ${args.join(' ')}`, setting('composer.executable', folder?.uri), args, folder, cwd);
+}
+
+/** The PSR-4 namespace of a folder, from the nearest composer.json at or above it inside the workspace. */
+export async function namespaceOf(folder: vscode.Uri): Promise<string | undefined> {
+  const manifest = await composerOf(folder);
+  return manifest && namespaceFor(folder.path.slice(manifest.at.path.length), manifest.json);
+}
+
+/**
+ * The PHP version a folder's code is written for: the `openphp.php.version`
+ * setting, else composer.json's `config.platform.php`, else the lowest version
+ * its `require.php` allows.
+ */
+export async function phpVersionOf(folder: vscode.Uri): Promise<string | undefined> {
+  const set = vscode.workspace.getConfiguration('openphp.php', folder).get<string>('version', '');
+  if (/^\d+\.\d+$/.test(set)) {
+    return set;
+  }
+  const json = (await composerOf(folder))?.json as { config?: { platform?: { php?: unknown } }; require?: { php?: unknown } } | undefined;
+  const platform = json?.config?.platform?.php;
+  const required = json?.require?.php;
+  return typeof platform === 'string' ? lowestVersion(platform) : typeof required === 'string' ? lowestVersion(required) : undefined;
+}
+
+/** The nearest composer.json at or above a folder, inside its workspace folder, and where it is. */
+async function composerOf(folder: vscode.Uri): Promise<{ at: vscode.Uri; json: unknown } | undefined> {
+  const top = vscode.workspace.getWorkspaceFolder(folder)?.uri ?? folder;
+  for (let at = folder; ; at = vscode.Uri.joinPath(at, '..')) {
+    const manifest = vscode.Uri.joinPath(at, 'composer.json');
+    if (await exists(manifest)) {
+      try {
+        return { at, json: JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(manifest))) as unknown };
+      } catch {
+        return undefined;
+      }
+    }
+    if (at.path === top.path || at.path === vscode.Uri.joinPath(at, '..').path) {
+      return undefined;
+    }
+  }
+}
+
+/** Creates a class-like file. The Explorer passes a folder; the launchpad passes the kind; anything missing is asked for. */
+async function newFile(request?: vscode.Uri | NewFileRequest): Promise<vscode.Uri | undefined> {
+  const asked: NewFileRequest = request instanceof vscode.Uri ? { folder: request } : request ?? {};
+  const active = vscode.window.activeTextEditor?.document.uri;
+  const folder = asked.folder ?? (active?.scheme === 'file' ? vscode.Uri.joinPath(active, '..') : vscode.workspace.workspaceFolders?.[0]?.uri);
+  if (!folder) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('Open a folder to create a PHP file in it.'));
+    return undefined;
+  }
+  const kind = asked.kind ?? (await vscode.window.showQuickPick(classKinds(), {
+    title: vscode.l10n.t('New PHP Class, Interface, Trait or Enum'), placeHolder: vscode.l10n.t('What to create'),
+  }))?.classKind;
+  if (!kind) {
+    return undefined;
+  }
+  // Each kind has whole sentences of its own, since a translation may need the kind's word in another form.
+  const where = vscode.workspace.asRelativePath(folder);
+  const words = {
+    class: [vscode.l10n.t('New PHP Class'), vscode.l10n.t('Name of the new class in {0}', where)],
+    interface: [vscode.l10n.t('New PHP Interface'), vscode.l10n.t('Name of the new interface in {0}', where)],
+    trait: [vscode.l10n.t('New PHP Trait'), vscode.l10n.t('Name of the new trait in {0}', where)],
+    enum: [vscode.l10n.t('New PHP Enum'), vscode.l10n.t('Name of the new enum in {0}', where)],
+  }[kind];
+  // A name is checked as it is typed: what PHP accepts, and no file of that name already there.
+  const name = asked.name ?? await vscode.window.showInputBox({
+    title: words[0],
+    prompt: words[1],
+    placeHolder: { class: 'UserRepository', interface: 'Repository', trait: 'HasTimestamps', enum: 'Status' }[kind],
+    validateInput: async (value) => (!/^[A-Za-z_]\w*$/.test(value) ? vscode.l10n.t('Use letters, digits and underscores, not starting with a digit.')
+      : await exists(vscode.Uri.joinPath(folder, `${value}.php`)) ? vscode.l10n.t('{0}.php is already in this folder.', value) : undefined),
+  });
+  if (!name) {
+    return undefined;
+  }
+  const uri = vscode.Uri.joinPath(folder, `${name}.php`);
+  if (await exists(uri)) {
+    void vscode.window.showErrorMessage(vscode.l10n.t('{0} already exists.', vscode.workspace.asRelativePath(uri)));
+    return undefined;
+  }
+  const source = classSource(kind, name, await namespaceOf(folder));
+  await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(source));
+  const editor = await vscode.window.showTextDocument(uri);
+  // The caret goes on the opening brace's line, ready for the first member.
+  const brace = editor.document.positionAt(source.lastIndexOf('{') + 1);
+  editor.selection = new vscode.Selection(brace, brace);
+  return uri;
+}
+
+export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputChannel): vscode.Disposable[] {
+  /** The commands the manifest turns off in an untrusted workspace, which the tree shows greyed out. */
+  const needsTrust = new Set<string>(((vscode.extensions.getExtension('WilliamSmithE.openphp')?.packageJSON as
+    { contributes?: { commands?: { command: string; enablement?: string }[] } } | undefined)?.contributes?.commands ?? [])
+    .filter((command) => command.enablement?.includes('isWorkspaceTrusted')).map((command) => command.command));
+  const changed = new vscode.EventEmitter<void>();
+  let version: string | undefined;
+  const probe = (): void => void phpVersion().then((found) => {
+    version = found;
+    // The walkthrough's first step is done once PHP has answered.
+    void vscode.commands.executeCommand('setContext', 'openphp.phpFound', Boolean(found));
+    changed.fire();
+  });
+  probe();
+
+  const setExecutable: Action = { label: 'Set openphp.php.executable', icon: 'gear', command: 'workbench.action.openSettings', args: ['openphp.php.executable'] };
+  const manageTrust: Action = { label: 'Manage Workspace Trust', icon: 'shield', command: 'workbench.trust.manage' };
+  /** The PHP file the editor shows, which the current-file actions run. */
+  const currentFile = (): string | undefined => {
+    const uri = phpFileOf();
+    return uri && uri.path.slice(uri.path.lastIndexOf('/') + 1);
+  };
+  /** How much the index holds, in words: "1,204 symbols in 87 files". */
+  const indexed = (): string => {
+    const symbols = workspace.index.symbolCount;
+    const files = workspace.index.files.size;
+    return vscode.l10n.t('{0} in {1}',
+      symbols === 1 ? vscode.l10n.t('1 symbol') : vscode.l10n.t('{0} symbols', symbols.toLocaleString()),
+      files === 1 ? vscode.l10n.t('1 file') : vscode.l10n.t('{0} files', files.toLocaleString()));
+  };
+  const provider: vscode.TreeDataProvider<Row> = {
+    onDidChangeTreeData: changed.event,
+    getChildren(row) {
+      if (row) {
+        return 'group' in row ? row.group.actions.map((action) => ({ action })) : [];
+      }
+      // The status rows say what OpenPHP is working with. Only a row that needs something done acts when selected;
+      // reindexing is the view's title button and the Workspace group's, where it is asked for by name.
+      return [
+        {
+          status: vscode.l10n.t('Index'), detail: workspace.indexing ? vscode.l10n.t('indexing...') : indexed(),
+          icon: workspace.indexing ? 'sync~spin' : 'database',
+          tooltip: vscode.l10n.t('The classes, functions and constants OpenPHP knows of, from the workspace and PHP itself.'),
+        },
+        version
+          ? { status: 'PHP', detail: version, icon: 'pass', tooltip: `${setting<string>('php.executable')} --version` }
+          : vscode.workspace.isTrusted
+            ? { status: 'PHP', detail: vscode.l10n.t('not found'), warn: true, icon: 'warning', action: setExecutable,
+                tooltip: vscode.l10n.t("The PHP executable '{0}' did not run. Select to set openphp.php.executable.", setting<string>('php.executable')) }
+            : { status: 'PHP', detail: vscode.l10n.t('off in an untrusted workspace'), warn: true, icon: 'shield', action: manageTrust,
+                tooltip: vscode.l10n.t('PHP is not run until the workspace is trusted. Select to manage workspace trust.') },
+        ...GROUPS.map((group) => ({ group })),
+      ];
+    },
+    getTreeItem(row) {
+      if ('group' in row) {
+        const group = new vscode.TreeItem(vscode.l10n.t(row.group.label), vscode.TreeItemCollapsibleState.Expanded);
+        // With an id, a group stays as the user left it, open or closed, when the tree is drawn again.
+        group.id = `group:${row.group.label}`;
+        return group;
+      }
+      const action = row.action;
+      const item = new vscode.TreeItem('status' in row ? row.status : vscode.l10n.t(row.action.label));
+      // A label too wide for the side bar ends in an ellipsis, so the tooltip holds the whole of it, says what the
+      // row does, and says why a row that is turned off is.
+      if ('status' in row) {
+        item.description = row.detail;
+        item.iconPath = new vscode.ThemeIcon(row.icon, row.warn ? new vscode.ThemeColor('problemsWarningIcon.foreground') : undefined);
+        item.tooltip = [`${row.status}: ${row.detail}`, row.tooltip].filter(Boolean).join('\n');
+        item.accessibilityInformation = { label: `${row.status}: ${row.detail}` };
+      } else {
+        const label = item.label as string;
+        const locked = needsTrust.has(row.action.command) && !vscode.workspace.isTrusted;
+        item.iconPath = new vscode.ThemeIcon(row.action.icon);
+        // The current-file actions name the file they would act on, or say there is none.
+        const file = row.action.onFile ? currentFile() : undefined;
+        item.description = locked ? vscode.l10n.t('needs trust') : row.action.onFile ? file ?? vscode.l10n.t('no PHP file open') : undefined;
+        // The side bar may cut the description short, so the tooltip repeats it after the label.
+        item.tooltip = [item.description ? `${label} (${item.description as string})` : label, row.action.tip && vscode.l10n.t(row.action.tip),
+          locked ? vscode.l10n.t('Turned off until the workspace is trusted.') : ''].filter(Boolean).join('\n');
+      }
+      if (action) {
+        item.command = { command: action.command, title: vscode.l10n.t(action.label), arguments: action.args };
+      }
+      return item;
+    },
+  };
+
+  // Beside the language name in the status bar: the PHP version the open file is checked against, and the index.
+  const versionStatus = vscode.languages.createLanguageStatusItem('openphp.version', { language: 'php' });
+  versionStatus.name = vscode.l10n.t('PHP Version');
+  versionStatus.command = { title: vscode.l10n.t('Set'), command: 'workbench.action.openSettings', arguments: ['openphp.php.version'] };
+  const indexStatus = vscode.languages.createLanguageStatusItem('openphp.index', { language: 'php' });
+  indexStatus.name = vscode.l10n.t('OpenPHP Index');
+  indexStatus.command = { title: vscode.l10n.t('Reindex'), command: 'openphp.reindex' };
+  const showVersion = async (): Promise<void> => {
+    const uri = vscode.window.activeTextEditor?.document.uri;
+    const version = uri && vscode.workspace.getWorkspaceFolder(uri) ? await phpVersionOf(vscode.Uri.joinPath(uri, '..')) : undefined;
+    versionStatus.text = version ? `PHP ${version}` : vscode.l10n.t('PHP version not set');
+    const fromSetting = uri && /^\d+\.\d+$/.test(vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', ''));
+    versionStatus.detail = !version ? vscode.l10n.t('From openphp.php.version or composer.json')
+      : vscode.l10n.t('From {0}; syntax a later PHP added is reported', fromSetting ? 'openphp.php.version' : 'composer.json');
+  };
+  const showIndex = (): void => {
+    indexStatus.busy = workspace.indexing;
+    indexStatus.text = workspace.indexing ? vscode.l10n.t('Indexing') : indexed();
+    indexStatus.detail = undefined;
+  };
+  void showVersion();
+  showIndex();
+
+  // Above each script in composer.json, a lens that runs it. Composer is not run in an untrusted workspace, so there
+  // the lens is left out until trust is granted, rather than shown doing nothing.
+  const scriptLenses: vscode.CodeLensProvider = {
+    onDidChangeCodeLenses: vscode.workspace.onDidGrantWorkspaceTrust,
+    provideCodeLenses: (document) => (!vscode.workspace.isTrusted ? [] : composerScripts(document.getText())).map((script) => new vscode.CodeLens(
+      new vscode.Range(document.positionAt(script.start), document.positionAt(script.end)),
+      { title: `$(play) ${vscode.l10n.t('Run script')}`, tooltip: `composer run-script ${script.name}`, command: 'openphp.composer', arguments: ['run-script', script.name, document.uri] },
+    )),
+  };
+
+  /** What Composer installed for a composer.json, read from vendor/composer/installed.json; nothing without an install. */
+  const installedFor = async (document: vscode.TextDocument): Promise<{ composerDir: vscode.Uri; installed: unknown } | undefined> => {
+    let vendor = 'vendor';
+    try {
+      const set = (JSON.parse(document.getText()) as { config?: { 'vendor-dir'?: unknown } }).config?.['vendor-dir'];
+      vendor = typeof set === 'string' && set !== '' ? set : vendor;
+    } catch {
+      // An unfinished composer.json still names its packages; the vendor folder is then the usual one.
+    }
+    const composerDir = vscode.Uri.joinPath(document.uri, '..', vendor, 'composer');
+    try {
+      return { composerDir, installed: JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(composerDir, 'installed.json')))) };
+    } catch {
+      return undefined;
+    }
+  };
+  /** The packages composer.json requires by name, `vendor/package`, which leaves out `php` and `ext-*`. */
+  const requiredPackages = (text: string): ReturnType<typeof composerKeys> =>
+    composerKeys(text, ['require', 'require-dev']).filter((found) => found.name.includes('/'));
+
+  // After each package composer.json requires, the version Composer installed of it, or that none is. An install or update
+  // rewrites installed.json, and the hints follow.
+  const installs = vscode.workspace.createFileSystemWatcher('**/composer/installed.json');
+  const reinstalled = new vscode.EventEmitter<void>();
+  [installs.onDidCreate, installs.onDidChange, installs.onDidDelete].forEach((event) => event(() => reinstalled.fire()));
+  const versionHints: vscode.InlayHintsProvider = {
+    onDidChangeInlayHints: reinstalled.event,
+    provideInlayHints: async (document) => {
+      const text = document.getText();
+      const install = await installedFor(document);
+      if (!install) {
+        return [];
+      }
+      return requiredPackages(text).flatMap((key) => {
+        // The hint goes after the constraint, `"^3.0"`, that follows the name.
+        const value = /^\s*:\s*"(?:[^"\\]|\\.)*"/.exec(text.slice(key.end, key.end + 200));
+        if (!value) {
+          return [];
+        }
+        const found = installedPackage(install.installed, key.name);
+        const hint = new vscode.InlayHint(document.positionAt(key.end + value[0].length),
+          found ? vscode.l10n.t('installed {0}', found.version) : vscode.l10n.t('not installed'), vscode.InlayHintKind.Type);
+        hint.paddingLeft = true;
+        return [hint];
+      });
+    },
+  };
+
+  // Over a required package in composer.json, what Composer installed of it. Without an install, nothing is said.
+  const packageHover: vscode.HoverProvider = {
+    provideHover: async (document, position) => {
+      const offset = document.offsetAt(position);
+      const key = requiredPackages(document.getText()).find((found) => found.start <= offset && offset < found.end);
+      const install = key && await installedFor(document);
+      if (!key || !install) {
+        return undefined;
+      }
+      const { composerDir, installed } = install;
+      const found = installedPackage(installed, key.name);
+      const markdown = new vscode.MarkdownString(`**${key.name}**`);
+      markdown.isTrusted = { enabledCommands: ['openphp.composer', 'revealInExplorer'] };
+      if (!found) {
+        markdown.appendMarkdown(` ${vscode.l10n.t('is not installed.')} [${vscode.l10n.t('Run Composer Install')}](command:openphp.composer?${encodeURIComponent(JSON.stringify(['install', undefined, document.uri]))})`);
+      } else {
+        markdown.appendMarkdown(` ${vscode.l10n.t('{0} is installed.', found.version)}`);
+        if (found.description) {
+          markdown.appendMarkdown('\n\n').appendText(found.description);
+        }
+        const links = [
+          found.homepage && `[${vscode.l10n.t('Home page')}](${found.homepage})`,
+          found.source && found.source !== found.homepage && `[${vscode.l10n.t('Source')}](${found.source})`,
+          found.installPath && `[${vscode.l10n.t('Show in Explorer')}](command:revealInExplorer?${encodeURIComponent(JSON.stringify([vscode.Uri.joinPath(composerDir, found.installPath)]))})`,
+        ].filter(Boolean);
+        if (links.length > 0) {
+          markdown.appendMarkdown(`\n\n${links.join(' | ')}`);
+        }
+      }
+      return new vscode.Hover(markdown, new vscode.Range(document.positionAt(key.start), document.positionAt(key.end)));
+    },
+  };
+
+  return [
+    changed,
+    versionStatus,
+    indexStatus,
+    vscode.languages.registerCodeLensProvider({ language: 'json', pattern: '**/composer.json' }, scriptLenses),
+    vscode.languages.registerHoverProvider({ language: 'json', pattern: '**/composer.json' }, packageHover),
+    installs,
+    reinstalled,
+    vscode.languages.registerInlayHintsProvider({ language: 'json', pattern: '**/composer.json' }, versionHints),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      void showVersion();
+      // The current-file actions name the file the editor now shows.
+      changed.fire();
+    }),
+    vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('openphp.php.version') && void showVersion()),
+    vscode.workspace.onDidSaveTextDocument((document) => document.uri.path.endsWith('/composer.json') && void showVersion()),
+    workspace.onDidChange(() => {
+      showIndex();
+      changed.fire();
+    }),
+    vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('openphp.php.executable') && probe()),
+    vscode.workspace.onDidGrantWorkspaceTrust(probe),
+    vscode.window.registerTreeDataProvider('openphp.launchpad', provider),
+    vscode.commands.registerCommand('openphp.runFile', runFile),
+    vscode.commands.registerCommand('openphp.startServer', startServer),
+    vscode.commands.registerCommand('openphp.composer', composer),
+    vscode.commands.registerCommand('openphp.newFile', newFile),
+    vscode.commands.registerCommand('openphp.reindex', () => vscode.window.withProgress({ location: { viewId: 'openphp.launchpad' } }, () => workspace.scan())),
+    vscode.commands.registerCommand('openphp.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:WilliamSmithE.openphp')),
+    vscode.commands.registerCommand('openphp.showLog', () => log.show()),
+  ];
+}

@@ -1,0 +1,295 @@
+/**
+ * Keeps the index in step with the workspace: a scan at start, a watcher for
+ * files changing on disk, and the open documents, whose unsaved text wins.
+ */
+import { readFile } from 'node:fs/promises';
+import * as vscode from 'vscode';
+import { globToRegExp, matchesAny } from './core/glob';
+import { Index } from './core/index';
+import { openDoc, Service, type Doc, type Span } from './core/service';
+import { mayMention, wordFilter } from './core/words';
+import { archives, PHAR, pharUri } from './phar';
+
+const BATCH = 24;
+const decoder = new TextDecoder();
+const lineStarts = new WeakMap<Doc, number[]>();
+
+/** A span of a parsed file as an editor range. The file need not be open. */
+export function rangeOf(doc: Doc, span: Span): vscode.Range {
+  let starts = lineStarts.get(doc);
+  if (!starts) {
+    starts = [0];
+    for (let i = doc.src.indexOf('\n'); i >= 0; i = doc.src.indexOf('\n', i + 1)) {
+      starts.push(i + 1);
+    }
+    lineStarts.set(doc, starts);
+  }
+  const position = (offset: number): vscode.Position => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return new vscode.Position(low, offset - starts[low]);
+  };
+  return new vscode.Range(position(span.start), position(span.end));
+}
+
+export class Workspace implements vscode.Disposable {
+  readonly index = new Index();
+  readonly service = new Service(this.index);
+  /** Settles when the first scan has finished. */
+  ready: Promise<void> = Promise.resolve();
+  indexing = false;
+  /** Whether a scan has finished, so the index holds every file. */
+  indexed = false;
+  private readonly open = new Map<string, { version: number; doc: Doc }>();
+  /** Open documents edited since they were last parsed. */
+  private readonly stale = new Set<vscode.TextDocument>();
+  private readonly stubs = new Set<string>();
+  /** A word filter for each file indexed from disk; an open document is searched by its text. */
+  private readonly words = new Map<string, Uint32Array>();
+  /** How many times each file was read or forgotten: a read lands only if nothing came after it. */
+  private readonly reads = new Map<string, number>();
+  private readonly excludes = new Map<string, RegExp[]>();
+  private readonly changed = new vscode.EventEmitter<void>();
+  readonly onDidChange = this.changed.event;
+  private readonly disposables: vscode.Disposable[] = [this.changed];
+
+  constructor(private readonly stubsFolder: vscode.Uri, private readonly log: vscode.LogOutputChannel) {
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.php');
+    const fromDisk = (uri: vscode.Uri): void => {
+      // An open document is indexed from its text, which may be ahead of the disk.
+      if (!this.open.has(uri.toString()) && this.indexable(uri) && !this.excluded(uri)) {
+        void this.indexFile(uri, this.maxFileSize(uri)).then(() => this.changed.fire());
+      }
+    };
+    const pharWatcher = vscode.workspace.createFileSystemWatcher('**/*.phar');
+    const archiveChanged = (archive: vscode.Uri): void => {
+      if (!this.excluded(archive)) {
+        void this.indexArchive(archive, this.maxFileSize(archive)).catch(() => undefined).then(() => this.changed.fire());
+      }
+    };
+    this.disposables.push(
+      pharWatcher,
+      pharWatcher.onDidCreate(archiveChanged),
+      pharWatcher.onDidChange(archiveChanged),
+      pharWatcher.onDidDelete(archiveChanged),
+      watcher,
+      watcher.onDidCreate(fromDisk),
+      watcher.onDidChange(fromDisk),
+      watcher.onDidDelete((uri) => {
+        this.forget(uri.toString());
+        this.changed.fire();
+      }),
+      vscode.workspace.onDidChangeTextDocument((event) => {
+        if (event.document.languageId === 'php' || event.document.languageId === 'blade') {
+          this.stale.add(event.document);
+        }
+      }),
+      vscode.workspace.onDidCloseTextDocument((document) => {
+        this.stale.delete(document);
+        // Unsaved edits are gone with the editor, so the index goes back to what is on disk.
+        if (this.open.delete(document.uri.toString())) {
+          fromDisk(document.uri);
+        }
+      }),
+    );
+  }
+
+  dispose(): void {
+    vscode.Disposable.from(...this.disposables).dispose();
+  }
+
+  isStub(uri: string): boolean {
+    return this.stubs.has(uri);
+  }
+
+  /** Whether a file is one nobody edits here: a stub, or a file inside a PHAR. It gets no problems and is not renamed. */
+  isFixed(uri: string): boolean {
+    return this.stubs.has(uri) || uri.startsWith(`${PHAR}:`);
+  }
+
+  /**
+   * Whether a document's declarations belong in the index. The editor also
+   * opens copies of files under other schemes, such as the left side of a
+   * diff; indexing those would declare every symbol in them twice.
+   */
+  private indexable(uri: vscode.Uri): boolean {
+    return uri.scheme === 'file' || uri.scheme === 'untitled' || uri.scheme === PHAR || vscode.workspace.workspaceFolders?.some((folder) => folder.uri.scheme === uri.scheme) === true;
+  }
+
+  private maxFileSize(scope?: vscode.Uri): number {
+    return vscode.workspace.getConfiguration('openphp.index', scope).get<number>('maxFileSize', 1_000_000);
+  }
+
+  /** Whether the `openphp.index.exclude` setting leaves a workspace file out. */
+  private excluded(uri: vscode.Uri): boolean {
+    const globs = vscode.workspace.getConfiguration('openphp.index', uri).get<string[]>('exclude', []);
+    const key = globs.join('\n');
+    let compiled = this.excludes.get(key);
+    if (!compiled) {
+      this.excludes.set(key, compiled = globs.map(globToRegExp));
+    }
+    return matchesAny(vscode.workspace.asRelativePath(uri, false), compiled);
+  }
+
+  /** Reparses every open document edited since the last answer, so the index never lags behind an editor. */
+  flush(): void {
+    const changed = [...this.stale];
+    this.stale.clear();
+    for (const document of changed) {
+      if (!document.isClosed) {
+        this.doc(document);
+      }
+    }
+  }
+
+  /** The current parse of an open document. The index is updated before this returns, so every answer sees the latest text of every open file. */
+  doc(document: vscode.TextDocument): Doc {
+    this.stale.delete(document);
+    this.flush();
+    const key = document.uri.toString();
+    const cached = this.open.get(key);
+    if (cached?.version === document.version) {
+      return cached.doc;
+    }
+    const doc = openDoc(key, document.getText());
+    this.open.set(key, { version: document.version, doc });
+    if (this.indexable(document.uri)) {
+      this.index.set(doc.info);
+    }
+    return doc;
+  }
+
+  /** A local file is read directly; the editor's file system API costs a round trip per file. */
+  private bytes(uri: vscode.Uri): Promise<Uint8Array> | Thenable<Uint8Array> {
+    return uri.scheme === 'file' ? readFile(uri.fsPath) : uri.scheme === PHAR ? archives.read(uri) : vscode.workspace.fs.readFile(uri);
+  }
+
+  /** The PHP files inside an archive, in place of what was indexed of it before. */
+  private async indexArchive(archive: vscode.Uri, maxSize: number): Promise<void> {
+    archives.forget(archive);
+    const prefix = pharUri(archive, '').toString();
+    for (const key of [...this.index.files.keys()]) {
+      if (key.startsWith(prefix) && !this.open.has(key)) {
+        this.forget(key);
+      }
+    }
+    const files = (await archives.list(archive)).filter(({ entry }) => entry.name.toLowerCase().endsWith('.php') && entry.size <= maxSize);
+    for (let i = 0; i < files.length; i += BATCH) {
+      await Promise.all(files.slice(i, i + BATCH).map(({ uri }) => (this.open.has(uri.toString()) ? undefined : this.indexFile(uri))));
+    }
+  }
+
+  /** A parse of any indexed file, for answers that point into files that are not open. */
+  async docAt(uri: string): Promise<Doc | undefined> {
+    const document = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uri);
+    if (document) {
+      return this.doc(document);
+    }
+    try {
+      return openDoc(uri, decoder.decode(await this.bytes(vscode.Uri.parse(uri))));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Calls `visit` with a parse of every indexed file that mentions one of the
+   * names. A file on disk is read only when its word filter lets a name
+   * through, and parsed only when its text really holds one.
+   */
+  async eachMentioning(names: string[], token: vscode.CancellationToken | undefined, visit: (doc: Doc) => void): Promise<void> {
+    this.flush();
+    const wanted = names.map((name) => name.toLowerCase());
+    const open = new Map(vscode.workspace.textDocuments.map((document) => [document.uri.toString(), document]));
+    const uris = [...this.index.files.keys()].filter((uri) => {
+      const filter = this.words.get(uri);
+      return open.has(uri) || !filter || wanted.some((name) => mayMention(filter, name));
+    });
+    for (let i = 0; i < uris.length && !token?.isCancellationRequested; i += BATCH) {
+      await Promise.all(uris.slice(i, i + BATCH).map(async (uri) => {
+        const document = open.get(uri);
+        try {
+          const src = document ? document.getText() : decoder.decode(await this.bytes(vscode.Uri.parse(uri)));
+          const lower = src.toLowerCase();
+          if (wanted.some((name) => lower.includes(name))) {
+            visit(document && !document.isClosed ? this.doc(document) : openDoc(uri, src));
+          }
+        } catch (error) {
+          this.log.debug(`Not searched: ${uri}: ${String(error)}`);
+        }
+      }));
+    }
+  }
+
+  private forget(key: string): void {
+    this.reads.set(key, (this.reads.get(key) ?? 0) + 1);
+    this.index.delete(key);
+    this.words.delete(key);
+  }
+
+  private async indexFile(uri: vscode.Uri, maxSize = Infinity): Promise<void> {
+    const key = uri.toString();
+    // A read still going when the file is deleted, or read again, must not land after it.
+    const read = (this.reads.get(key) ?? 0) + 1;
+    this.reads.set(key, read);
+    try {
+      const bytes = await this.bytes(uri);
+      if (this.reads.get(key) !== read) {
+        return;
+      }
+      if (bytes.length > maxSize) {
+        this.forget(key);
+        return;
+      }
+      const src = decoder.decode(bytes);
+      this.index.set(openDoc(key, src).info);
+      this.words.set(key, wordFilter(src));
+    } catch (error) {
+      if (this.reads.get(key) === read) {
+        this.forget(key);
+      }
+      this.log.debug(`Not indexed: ${key}: ${String(error)}`);
+    }
+  }
+
+  /** Indexes the stubs and every PHP file in the workspace, replacing what was indexed before. */
+  scan(): Promise<void> {
+    this.ready = this.ready.then(async () => {
+      const started = Date.now();
+      this.indexing = true;
+      this.changed.fire();
+      for (const key of [...this.index.files.keys()]) {
+        if (!this.open.has(key)) {
+          this.forget(key);
+        }
+      }
+      const config = vscode.workspace.getConfiguration('openphp.index');
+      const exclude = config.get<string[]>('exclude', []);
+      const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
+      stubs.forEach((uri) => this.stubs.add(uri.toString()));
+      const files = await vscode.workspace.findFiles('**/*.php', exclude.length > 0 ? `{${exclude.join(',')}}` : null);
+      const pending = [...stubs, ...files.filter((uri) => !this.open.has(uri.toString()))];
+      const maxSize = this.maxFileSize();
+      for (let i = 0; i < pending.length; i += BATCH) {
+        await Promise.all(pending.slice(i, i + BATCH).map((uri) => this.indexFile(uri, maxSize)));
+      }
+      // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
+      for (const archive of await vscode.workspace.findFiles('**/*.phar', exclude.length > 0 ? `{${exclude.join(',')}}` : null)) {
+        await this.indexArchive(archive, maxSize);
+      }
+      this.indexing = false;
+      this.indexed = true;
+      this.log.info(`Indexed ${this.index.files.size} files, ${this.index.symbolCount} symbols, in ${Date.now() - started} ms.`);
+      this.changed.fire();
+    });
+    return this.ready;
+  }
+}

@@ -1,0 +1,38 @@
+version: 1
+creator: xdebug 3.5.3 (PHP 8.5.13)
+cmd: /app/public/debug.php
+part: 1
+positions: line
+
+events: Time_(10ns) Memory_(bytes)
+
+fl=(2) /app/public/debug.php
+fn=(1) total
+4 1202 0
+
+fl=(1) php:internal
+fn=(2) php::Exception->__construct
+15 151 0
+
+fl=(1)
+fn=(3) php::Exception->getMessage
+17 57 0
+
+fl=(2)
+fn=(4) {main}
+1 5218 424
+cfl=(2)
+cfn=(1)
+calls=1 0 0
+13 1202 0
+cfl=(1)
+cfn=(2)
+calls=1 0 0
+15 151 0
+cfl=(1)
+cfn=(3)
+calls=1 0 0
+17 57 0
+
+summary: 52809 502240
+

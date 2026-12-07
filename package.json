@@ -1,0 +1,1279 @@
+{
+  "name": "openphp",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "publisher": "WilliamSmithE",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WilliamSmithEdward/OpenPHP-VSCode"
+  },
+  "bugs": {
+    "url": "https://github.com/WilliamSmithEdward/OpenPHP-VSCode/issues"
+  },
+  "homepage": "https://github.com/WilliamSmithEdward/OpenPHP-VSCode#readme",
+  "private": true,
+  "icon": "assets/openphp.png",
+  "galleryBanner": {
+    "color": "#4F5B93",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters",
+    "Debuggers",
+    "Testing"
+  ],
+  "keywords": [
+    "php",
+    "xdebug",
+    "intellisense",
+    "composer",
+    "refactor",
+    "phpunit",
+    "pest",
+    "laravel",
+    "blade",
+    "profiler"
+  ],
+  "main": "./out/extension.js",
+  "l10n": "./l10n",
+  "activationEvents": [
+    "onLanguage:php",
+    "onLanguage:blade",
+    "workspaceContains:composer.json",
+    "onDebugResolve:openphp",
+    "onFileSystem:phar"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Language features work in an untrusted workspace. Running, debugging and testing PHP and running Composer are turned off there.",
+      "restrictedConfigurations": [
+        "openphp.php.executable",
+        "openphp.composer.executable",
+        "openphp.phpunit.command",
+        "openphp.pest.command",
+        "openphp.phpstan.command",
+        "openphp.phpCsFixer.command",
+        "openphp.psalm.command",
+        "openphp.phpcs.command",
+        "openphp.phpcbf.command"
+      ]
+    }
+  },
+  "contributes": {
+    "configurationDefaults": {
+      "php.suggest.basic": false,
+      "php.validate.enable": false,
+      "[blade]": {
+        "editor.autoClosingBrackets": "always"
+      }
+    },
+    "languages": [
+      {
+        "id": "blade",
+        "aliases": [
+          "Blade",
+          "blade"
+        ],
+        "extensions": [
+          ".blade.php"
+        ],
+        "configuration": "./assets/blade/language-configuration.json"
+      },
+      {
+        "id": "openphp-code"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "openphp-code",
+        "scopeName": "source.php.openphp-code",
+        "path": "./assets/php-code/php-code.tmLanguage.json"
+      },
+      {
+        "language": "blade",
+        "scopeName": "text.html.php.blade",
+        "path": "./assets/blade/blade.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.php": "php",
+          "meta.embedded.line.php": "php",
+          "meta.embedded.block.php": "php",
+          "text.html.basic": "html",
+          "source.css": "css",
+          "source.js": "javascript"
+        }
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "openphp",
+          "title": "%viewsContainers.activitybar.openphp.title%",
+          "icon": "assets/openphp-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "openphp": [
+        {
+          "id": "openphp.launchpad",
+          "name": "%views.openphp.launchpad.name%",
+          "icon": "assets/openphp-activity.svg"
+        },
+        {
+          "id": "openphp.profile",
+          "name": "%views.openphp.profile.name%",
+          "icon": "assets/openphp-activity.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "openphp.profile",
+        "contents": "%viewsWelcome.profile.contents%"
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "openphp.start",
+        "title": "%walkthroughs.start.title%",
+        "description": "%walkthroughs.start.description%",
+        "steps": [
+          {
+            "id": "php",
+            "title": "%walkthroughs.start.steps.php.title%",
+            "description": "%walkthroughs.start.steps.php.description%",
+            "media": {
+              "markdown": "assets/walkthrough/php.md"
+            },
+            "completionEvents": [
+              "onContext:openphp.phpFound",
+              "onSettingChanged:openphp.php.executable"
+            ]
+          },
+          {
+            "id": "version",
+            "title": "%walkthroughs.start.steps.version.title%",
+            "description": "%walkthroughs.start.steps.version.description%",
+            "media": {
+              "markdown": "assets/walkthrough/version.md"
+            },
+            "completionEvents": [
+              "onSettingChanged:openphp.php.version"
+            ]
+          },
+          {
+            "id": "navigate",
+            "title": "%walkthroughs.start.steps.navigate.title%",
+            "description": "%walkthroughs.start.steps.navigate.description%",
+            "media": {
+              "markdown": "assets/walkthrough/navigate.md"
+            },
+            "completionEvents": [
+              "onCommand:workbench.action.showAllSymbols"
+            ]
+          },
+          {
+            "id": "debug",
+            "title": "%walkthroughs.start.steps.debug.title%",
+            "description": "%walkthroughs.start.steps.debug.description%",
+            "media": {
+              "markdown": "assets/walkthrough/debug.md"
+            },
+            "completionEvents": [
+              "onCommand:openphp.debugFile",
+              "onCommand:openphp.debugServer",
+              "onCommand:openphp.listenForXdebug"
+            ]
+          },
+          {
+            "id": "test",
+            "title": "%walkthroughs.start.steps.test.title%",
+            "description": "%walkthroughs.start.steps.test.description%",
+            "media": {
+              "markdown": "assets/walkthrough/test.md"
+            },
+            "completionEvents": [
+              "onView:workbench.view.testing"
+            ]
+          },
+          {
+            "id": "format",
+            "title": "%walkthroughs.start.steps.format.title%",
+            "description": "%walkthroughs.start.steps.format.description%",
+            "media": {
+              "markdown": "assets/walkthrough/format.md"
+            },
+            "completionEvents": [
+              "onSettingChanged:openphp.format.braces",
+              "onSettingChanged:openphp.format.preset"
+            ]
+          }
+        ]
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "openphp",
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "%taskDefinitions.openphp.task.description%"
+          }
+        }
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "php"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "openphp",
+        "label": "%debuggers.openphp.label%",
+        "languages": [
+          "php"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "%debuggers.openphp.configurationAttributes.launch.program.description%"
+              },
+              "serve": {
+                "type": "string",
+                "default": "localhost:8000",
+                "description": "%debuggers.openphp.configurationAttributes.launch.serve.description%"
+              },
+              "documentRoot": {
+                "type": "string",
+                "description": "%debuggers.openphp.configurationAttributes.launch.documentRoot.description%"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "%debuggers.openphp.configurationAttributes.launch.args.description%"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "%debuggers.openphp.configurationAttributes.launch.cwd.description%"
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {},
+                "description": "%debuggers.openphp.configurationAttributes.launch.env.description%"
+              },
+              "runtimeExecutable": {
+                "type": "string",
+                "description": "%debuggers.openphp.configurationAttributes.launch.runtimeExecutable.description%"
+              },
+              "runtimeArgs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "%debuggers.openphp.configurationAttributes.launch.runtimeArgs.description%"
+              },
+              "port": {
+                "type": "number",
+                "default": 9003,
+                "description": "%debuggers.openphp.configurationAttributes.launch.port.description%"
+              },
+              "hostname": {
+                "type": "string",
+                "default": "127.0.0.1",
+                "description": "%debuggers.openphp.configurationAttributes.launch.hostname.description%"
+              },
+              "proxy": {
+                "type": "object",
+                "description": "%debuggers.openphp.configurationAttributes.launch.proxy.description%",
+                "properties": {
+                  "host": {
+                    "type": "string",
+                    "default": "127.0.0.1",
+                    "description": "%debuggers.openphp.configurationAttributes.launch.proxy.host.description%"
+                  },
+                  "port": {
+                    "type": "number",
+                    "default": 9001,
+                    "description": "%debuggers.openphp.configurationAttributes.launch.proxy.port.description%"
+                  },
+                  "key": {
+                    "type": "string",
+                    "pattern": "^\\S*$",
+                    "description": "%debuggers.openphp.configurationAttributes.launch.proxy.key.description%"
+                  }
+                }
+              },
+              "pathMappings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {},
+                "description": "%debuggers.openphp.configurationAttributes.launch.pathMappings.description%"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "%debuggers.openphp.configurationAttributes.launch.stopOnEntry.description%"
+              },
+              "skipFiles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "%debuggers.openphp.configurationAttributes.launch.skipFiles.description%"
+              },
+              "ignoreExceptions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "%debuggers.openphp.configurationAttributes.launch.ignoreExceptions.description%"
+              },
+              "xdebugSettings": {
+                "type": "object",
+                "description": "%debuggers.openphp.configurationAttributes.launch.xdebugSettings.description%",
+                "properties": {
+                  "max_children": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 100,
+                    "description": "%debuggers.openphp.configurationAttributes.launch.xdebugSettings.max_children.description%"
+                  },
+                  "max_data": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 2048,
+                    "description": "%debuggers.openphp.configurationAttributes.launch.xdebugSettings.max_data.description%"
+                  },
+                  "max_depth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1,
+                    "description": "%debuggers.openphp.configurationAttributes.launch.xdebugSettings.max_depth.description%"
+                  },
+                  "show_hidden": {
+                    "type": "integer",
+                    "enum": [
+                      0,
+                      1
+                    ],
+                    "default": 0,
+                    "description": "%debuggers.openphp.configurationAttributes.launch.xdebugSettings.show_hidden.description%"
+                  }
+                },
+                "additionalProperties": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                }
+              },
+              "profile": {
+                "type": "boolean",
+                "default": false,
+                "description": "%debuggers.openphp.configurationAttributes.launch.profile.description%"
+              },
+              "profileOutput": {
+                "type": "string",
+                "description": "%debuggers.openphp.configurationAttributes.launch.profileOutput.description%"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "openphp",
+            "request": "launch",
+            "name": "Debug Current File",
+            "program": "${file}"
+          },
+          {
+            "type": "openphp",
+            "request": "launch",
+            "name": "Listen for Xdebug"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "%debuggers.openphp.configurationSnippets.0.label%",
+            "description": "%debuggers.openphp.configurationSnippets.0.description%",
+            "body": {
+              "type": "openphp",
+              "request": "launch",
+              "name": "Debug Current File",
+              "program": "^\"\\${file}\""
+            }
+          },
+          {
+            "label": "%debuggers.openphp.configurationSnippets.1.label%",
+            "description": "%debuggers.openphp.configurationSnippets.1.description%",
+            "body": {
+              "type": "openphp",
+              "request": "launch",
+              "name": "Listen for Xdebug",
+              "pathMappings": {
+                "/var/www/html": "^\"\\${workspaceFolder}\""
+              }
+            }
+          },
+          {
+            "label": "%debuggers.openphp.configurationSnippets.2.label%",
+            "description": "%debuggers.openphp.configurationSnippets.2.description%",
+            "body": {
+              "type": "openphp",
+              "request": "launch",
+              "name": "Debug Built-in Web Server",
+              "serve": "localhost:8000"
+            }
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "openphp.analyseWorkspace",
+        "title": "%commands.analyseWorkspace.title%",
+        "category": "OpenPHP",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.runFile",
+        "title": "%commands.runFile.title%",
+        "category": "OpenPHP",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.debugFile",
+        "title": "%commands.debugFile.title%",
+        "category": "OpenPHP",
+        "icon": "$(debug-alt)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.listenForXdebug",
+        "title": "%commands.listenForXdebug.title%",
+        "category": "OpenPHP",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.debugServer",
+        "title": "%commands.debugServer.title%",
+        "category": "OpenPHP",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.startServer",
+        "title": "%commands.startServer.title%",
+        "category": "OpenPHP",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.composer",
+        "title": "%commands.composer.title%",
+        "category": "OpenPHP",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.formatFiles",
+        "title": "%commands.formatFiles.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.newFile",
+        "title": "%commands.newFile.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.newFromTemplate",
+        "title": "%commands.newFromTemplate.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.browsePhar",
+        "title": "%commands.browsePhar.title%",
+        "category": "OpenPHP",
+        "icon": "$(file-zip)"
+      },
+      {
+        "command": "openphp.reindex",
+        "title": "%commands.reindex.title%",
+        "category": "OpenPHP",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "openphp.openSettings",
+        "title": "%commands.openSettings.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.showLog",
+        "title": "%commands.showLog.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.copyQualifiedName",
+        "title": "%commands.copyQualifiedName.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.showDependencies",
+        "title": "%commands.showDependencies.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.showDependants",
+        "title": "%commands.showDependants.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.profileFile",
+        "title": "%commands.profileFile.title%",
+        "category": "OpenPHP",
+        "icon": "$(dashboard)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "openphp.openProfile",
+        "title": "%commands.openProfile.title%",
+        "category": "OpenPHP",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "openphp.profile.reload",
+        "title": "%commands.profile.reload.title%",
+        "category": "OpenPHP",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "openphp.profile.sortBySelf",
+        "title": "%commands.profile.sortBySelf.title%",
+        "category": "OpenPHP",
+        "icon": "$(symbol-function)"
+      },
+      {
+        "command": "openphp.profile.sortByInclusive",
+        "title": "%commands.profile.sortByInclusive.title%",
+        "category": "OpenPHP",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "openphp.profile.close",
+        "title": "%commands.profile.close.title%",
+        "category": "OpenPHP",
+        "icon": "$(close)"
+      },
+      {
+        "command": "openphp.profile.reveal",
+        "title": "%commands.profile.reveal.title%",
+        "category": "OpenPHP"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "openphp.copyQualifiedName",
+          "when": "editorLangId == php",
+          "group": "9_cutcopypaste@9"
+        },
+        {
+          "command": "openphp.showDependencies",
+          "when": "editorLangId == php",
+          "group": "navigation@90"
+        },
+        {
+          "command": "openphp.showDependants",
+          "when": "editorLangId == php",
+          "group": "navigation@91"
+        },
+        {
+          "command": "openphp.runFile",
+          "when": "editorLangId == php && isWorkspaceTrusted",
+          "group": "z_openphp@1"
+        },
+        {
+          "command": "openphp.debugFile",
+          "when": "editorLangId == php && isWorkspaceTrusted",
+          "group": "z_openphp@2"
+        },
+        {
+          "command": "openphp.profileFile",
+          "when": "editorLangId == php && isWorkspaceTrusted",
+          "group": "z_openphp@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "openphp.runFile",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.debugFile",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.profileFile",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.copyQualifiedName",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.showDependencies",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.showDependants",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.profile.reload",
+          "when": "openphp.profileOpen"
+        },
+        {
+          "command": "openphp.profile.sortBySelf",
+          "when": "openphp.profileOpen"
+        },
+        {
+          "command": "openphp.profile.sortByInclusive",
+          "when": "openphp.profileOpen"
+        },
+        {
+          "command": "openphp.profile.close",
+          "when": "openphp.profileOpen"
+        },
+        {
+          "command": "openphp.profile.reveal",
+          "when": "false"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "openphp.runFile",
+          "when": "resourceLangId == php && isWorkspaceTrusted"
+        },
+        {
+          "command": "openphp.debugFile",
+          "when": "resourceLangId == php && isWorkspaceTrusted"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "openphp.newFile",
+          "when": "explorerResourceIsFolder",
+          "group": "navigation@9"
+        },
+        {
+          "command": "openphp.browsePhar",
+          "when": "resourceExtname == .phar",
+          "group": "navigation@9"
+        },
+        {
+          "command": "openphp.formatFiles",
+          "when": "explorerResourceIsFolder || resourceLangId == php",
+          "group": "z_openphp@9"
+        },
+        {
+          "command": "openphp.runFile",
+          "when": "resourceLangId == php && !explorerResourceIsFolder && isWorkspaceTrusted",
+          "group": "z_openphp@1"
+        },
+        {
+          "command": "openphp.debugFile",
+          "when": "resourceLangId == php && !explorerResourceIsFolder && isWorkspaceTrusted",
+          "group": "z_openphp@2"
+        },
+        {
+          "command": "openphp.profileFile",
+          "when": "resourceLangId == php && !explorerResourceIsFolder && isWorkspaceTrusted",
+          "group": "z_openphp@3"
+        },
+        {
+          "command": "openphp.openProfile",
+          "when": "resourceFilename =~ /^cachegrind\\.out/",
+          "group": "z_openphp@4"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "openphp.reindex",
+          "when": "view == openphp.launchpad",
+          "group": "navigation"
+        },
+        {
+          "command": "openphp.profile.sortBySelf",
+          "when": "view == openphp.profile && openphp.profileOpen && openphp.profileOrder == inclusive",
+          "group": "navigation@1"
+        },
+        {
+          "command": "openphp.profile.sortByInclusive",
+          "when": "view == openphp.profile && openphp.profileOpen && openphp.profileOrder == self",
+          "group": "navigation@1"
+        },
+        {
+          "command": "openphp.profile.reload",
+          "when": "view == openphp.profile && openphp.profileOpen",
+          "group": "navigation@2"
+        },
+        {
+          "command": "openphp.openProfile",
+          "when": "view == openphp.profile",
+          "group": "navigation@3"
+        },
+        {
+          "command": "openphp.profile.close",
+          "when": "view == openphp.profile && openphp.profileOpen",
+          "group": "navigation@4"
+        }
+      ]
+    },
+    "configuration": [
+      {
+        "title": "%configuration.PHP.title%",
+        "properties": {
+          "openphp.php.executable": {
+            "type": "string",
+            "order": 0,
+            "scope": "machine-overridable",
+            "default": "php",
+            "description": "%configuration.PHP.php.executable.description%"
+          },
+          "openphp.php.version": {
+            "type": "string",
+            "order": 1,
+            "scope": "resource",
+            "default": "",
+            "pattern": "^(\\d+\\.\\d+)?$",
+            "patternErrorMessage": "%configuration.PHP.php.version.patternErrorMessage%",
+            "markdownDescription": "%configuration.PHP.php.version.markdownDescription%"
+          },
+          "openphp.composer.executable": {
+            "type": "string",
+            "order": 2,
+            "scope": "machine-overridable",
+            "default": "composer",
+            "description": "%configuration.PHP.composer.executable.description%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.Index.title%",
+        "properties": {
+          "openphp.index.exclude": {
+            "type": "array",
+            "order": 0,
+            "scope": "resource",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "**/node_modules/**",
+              "**/.git/**",
+              "**/vendor/**/{Tests,tests}/**"
+            ],
+            "description": "%configuration.Index.index.exclude.description%"
+          },
+          "openphp.index.maxFileSize": {
+            "type": "integer",
+            "order": 1,
+            "scope": "resource",
+            "default": 1000000,
+            "minimum": 1000,
+            "description": "%configuration.Index.index.maxFileSize.description%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.Problems.title%",
+        "properties": {
+          "openphp.diagnostics.enable": {
+            "type": "boolean",
+            "order": 0,
+            "scope": "resource",
+            "default": true,
+            "markdownDescription": "%configuration.Problems.diagnostics.enable.markdownDescription%"
+          },
+          "openphp.diagnostics.scope": {
+            "type": "string",
+            "order": 1,
+            "enum": [
+              "open",
+              "workspace"
+            ],
+            "enumDescriptions": [
+              "%configuration.Problems.diagnostics.scope.enumDescriptions.0%",
+              "%configuration.Problems.diagnostics.scope.enumDescriptions.1%"
+            ],
+            "default": "open",
+            "description": "%configuration.Problems.diagnostics.scope.description%"
+          },
+          "openphp.diagnostics.problems": {
+            "type": "boolean",
+            "order": 2,
+            "scope": "resource",
+            "default": true,
+            "markdownDescription": "%configuration.Problems.diagnostics.problems.markdownDescription%"
+          },
+          "openphp.diagnostics.undefinedSymbols": {
+            "type": "boolean",
+            "order": 3,
+            "scope": "resource",
+            "default": true,
+            "description": "%configuration.Problems.diagnostics.undefinedSymbols.description%"
+          },
+          "openphp.diagnostics.severity": {
+            "type": "object",
+            "order": 4,
+            "scope": "resource",
+            "default": {},
+            "markdownDescription": "%configuration.Problems.diagnostics.severity.markdownDescription%",
+            "propertyNames": {
+              "enum": [
+                "unused-import",
+                "unused-variable",
+                "undefined-class",
+                "undefined-function",
+                "undefined-method",
+                "undefined-constant",
+                "undefined-property",
+                "visibility",
+                "undefined-variable",
+                "return-type",
+                "deprecated",
+                "too-few-arguments",
+                "argument-type",
+                "not-instantiable",
+                "unimplemented",
+                "duplicate-key",
+                "psr4",
+                "php-version",
+                "unreachable",
+                "unused-private"
+              ]
+            },
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "error",
+                "warning",
+                "information",
+                "hint",
+                "off"
+              ]
+            }
+          },
+          "openphp.diagnostics.exclude": {
+            "type": "array",
+            "order": 5,
+            "items": {
+              "type": "string"
+            },
+            "scope": "resource",
+            "default": [
+              "**/vendor/**"
+            ],
+            "description": "%configuration.Problems.diagnostics.exclude.description%"
+          },
+          "openphp.phpstan.run": {
+            "type": "string",
+            "order": 6,
+            "scope": "resource",
+            "enum": [
+              "onSave",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.Problems.phpstan.run.enumDescriptions.0%",
+              "%configuration.Problems.phpstan.run.enumDescriptions.1%"
+            ],
+            "default": "onSave",
+            "markdownDescription": "%configuration.Problems.phpstan.run.markdownDescription%"
+          },
+          "openphp.phpstan.command": {
+            "type": "string",
+            "order": 7,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Problems.phpstan.command.markdownDescription%"
+          },
+          "openphp.psalm.run": {
+            "type": "string",
+            "order": 8,
+            "scope": "resource",
+            "enum": [
+              "onSave",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.Problems.phpstan.run.enumDescriptions.0%",
+              "%configuration.Problems.phpstan.run.enumDescriptions.1%"
+            ],
+            "default": "onSave",
+            "markdownDescription": "%configuration.Problems.psalm.run.markdownDescription%"
+          },
+          "openphp.psalm.command": {
+            "type": "string",
+            "order": 9,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Problems.psalm.command.markdownDescription%"
+          },
+          "openphp.phpcs.run": {
+            "type": "string",
+            "order": 10,
+            "scope": "resource",
+            "enum": [
+              "onSave",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.Problems.phpstan.run.enumDescriptions.0%",
+              "%configuration.Problems.phpstan.run.enumDescriptions.1%"
+            ],
+            "default": "onSave",
+            "markdownDescription": "%configuration.Problems.phpcs.run.markdownDescription%"
+          },
+          "openphp.phpcs.command": {
+            "type": "string",
+            "order": 11,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Problems.phpcs.command.markdownDescription%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.Formatting.title%",
+        "properties": {
+          "openphp.format.preset": {
+            "type": "string",
+            "order": 0,
+            "scope": "resource",
+            "enum": [
+              "none",
+              "psr12",
+              "per",
+              "laravel",
+              "wordpress",
+              "drupal"
+            ],
+            "enumItemLabels": [
+              "None",
+              "PSR-12",
+              "PER Coding Style",
+              "Laravel",
+              "WordPress",
+              "Drupal"
+            ],
+            "enumDescriptions": [
+              "%configuration.Formatting.format.preset.enumDescriptions.0%",
+              "%configuration.Formatting.format.preset.enumDescriptions.1%",
+              "%configuration.Formatting.format.preset.enumDescriptions.2%",
+              "%configuration.Formatting.format.preset.enumDescriptions.3%",
+              "%configuration.Formatting.format.preset.enumDescriptions.4%",
+              "%configuration.Formatting.format.preset.enumDescriptions.5%"
+            ],
+            "default": "none",
+            "markdownDescription": "%configuration.Formatting.format.preset.markdownDescription%"
+          },
+          "openphp.format.braces": {
+            "type": "string",
+            "order": 1,
+            "scope": "resource",
+            "enum": [
+              "keep",
+              "per",
+              "allman",
+              "k&r"
+            ],
+            "enumDescriptions": [
+              "%configuration.Formatting.format.braces.enumDescriptions.0%",
+              "%configuration.Formatting.format.braces.enumDescriptions.1%",
+              "%configuration.Formatting.format.braces.enumDescriptions.2%",
+              "%configuration.Formatting.format.braces.enumDescriptions.3%"
+            ],
+            "default": "keep",
+            "description": "%configuration.Formatting.format.braces.description%"
+          },
+          "openphp.format.align": {
+            "type": "boolean",
+            "order": 2,
+            "scope": "resource",
+            "default": false,
+            "description": "%configuration.Formatting.format.align.description%"
+          },
+          "openphp.format.trailingCommas": {
+            "type": "boolean",
+            "order": 3,
+            "scope": "resource",
+            "default": false,
+            "description": "%configuration.Formatting.format.trailingCommas.description%"
+          },
+          "openphp.format.wrapAt": {
+            "type": "integer",
+            "order": 4,
+            "scope": "resource",
+            "default": 0,
+            "minimum": 0,
+            "markdownDescription": "%configuration.Formatting.format.wrapAt.markdownDescription%"
+          },
+          "openphp.format.html": {
+            "type": "boolean",
+            "order": 5,
+            "scope": "resource",
+            "default": true,
+            "markdownDescription": "%configuration.Formatting.format.html.markdownDescription%"
+          },
+          "openphp.format.engine": {
+            "type": "string",
+            "order": 6,
+            "scope": "resource",
+            "enum": [
+              "openphp",
+              "phpCsFixer",
+              "phpcbf"
+            ],
+            "enumItemLabels": [
+              "OpenPHP",
+              "PHP CS Fixer",
+              "phpcbf (PHP_CodeSniffer)"
+            ],
+            "enumDescriptions": [
+              "%configuration.Formatting.format.engine.enumDescriptions.0%",
+              "%configuration.Formatting.format.engine.enumDescriptions.1%",
+              "%configuration.Formatting.format.engine.enumDescriptions.2%"
+            ],
+            "default": "openphp",
+            "markdownDescription": "%configuration.Formatting.format.engine.markdownDescription%"
+          },
+          "openphp.phpCsFixer.command": {
+            "type": "string",
+            "order": 7,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Formatting.phpCsFixer.command.markdownDescription%"
+          },
+          "openphp.phpcbf.command": {
+            "type": "string",
+            "order": 8,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Formatting.phpcbf.command.markdownDescription%"
+          },
+          "openphp.paste.addImports": {
+            "type": "boolean",
+            "order": 9,
+            "scope": "resource",
+            "default": true,
+            "markdownDescription": "%configuration.Formatting.paste.addImports.markdownDescription%"
+          },
+          "openphp.files.updateNamespaces": {
+            "type": "string",
+            "order": 10,
+            "scope": "resource",
+            "enum": [
+              "prompt",
+              "always",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.Formatting.files.updateNamespaces.enumDescriptions.0%",
+              "%configuration.Formatting.files.updateNamespaces.enumDescriptions.1%",
+              "%configuration.Formatting.files.updateNamespaces.enumDescriptions.2%"
+            ],
+            "default": "prompt",
+            "markdownDescription": "%configuration.Formatting.files.updateNamespaces.markdownDescription%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.CodeLensandInlayHints.title%",
+        "properties": {
+          "openphp.codeLens.references": {
+            "type": "boolean",
+            "order": 0,
+            "scope": "resource",
+            "default": true,
+            "description": "%configuration.CodeLensandInlayHints.codeLens.references.description%"
+          },
+          "openphp.codeLens.implementations": {
+            "type": "boolean",
+            "order": 1,
+            "scope": "resource",
+            "default": true,
+            "description": "%configuration.CodeLensandInlayHints.codeLens.implementations.description%"
+          },
+          "openphp.codeLens.overrides": {
+            "type": "boolean",
+            "order": 2,
+            "scope": "resource",
+            "default": true,
+            "description": "%configuration.CodeLensandInlayHints.codeLens.overrides.description%"
+          },
+          "openphp.inlayHints.parameterNames": {
+            "type": "string",
+            "order": 3,
+            "scope": "resource",
+            "enum": [
+              "none",
+              "literals",
+              "all"
+            ],
+            "enumDescriptions": [
+              "%configuration.CodeLensandInlayHints.inlayHints.parameterNames.enumDescriptions.0%",
+              "%configuration.CodeLensandInlayHints.inlayHints.parameterNames.enumDescriptions.1%",
+              "%configuration.CodeLensandInlayHints.inlayHints.parameterNames.enumDescriptions.2%"
+            ],
+            "default": "literals",
+            "description": "%configuration.CodeLensandInlayHints.inlayHints.parameterNames.description%"
+          },
+          "openphp.inlayHints.variableTypes": {
+            "type": "boolean",
+            "order": 4,
+            "scope": "resource",
+            "default": false,
+            "description": "%configuration.CodeLensandInlayHints.inlayHints.variableTypes.description%"
+          },
+          "openphp.inlayHints.returnTypes": {
+            "type": "boolean",
+            "order": 5,
+            "scope": "resource",
+            "default": false,
+            "description": "%configuration.CodeLensandInlayHints.inlayHints.returnTypes.description%"
+          },
+          "openphp.todo.keywords": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\w+$"
+            },
+            "uniqueItems": true,
+            "order": 6,
+            "scope": "resource",
+            "default": [
+              "TODO",
+              "FIXME",
+              "HACK",
+              "XXX",
+              "BUG"
+            ],
+            "markdownDescription": "%configuration.CodeLensandInlayHints.todo.keywords.markdownDescription%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.Testing.title%",
+        "properties": {
+          "openphp.phpunit.command": {
+            "type": "string",
+            "order": 0,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Testing.phpunit.command.markdownDescription%"
+          },
+          "openphp.pest.command": {
+            "type": "string",
+            "order": 1,
+            "scope": "machine-overridable",
+            "default": "",
+            "markdownDescription": "%configuration.Testing.pest.command.markdownDescription%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.WebServer.title%",
+        "properties": {
+          "openphp.server.address": {
+            "type": "string",
+            "order": 0,
+            "scope": "resource",
+            "default": "localhost:8000",
+            "pattern": "^\\S+:\\d+$",
+            "patternErrorMessage": "%configuration.WebServer.server.address.patternErrorMessage%",
+            "description": "%configuration.WebServer.server.address.description%"
+          },
+          "openphp.server.documentRoot": {
+            "type": "string",
+            "order": 1,
+            "scope": "resource",
+            "default": "",
+            "description": "%configuration.WebServer.server.documentRoot.description%"
+          }
+        }
+      }
+    ],
+    "colors": [
+      {
+        "id": "openphp.todoForeground",
+        "description": "%colors.todoForeground.description%",
+        "defaults": {
+          "dark": "#FFB86C",
+          "light": "#B35900",
+          "highContrast": "#FFD700",
+          "highContrastLight": "#7A3D00"
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "npm run check-types && node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "package": "npm run check-types && node esbuild.js --production",
+    "vsix": "vsce package",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run",
+    "test:integration": "npm run compile && vscode-test",
+    "check": "npm run compile && node scripts/l10n.js --check && npm test",
+    "l10n": "node scripts/l10n.js",
+    "generate:stubs": "docker build -q -t openphp-php scripts/php && docker run --rm -v ./scripts:/scripts:ro -v ./stubs:/stubs openphp-php php /scripts/generate-stubs.php /stubs"
+  },
+  "overrides": {
+    "@vscode/test-cli": {
+      "mocha": "12.0.3"
+    },
+    "@azure/identity": {
+      "@azure/msal-node": "7.1.1"
+    },
+    "glob": "14.0.6",
+    "minimatch": "11.0.9"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.95.0",
+    "@vscode/test-cli": "0.0.15",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.0",
+    "esbuild": "0.28.2",
+    "fast-check": "4.11.0",
+    "mocha": "12.0.3",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}

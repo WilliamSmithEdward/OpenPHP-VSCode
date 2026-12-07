@@ -1,0 +1,2269 @@
+namespace N { class A { final function f() {} } } namespace M { class B extends A { function f() {} } }
+---
+namespace N { class A { final function f() {} } } namespace N\Sub { class B extends A { function f() {} } }
+---
+namespace N { class A { final function f() {} } } namespace M { class B extends N\A { function f() {} } }
+---
+namespace N { class A { final function f() {} } } namespace M { class A {} class B extends A { function f() {} } }
+---
+namespace N { class A { function f(A $a) {} } } namespace M { class B extends \N\A { function f(\N\A $a) {} } }
+---
+namespace N { class A { function f(A $a) {} } } namespace M { use N\A; class B extends A { function f(A $a) {} } }
+---
+namespace N { class A { public A $p; } } namespace M { class B extends \N\A { public \N\A $p; } }
+---
+namespace N { class A { public A $p; } } namespace M { use N\A; class B extends A { public A $p; } }
+---
+namespace N { class A { const A X = Z; } } namespace M { class B extends \N\A { const \N\A X = Z; } }
+---
+namespace N { class A { function f(): self {} } } namespace M { class B extends \N\A { function f(): \N\A {} } }
+---
+namespace N { class A { function f(): self {} } } namespace M { class B extends \N\A { function f(): A {} } }
+---
+namespace N { class A { function f(): \N\A {} } } namespace M { class B extends \N\A { function f(): self {} } }
+---
+namespace N; class A { final function f() {} } namespace M; class B extends A { function f() {} }
+---
+namespace N; use M\A; class B extends A { function f() {} } namespace M; class A { final function f() {} }
+---
+namespace N { class A { const int X = 1; } } namespace M { class A { const X = 'a'; } class B { public string $p = A::X; } }
+---
+namespace N { class A { function f() {} } } namespace M { class B extends \N\A { #[\Override] function f() {} } }
+---
+namespace N { class B { #[Override] function g() {} } }
+---
+namespace N { class B { #[namespace\Override] function g() {} } }
+---
+namespace N { use Foo as Override; class B { #[Override] function g() {} } }
+---
+namespace N { class A { private function __construct() {} } } namespace M { final class B extends \N\A { function g(): static { return new static; } } }
+---
+namespace N { class A {} } namespace N { class A {} class B extends A {} }
+---
+namespace N { interface I {} class A implements I { final function f() {} } } namespace M { class B extends \N\A { function f() {} } }
+---
+function f(): \Generator { yield 1; }
+---
+function f(): Generator { yield 1; }
+---
+namespace N; use Generator; function f(): Generator { yield 1; }
+---
+namespace N; use Iterator as It; function f(): It { yield 1; }
+---
+function f(): Traversable { yield 1; }
+---
+function f(): iterator { yield 1; }
+---
+function f(): iterable { yield 1; }
+---
+function f(): object { yield 1; }
+---
+function f(): mixed { yield 1; }
+---
+function f(): Foo|Generator { yield 1; }
+---
+function f(): ?Generator { yield 1; }
+---
+function f(): (Foo&Bar)|Generator { yield 1; }
+---
+function f(): int|iterable { yield 1; }
+---
+class A { public $x = 1 { get => $this->x; } }
+---
+class A { public $x = 1 { get => 1; set => $value; } }
+---
+class A { public $x = 1 { set { $this->x = $value; } } }
+---
+class A { public $x = 1 { get { return $this?->x; } } }
+---
+class A { public $x = 1 { get { return $this->{'x'}; } } }
+---
+class A { public $x = 1 { get { return isset($this->x); } } }
+---
+class A { public $x = 1 { get { return $this->x->y; } } }
+---
+class A { function __construct(public $x = 1 { get => 1; }) {} }
+---
+class A { function __construct(public $x { get => 1; }) {} }
+---
+class P { public int|string $x { get => 1; } } class C extends P { public int $x; }
+---
+class P { public int $x { set { } } } class C extends P { public int|string $x; }
+---
+abstract class P { abstract public int|string $x { get; } } class C extends P { public int $x; }
+---
+abstract class P { abstract public int $x { set; } } class C extends P { public int|string $x; }
+---
+class P { public mixed $x { get => 1; } } class C extends P { public int $x; }
+---
+class P { public Foo $x { get => 1; } } class C extends P { public Bar $x; }
+---
+class P { public iterable $x; } class C extends P { public array|Traversable $x; }
+---
+class P { public iterable $x; } class C extends P { public array|\Traversable $x; }
+---
+namespace N; class P { public iterable $x; } class C extends P { public array|Traversable $x; }
+---
+class P { public self $x; } class C extends P { public P $x; }
+---
+class P { public P $x; } class C extends P { public parent $x; }
+---
+class P { public static $x; }
+---
+class Q {} class P { public Q|P $x; } class C extends P { public Q|C|P $x; }
+---
+class Q {} class P { public Q $x; } class C extends P { public Unknown $x; }
+---
+class Q {} class P { public Unknown $x; } class C extends P { public Q $x; }
+---
+class Q {} class P { public Q|Unknown $x; } class C extends P { public Q $x; }
+---
+class Q {} class P { public Q|null $x; } class C extends P { public Unknown|null $x; }
+---
+class P { public (A&B)|null $x; } class C extends P { public (A&B)|null $x; }
+---
+class P { public A&B $x; } class C extends P { public B&A $x; }
+---
+class P { public A&B $x; } class C extends P { public A $x; }
+---
+class Q {} class P { function f(): P {} } class C extends P { function f(): C {} }
+---
+class Q {} class P { function f(): P {} } class C extends P { function f(): self {} }
+---
+class Q {} class P { function f(): P {} } class C extends P { function f(): static {} }
+---
+class P { function f(): ?static {} } class C extends P { function f(): static {} }
+---
+class P { function f(): self {} } class C extends P { function f(): parent {} }
+---
+class P { function f(): C {} } class C extends P { function f(): parent {} }
+---
+class P { function f(): C {} } class C extends P { function f(): self {} }
+---
+class P { function f(): C {} } class C extends P { function f(): P {} }
+---
+class P { function f(): Unknown {} } class C extends P { function f(): P {} }
+---
+class P { function f(): P {} } class C extends P { function f(): Unknown {} }
+---
+class P { function f(): P|Unknown {} } class C extends P { function f(): P {} }
+---
+class P { function f(): P {} } class C extends P { function f(): P|Unknown {} }
+---
+class P { function f(): object {} } class C extends P { function f(): P {} }
+---
+class P { function f(): Countable|P {} } class C extends P { function f(): C {} }
+---
+class P { function f(): callable {} } class C extends P { function f(): Closure {} }
+---
+class P { function __toString(): string { return ''; } function f(): Stringable {} } class C extends P { function f(): P {} }
+---
+class P { function f(): A&B {} } class C extends P { function f(): P {} }
+---
+class P { function f(): P {} } class C extends P { function f(): A&B {} }
+---
+class P { function f(): P {} } class C extends P { function f(): C&B {} }
+---
+class Q {} class P { function f(C $a) {} } class C extends P { function f(P $a) {} }
+---
+class Q {} class P { function f(P $a) {} } class C extends P { function f(P|Q $a) {} }
+---
+class P { function f(self $a) {} } class C extends P { function f(parent $a) {} }
+---
+class P { function f(self $a) {} } class C extends P { function f(self|P $a) {} }
+---
+class P { function f(P $a) {} } class C extends P { function f(object $a) {} }
+---
+class P { function f(P $a) {} } class C extends P { function f(Unknown $a) {} }
+---
+class P { function f(P $a) {} } class C extends P { function f(?P $a) {} }
+---
+class P { function f(P $a) {} } class C extends P { function f(P $a = null) {} }
+---
+enum E {} class P { function f(): E {} } class C extends P { function f(): P {} }
+---
+class Q {} class Q2 extends Q {} class P { function f(): Q {} } class C extends P { function f(): Q2 {} }
+---
+class P { function f(): P {} } class C extends P { function f(): D {} } class D extends P {}
+---
+class P { function f(): P {} } if (1) { class D {} } class C extends P { function f(): D {} }
+---
+class P { function f(): P {} } class D implements Countable { function count(): int { return 1; } } class C extends P { function f(): D {} }
+---
+class P { function f(): P {} } interface J {} class D implements J {} class C extends P { function f(): D {} }
+---
+class P { function f(): P {} } trait T {} class D { use T; } class C extends P { function f(): D {} }
+---
+class P { function f(): P {} } class D extends Unknown {} class C extends P { function f(): D {} }
+---
+$x = 'A'::class;
+---
+class A { const X = parent::Y; }
+---
+class A { function f() { return __CLASS__ || $a[]; } }
+---
+$x = __FUNCTION__ && $a[];
+---
+$x = __CLASS__ && $a[];
+---
+$x = __NAMESPACE__ && $a[];
+---
+function f() { return __METHOD__ || $a[]; }
+---
+$f = function () { return __FUNCTION__ || $a[]; };
+---
+$x = __DIR__ || $a[]; $y = __FILE__ || $a[]; $z = __LINE__ || $a[];
+---
+$x = __TRAIT__ && $a[];
+---
+trait T { function f() { return __TRAIT__ || $a[]; } }
+---
+class A { function f() { return __TRAIT__ && $a[]; } }
+---
+class P { public int|string $x { get => 1; } } class D extends P { public int|string $x { get => 2; } } class C extends D { public int $x; }
+---
+class P { function __construct(public int|string $x { get => 1; }) {} } class C extends P { public int $x; }
+---
+class P { function __construct(public int $x { set { } }) {} } class C extends P { public int|string $x; }
+---
+class P { public int|string $x { get => 1; } } class C extends P { function __construct(public int $x) {} }
+---
+class P { private int $x { get => 1; } } class C extends P { public int|string $x; }
+---
+class P { public $x = 1; } class D extends P { public $x = 2 { get => 1; } }
+---
+class P { public $x { get => $this->x; } } class D extends P { public $x = 2 { get => 1; } }
+---
+class P { public $p { set { $this->p = $value; } } } class C extends P { public $p { #[\Override] get => 2; } }
+---
+class P { public $p { get => $this->p; } } class C extends P { public $p { #[\Override] set { } } }
+---
+class P { public $p { get => 1; } } class C extends P { public $p { #[\Override] get => 2; } }
+---
+class P { public $p; } class C extends P { public $p { #[\Override] get => 2; #[\Override] set { } } }
+---
+class P { public $p { get => 1; } } class D extends P { public $p { set { } } } class C extends D { public $p { #[\Override] get => 2; #[\Override] set { } } }
+---
+abstract class P { abstract public $p { get; } } class C extends P { public $p { #[\Override] get => 1; } }
+---
+class C { public self $p { set(C $value) {} } }
+---
+class C { public C $p { set(self $value) {} } }
+---
+class C { public self $p { set(self|int $value) {} } }
+---
+class C { public self $p { set(object $value) {} } }
+---
+class C { public self $p { set(Foo $value) {} } }
+---
+class Q {} class C extends Q { public C $p { set(Q $value) {} } }
+---
+class Q {} class C extends Q { public parent $p { set(Q $value) {} } }
+---
+class Q {} class C extends Q { public self $p { set(parent $value) {} } }
+---
+class C { public iterable $p { set(iterable $value) {} } }
+---
+class C { public iterable $p { set(array|Traversable $value) {} } }
+---
+class C { public array $p { set(iterable $value) {} } }
+---
+class C { public iterable $p { set(iterable|int $value) {} } }
+---
+class C { public string $p { set(callable|string $value) {} } }
+---
+class C { public Closure $p { set(callable $value) {} } }
+---
+class C { public Foo $p { set(callable $value) {} } }
+---
+class C { public Foo $p { set(Bar $value) {} } }
+---
+class C { public Foo $p { set(?Foo $value) {} } }
+---
+class C { public A&B $p { set(A $value) {} } }
+---
+class C { public A $p { set(A&B $value) {} } }
+---
+class C { function __construct(public string $p { set(string|int $value) {} }) {} }
+---
+trait T { public self $p { set(T $value) {} } }
+---
+interface I { public self $p { set; } }
+---
+class P { public $x = 1 { set => $value; } }
+---
+class P { public $x = 1 { get => static::f($this->x); } }
+---
+class P { public $x = 1 { get { return match(1) { 1 => $this->x }; } } }
+---
+class P { public $x = 1 { get { foreach ($this->x as $v) {} return 1; } } }
+---
+class P { public $x = 1 { get { $this->x = 1; return 1; } } }
+---
+class P { public $x = 1 { get { $this->x[] = 1; return 1; } } }
+---
+class P { public $x = 1 { get { unset($this->x); return 1; } } }
+---
+class P { public $x = 1 { get { $a = &$this->x; return 1; } } }
+---
+class P { public $x = 1 { get { return "{$this->x}"; } } }
+---
+class P { public $x = 1 { get { return "$this->x"; } } }
+---
+class P { public $x = 1 { get { return $this->{"x"}; } } }
+---
+class P { public $x = 1 { get { return $this->{'x' . ''}; } } }
+---
+class P { public $x = 1 { get { return static fn() => 1; } set { $this->x = 1; } } }
+---
+class P { public $x = 1 { get { return $this ->x; } } }
+---
+class P { public $x = 1 { get { return ($this)->x; } } }
+---
+class P { public $x = 1 { get { return $this->x::class; } } }
+---
+class P { public $x = 1 { get { return $this->x::Y; } } }
+---
+class P { public $x = 1 { get { return <<<A
+ {$this->x}
+ A; } } }
+---
+abstract class P { abstract function f(); } class C extends P { function f() {} }
+---
+abstract class P { abstract function f(); } abstract class C extends P { }
+---
+abstract class P { abstract function f(); } abstract class D extends P { function f() {} } class C extends D { }
+---
+abstract class P { abstract function f(); abstract function g(); } class C extends P { function f() {} function g() {} }
+---
+abstract class P { abstract function __construct(); } class C extends P { function __construct() {} } class D extends C { }
+---
+abstract class P { abstract protected function f(); } class C extends P { protected function f() {} }
+---
+abstract class P { abstract public $x { get; } } class C extends P { public $x; }
+---
+abstract class P { abstract public $x { get; } } class C extends P { public $x { get => 1; } }
+---
+abstract class P { abstract public $x { get; set; } } class C extends P { public $x { get => $this->x; } }
+---
+abstract class P { abstract function f(); } enum E { }
+---
+abstract class P { abstract function f(); } $x = new class extends P { };
+---
+abstract class P { abstract function f(); } class C extends P { function F() {} }
+---
+class C { function __construct(public ?int $p = null) {} }
+---
+class C { function __construct(public int $p = 1) {} }
+---
+class C { function __construct(int $p = null) {} }
+---
+class C { function __construct(public $p = null) {} }
+---
+class C { function __construct(public mixed $p = null) {} }
+---
+class C { function __construct(public int $p = E_ALL) {} }
+---
+class C { function __construct(public string $p = E_ALL) {} }
+---
+trait T { public $x = 1 { get => $this->x; } }
+---
+abstract class P { public $x; } class C extends P { public $x = 1 { get => 1; } }
+---
+class C extends Unknown { public $x = 1 { get => 1; } }
+---
+class P { public $p; } class D extends P { public $p { get => 1; } } class C extends D { public $p { #[\Override] set { } } }
+---
+class P { public $p { get => 1; } } class D extends P { public $p; } class C extends D { public $p { #[\Override] set { } } }
+---
+class P { public $p { get => 1; } } class D extends P { public $p { get => $this->p; } } class C extends D { public $p { #[\Override] set { } } }
+---
+class P { public $p { get => $this->p; } } class D extends P { public $p { get => 1; } } class C extends D { public $p { #[\Override] set { } } }
+---
+class P {} class C extends P { function __construct(public $a { get => parent::$a::get(); }) {} }
+---
+class C { function __construct(public $a { get { yield 1; } }) {} }
+---
+class C { function __construct(public $a { final get => 1; }) {} }
+---
+class C { function __construct($a { get => 1; }) {} }
+---
+class A { const string X = 'A'::class; }
+---
+$x = new ('A'::class);
+---
+function f(string $x = 'A'::class) {}
+---
+trait T { const X = parent::class; }
+---
+class A extends B { const X = parent::class; }
+---
+trait T { function f() { return __METHOD__ || $a[]; } }
+---
+class A { function f() { return function () { return __CLASS__ || $a[]; }; } }
+---
+class A { function f() { return fn() => __CLASS__ || $a[]; } }
+---
+$f = function () { return __CLASS__ && $a[]; };
+---
+class A { function f() { $$this = 1; } }
+---
+class A { function f() { ${'this'}[0] = 2; } }
+---
+class A { function f() { ${'this'}->a = 2; } }
+---
+class A { function f() { $x = ${'this'}; } }
+---
+class A { function f() { ${'this'} += 2; } }
+---
+class A { function f() { $a = &${'this'}; } }
+---
+class A { function f() { ${"this"}++; } }
+---
+class A { function f() { ${'THIS'} = 1; } }
+---
+isset($a::$b);
+---
+isset($a::{$b}[0]);
+---
+isset($a::{$b}->c);
+---
+empty($a::{$b});
+---
+$x = $a::{$b} ?? 1;
+---
+namespace N; class P { function f(): Countable {} } class C extends P { function f(): C {} }
+---
+class P { function f(): Countable {} } class C extends P implements Countable { function f(): C {} function count(): int { return 1; } }
+---
+class P implements Countable { function f(): Countable {} function count(): int { return 1; } } class C extends P { function f(): C {} }
+---
+class P { function f(): UnitEnum {} } enum E { case A; } class C extends P { function f(): E {} }
+---
+class P { function f(): Throwable {} } class D extends Exception {} class C extends P { function f(): D {} }
+---
+class P { function f(): Iterator {} } class C extends P { function f(): Generator {} }
+---
+class P { function f(): ArrayAccess|P {} } class C extends P { function f(): C|ArrayAccess {} }
+---
+class P { function f(): Stringable {} } class C extends P { function f(): C {} function __toString(): string { return ''; } }
+---
+class P { function __toString(): string { return ''; } function f(): Stringable {} } class C extends P { function f(): C {} }
+---
+class P { function f(): DateTimeInterface {} } class C extends P { function f(): DateTime {} }
+---
+if (!class_exists('Foo')) { class Foo {} } class P { function f(): Foo {} } class C extends P { function f(): P {} }
+---
+class P { function f(): P {} } class_alias('P', 'Q'); class C extends P { function f(): Q {} }
+---
+class P { function f(): Q {} } class_alias('P', 'Q'); class C extends P { function f(): P {} }
+---
+class P { function f(): P {} } class C extends P { function f(): static {} } class D extends C { function f(): static {} }
+---
+class P { function f(): ?P {} } class C extends P { function f(): ?static {} }
+---
+interface I { function f(): I; } class C implements I { function f(): C {} }
+---
+abstract class P { abstract function f(): static; } class C extends P { function f(): static {} }
+---
+class P { function f(): P|null {} } class C extends P { function f(): null {} }
+---
+class P { function f(): P {} } class C extends P { function f(): never {} }
+---
+class P { function f(C ...$a) {} } class C extends P { function f(P ...$a) {} }
+---
+class P { function f(P $a, P ...$b) {} } class C extends P { function f(...$b) {} }
+---
+class P { function f(P $a, P $b) {} } class C extends P { function f(P ...$b) {} }
+---
+f(A::{$b});
+---
+A::{$b}();
+---
+$x = A::{$b}::C;
+---
+$x = A::{$b}[0];
+---
+$x = A::{$b}->c;
+---
+$x = isset(A::{$b}[0]);
+---
+$f = fn(&$x) => 1; $f(A::{$b});
+---
+A::{$b}::$c = 1;
+---
+$a->{$b} = 1; $a::$b = 1; A::$b = 1; A::$$b = 1; A::${'b'} = 1;
+---
+$x = A::{$b}(...);
+---
+$x = new (A::{$b});
+---
+$x = A::{$b} instanceof B;
+---
+static $x = A::{'B'};
+---
+const X = A::{'B'};
+---
+const X = A::{Y};
+---
+function f($x = A::{'B'}) {}
+---
+empty(A::{$b}); empty(A::B);
+---
+$x = A::{$b} ?? 1;
+---
+$x = clone A::{$b};
+---
+function f() { return yield A::{$b} => 1; }
+---
+echo A::{$b}, A::{'b' . 'c'}, $a::{$b}, static::{$b};
+---
+class X {} class A { function f(B $a) {} function g(): int {} } class B extends A { function f(A $a) {} function g(): string {} }
+---
+class X {} class A { function m4(): int|X {} } class B extends A { function m4(): Zed {} }
+---
+class X {} class A { function m4(): X {} } class B extends A { function m4(): Zed {} }
+---
+class X {} class A { function m4(): X {} } class B extends A { function m4(): Zed|X {} }
+---
+class X {} class A { function m4(Zed $a) {} } class B extends A { function m4(X $a) {} }
+---
+class X {} class A { function m4(X $a) {} } class B extends A { function m4(Zed $a) {} }
+---
+class X {} class A { public X $p; function g(): int {} } class B extends A { public Zed $p; }
+---
+class X {} class A { function f(Zed $a) {} function g(): int {} } class B extends A { function f(Zed2 $a) {} function g(): string {} }
+---
+class X {} class A { function f(): Zed {} function g(): int {} } class B extends A { function f(): Zed2 {} function g(): string {} }
+---
+class A { function f(Zed $a) {} function g(): int {} } class B extends A { function g(): string {} function f(Zed2 $a) {} }
+---
+class G { function g(): int {} } class A extends G { function f(Zed $a) {} } class B extends A { function g(): string {} function f(Zed2 $a) {} }
+---
+class G { function g(): int {} function f(Zed $a) {} } class A extends G { function f(Zed $a) {} } class B extends A { function f(Zed2 $a) {} function g(): string {} }
+---
+final class A { function f(Zed $a) {} } class B extends A { function f(Zed2 $a) {} }
+---
+class A { function f(Zed $a) {} final function g() {} } class B extends A { function f(Zed2 $a) {} function g() {} }
+---
+class A { function f(Zed $a) {} static function g() {} } class B extends A { function f(Zed2 $a) {} function g() {} }
+---
+class A { function f(Zed $a) {} public function g() {} } class B extends A { function f(Zed2 $a) {} private function g() {} }
+---
+class A { public int $p; function f(Zed $a) {} } class B extends A { public string $p; function f(Zed2 $a) {} }
+---
+class A { public Zed $q; public int $p; } class B extends A { public string $p; public Zed2 $q; }
+---
+class A { public Zed $q; public static $p; } class B extends A { public $p; public Zed2 $q; }
+---
+class A { public Zed $q; public $p; } class B extends A { public int $p; public Zed2 $q; }
+---
+class A { public Zed $q; public readonly int $p; } class B extends A { public int $p; public Zed2 $q; }
+---
+class A { public Zed $q; final public int $p; } class B extends A { public int $p; public Zed2 $q; }
+---
+class A { public Zed $q; public int $p; } class B extends A { private int $p; public Zed2 $q; }
+---
+class A { public Zed $q; const X = 1; } class B extends A { private const X = 2; public Zed2 $q; }
+---
+class A { public Zed $q; final const X = 1; } class B extends A { const X = 2; public Zed2 $q; }
+---
+abstract class A { public Zed $q; abstract function f(); } class B extends A { public Zed2 $q; }
+---
+class A { public Zed $q; } class B extends A { public Zed2 $q; } class C extends B { public int $q; }
+---
+class A { public Zed $q; } class B extends A { public Zed2 $q; } abstract class C extends B { function g(): int {} } class D extends C { function g(): string {} }
+---
+class A { function f(): callable {} function g(): int {} } class B extends A { function f(): Zed {} function g(): string {} }
+---
+class X {} class A { function f(): X&Zed {} function g(): int {} } class B extends A { function f(): X {} function g(): string {} }
+---
+class A { function f(): object {} function g(): int {} } class B extends A { function f(): Zed {} function g(): string {} }
+---
+class A { function f(Zed $a) {} function g(): int {} } class B extends A { function f(object $a) {} function g(): string {} }
+---
+class A { function f(Zed|Zed2 $a) {} function g(): int {} } class B extends A { function f(Zed $a) {} function g(): string {} }
+---
+class A { function f(): Zed {} function g(): int {} } class B extends A { function f(): Zed2 {} function g(int $a): string {} }
+---
+abstract class A { abstract function __construct(Zed $a); function g(): int {} } class B extends A { function __construct(Zed2 $a) {} function g(): string {} }
+---
+function &f() { yield qux; }
+---
+function &f() { yield qux::$a; }
+---
+function &f() { yield qux::$a->b; }
+---
+function &f() { yield foo()->a; }
+---
+function &f() { yield foo()[0]; }
+---
+function &f() { yield foo(); }
+---
+function &f() { yield A::B; }
+---
+function &f() { yield qux->foo(); }
+---
+function &f() { yield qux->foo()->bar; }
+---
+function &f() { yield qux->foo => 1; }
+---
+function &f() { yield $a->b; }
+---
+function &f() { yield fn() => 1; }
+---
+function &f() { yield match(1) { 1 => 2 }; }
+---
+function &f() { yield (int) $a; }
+---
+function &f() { yield (exit)->a; }
+---
+function &f() { return foo()->b; }
+---
+function f() { yield qux->foo; }
+---
+function f() { return qux->foo; }
+---
+foreach (qux->foo as &$v) {}
+---
+foreach ([1][0] as &$v) {}
+---
+foreach (A::B[0] as &$v) {}
+---
+foo([1][]);
+---
+foo(X[]);
+---
+foo($a[]);
+---
+function &f() { yield $a[]; }
+---
+function &f() { return $a[]; }
+---
+const A = true ? 1 : X[];
+---
+const A = 1 ?? X[];
+---
+function &f() { $g = function () { yield from $a; }; }
+---
+($a)->b = 1;
+---
+($a->b)->c = 1;
+---
+(foo())->a = 1;
+---
+(foo())[0] = 1;
+---
+clone($a)->b = 1;
+---
+(exit)->a = 1;
+---
+(A::$b)->c = 1;
+---
+A::$b->c = 1;
+---
+A::$b[0] = 1;
+---
+A::b()->c = 1;
+---
+$a->b()->c = 1;
+---
+unset(($a)->b);
+---
+unset((foo())->b);
+---
+$x = &($a)->b;
+---
+$x = &(foo())->b;
+---
+foreach ((new A)->b as &$v) {}
+---
+foreach (($b + 1)[0] as &$v) {}
+---
+foo((new A)->b);
+---
+foo(($a + 1)[0]);
+---
+foo(...(new A)->b);
+---
+$a->b((new A)->c);
+---
+new A((new B)->c);
+---
+function f() { static $a; global $b; return (new A)->b; }
+---
+function &f() { return ($a)->b; }
+---
+function &f() { return (foo())->b; }
+---
+function &f() { return foo(); }
+---
+function &f() { return new A; }
+---
+function &f() { return (new A); }
+---
+function &f() { return $a ? b->c : $d; }
+---
+function &f() { return [qux->foo]; }
+---
+function &f() { return (new A)::$b; }
+---
+function &f() { return (new A)::$b->c; }
+---
+function &f() { return qux::$b->c; }
+---
+function &f() { return 'A'::$b->c; }
+---
+$f = fn &($a) => $a->b;
+---
+$f = fn () => qux->foo;
+---
+class A { public $b { get => qux->foo; } }
+---
+$a = (new A)->b;
+---
+echo (new A)->b[0];
+---
+$a = isset((new A)->b);
+---
+$a = isset(($b + 1)[0]);
+---
+$a = empty((new A)->b);
+---
+$a = (new A)->b ?? 1;
+---
+(new A)->b->c();
+---
+(new A)->b();
+---
+(foo())[] = 1;
+---
+$a = &(foo())[];
+---
+$x = [&$a];
+---
+$x = [&$a[0]];
+---
+$x = [&$a->b];
+---
+$x = [&A::$b];
+---
+$x = [&$GLOBALS['a']];
+---
+function f() { $x = [&$this]; }
+---
+function f() { $x = [&$this->a]; }
+---
+$x = ['k' => &$a];
+---
+[&$a] = $b;
+---
+['k' => &$a->b] = $c;
+---
+[&$a[]] = $b;
+---
+$x = [...[&$a]];
+---
+static $s = [&$a];
+---
+$x = [&$a->b::$c];
+---
+$x = [&$$a];
+---
+$x = [&${'a'}];
+---
+$x = [&$a, $b?->c];
+---
+$x = [&$a, &$b];
+---
+[&$a, [&$b]] = $c;
+---
+foreach ($a as [&$b, &$c]) {}
+---
+$x = [&$a->b, &$c[0], &D::$e, &$f->g[1]->h];
+---
+list(&$a) = $b;
+---
+list('k' => &$a) = $b;
+---
+$x = [&$a
+];
+---
+$x = [&$a /* c */ ,];
+---
+const A = 1 ?: X[];
+---
+const A = 0 ? X[] : 1;
+---
+const A = "" ? X[] : 1;
+---
+const A = [] ? X[] : 1;
+---
+const A = !1 ? X[] : 1;
+---
+const A = 1 ? 2 : (3 ? X[] : 4);
+---
+abstract class X { abstract protected mixed $p { get; } } class Y extends X { function __construct(public readonly int $p) {} }
+---
+abstract class X { abstract public mixed $p { get; } } class Y extends X { public readonly int $p; }
+---
+abstract class X { abstract public int $p { get; } } class Y extends X { public readonly int $p; }
+---
+abstract class X { abstract public int $p { get; } } abstract class Y extends X { abstract public int $p { get; } } class Z extends Y { public readonly int $p; }
+---
+class X { const int K = 1; } class Y extends X { const int K = 2; }
+---
+class X { const int|string K = 1; } class Y extends X { const int K = 2; }
+---
+class X { const mixed K = 1; } class Y extends X { const int K = 2; }
+---
+class X { const K = 1; } class Y extends X { const int K = 2; }
+---
+class X { private const int K = 1; } class Y extends X { const K = 2; }
+---
+class X { private const int K = 1; } class Y extends X { const string K = 'a'; }
+---
+class X { const iterable K = []; } class Y extends X { const array K = []; }
+---
+class X { const ?int K = 1; } class Y extends X { const null K = null; }
+---
+class X { const bool K = true; } class Y extends X { const true K = true; }
+---
+class X { const int K = 1; public Zed $q; } class Y extends X { const K = 2; public Zed2 $q; }
+---
+class X { const string|int K = 'a', L = 1; } class Y extends X { const int K = 1, L = 2; }
+---
+$x = $a instanceof null;
+---
+$x = $a instanceof true;
+---
+$x = $a instanceof static;
+---
+$x = $a instanceof self;
+---
+$x = $a instanceof int;
+---
+$x = $a instanceof namespace\A;
+---
+$x = $a instanceof \A\B;
+---
+$x = $a instanceof A::$s;
+---
+$x = $a instanceof $b::$s;
+---
+$x = $a instanceof $b->p;
+---
+$x = $a instanceof $b?->p;
+---
+$x = $a instanceof $b->p->q[0];
+---
+$x = $a instanceof $b[0];
+---
+$x = $a instanceof $$b;
+---
+$x = $a instanceof ${'b'};
+---
+$x = $a instanceof ($b);
+---
+$x = $a instanceof ($b . 'c');
+---
+$x = $a instanceof (f());
+---
+$x = $a instanceof ("t");
+---
+$x = $a instanceof $b instanceof $c;
+---
+$x = $a instanceof B instanceof C;
+---
+$x = !$a instanceof B;
+---
+$x = $a instanceof static::$s;
+---
+$x = $a instanceof $b->{$c};
+---
+$x = $a instanceof enum;
+---
+$x = isset($a,);
+---
+$x = isset($a, $b,);
+---
+unset($a,);
+---
+exit(1, 2);
+---
+exit(n: 1);
+---
+exit(status: 1);
+---
+exit(...$a);
+---
+exit(1,);
+---
+die(status: 1);
+---
+f(...$a, n: 1);
+---
+$c = &$a;
+---
+$a =& f();
+---
+$a =& $b->m();
+---
+$a =& A::m();
+---
+$a =& $b ?? $c;
+---
+$a =& $b + 1;
+---
+namespace N; $a =& strlen($c);
+---
+$a =& strlen($c, $d);
+---
+$a =& strlen(...$c);
+---
+$a =& strlen(string: $c);
+---
+$a =& is_callable($c);
+---
+$a =& is_numeric($c);
+---
+$a =& intval($c, 10);
+---
+$a =& defined($c);
+---
+$a =& chr(65);
+---
+$a =& chr($c);
+---
+$a =& ord('a');
+---
+$a =& ord($c);
+---
+$a =& call_user_func('f');
+---
+$a =& call_user_func($c, 1);
+---
+$a =& call_user_func_array($c, []);
+---
+$a =& in_array($c, [1, 2]);
+---
+$a =& in_array($c, $d);
+---
+$a =& count($c, 1);
+---
+$a =& array_slice($c, 1);
+---
+$a =& key_exists($c, $d);
+---
+$a =& sprintf($c);
+---
+$a =& printf('%s', $c);
+---
+$a =& dirname(__FILE__);
+---
+$a =& constant('X');
+---
+$a =& func_get_arg(0);
+---
+$a =& ini_get('x');
+---
+$a =& extension_loaded('x');
+---
+$a =& function_exists('x');
+---
+$a =& array_map(null, $c);
+---
+$a =& implode(',', $c);
+---
+$a =& json_encode($c);
+---
+$a =& method_exists($c, 'x');
+---
+$a =& abs($c);
+---
+$a =& compact('c');
+---
+foreach ($a as f($c)[0]) {}
+---
+function &f() { return strlen($c); }
+---
+function &f() { yield strlen($c); }
+---
+sort(strlen($c));
+---
+f(strlen($c)[0]);
+---
+function strlen2($a) {} $a =& strlen2($c);
+---
+$a =& func_get_args();
+---
+$a =& func_num_args();
+---
+$a =& defined('A::B');
+---
+$a =& defined('N\X');
+---
+$a =& defined('\X');
+---
+$a =& defined('X', 1);
+---
+$a =& defined(X);
+---
+$a =& in_array($c, $d, true);
+---
+$a =& in_array($c, [1, 2], false);
+---
+$a =& in_array($c, [1, $d], true);
+---
+$a =& in_array($c, [1.5, 2.5], true);
+---
+$a =& in_array($c, [true, false], true);
+---
+$a =& in_array($c, [null], true);
+---
+$a =& in_array($c, [1, 2]);
+---
+$a =& in_array($c, [K, 2], true);
+---
+$a =& get_class($c, $d);
+---
+$a =& count();
+---
+$a =& strlen();
+---
+$a =& sprintf('%d');
+---
+$a =& sprintf("a$b", $c);
+---
+$a =& sprintf('%f', $c);
+---
+$a =& sprintf('%x', $c);
+---
+$a =& sprintf('%5s', $c);
+---
+$a =& sprintf('%s %s', $c);
+---
+$a =& sprintf('%1$s', $c);
+---
+$a =& sprintf('%s', ...$c);
+---
+$a =& sprintf(format: '%s', values: $c);
+---
+$a =& sprintf(K, $c);
+---
+function f() { $a =& array_slice(func_get_args(), $n); }
+---
+function f() { $a =& array_slice(func_get_args()); }
+---
+function f() { $a =& array_slice(func_get_args(), 1, 2); }
+---
+function f() { $a =& array_slice(func_get_args(), -1); }
+---
+function f() { $a =& array_slice(func_get_args(), '1'); }
+---
+function f() { $a =& array_slice(func_get_args(), 1, null); }
+---
+$a =& array_slice(func_get_args(), 1);
+---
+$a =& is_null($c, $d);
+---
+namespace N; use function count; $a =& strlen($c);
+---
+$a =& call_user_func('f');
+---
+$a =& is_iterable($c);
+---
+$a =& is_countable($c);
+---
+$a =& get_object_vars($c);
+---
+$a =& array_map(fn() => 1, $c);
+---
+$a =& min($c, $d);
+---
+$a =& str_contains($c, 'a');
+---
+$a =& array_key_exists($c, $d, $e);
+---
+$a =& array_key_exists($c);
+---
+$a =& count($c, COUNT_RECURSIVE);
+---
+$a =& gettype();
+---
+$a =& get_called_class(1);
+---
+$a =& func_get_args(1);
+---
+$a =& boolval();
+---
+$a =& strval($c, $d);
+---
+$a =& constant('X');
+---
+$a =& assert($c);
+---
+$a =& compact('c');
+---
+$a =& iterator_to_array($c);
+---
+$a =& array_key_first($c);
+---
+$a =& is_a($c, 'A');
+---
+$a =& is_subclass_of($c, 'A');
+---
+$a =& property_exists($c, 'a');
+---
+$a =& ini_set('a', 'b');
+---
+$a =& array_values($c);
+---
+$a =& array_keys($c);
+---
+$a =& array_search($c, [1, 2], true);
+---
+$a =& array_merge($c);
+---
+$a =& str_repeat('a', 2);
+---
+$a =& trim($c);
+---
+$a =& mb_strlen($c);
+---
+$a =& abs(-1);
+---
+$a =& strtolower('A');
+---
+$a =& ctype_digit($c);
+---
+$a =& clone_with($c);
+---
+$a =& array_is_list($c);
+---
+$a =& array_any($c, fn() => 1);
+---
+$a =& is_long(...$c);
+---
+$a =& is_long(value: $c);
+---
+$a =& count(value: $c);
+---
+$a =& get_class(...[]);
+---
+$a =& get_class(object: $c);
+---
+foreach (strlen($c) as $v) {}
+---
+foreach (f($c) as &$v) {}
+---
+function &f() { return (strlen($c)); }
+---
+$a = &$b[strlen($c)];
+---
+strlen($c)::$s = 1;
+---
+strlen($c)::$s->p = 1;
+---
+$a = &strlen($c)::$s;
+---
+$a =& strlen($c)->m();
+---
+$b = strlen($c)->p;
+---
+isset(strlen($c)->p);
+---
+f(strlen($c)->p);
+---
+function f() { static $a; $g = function () { static $a; }; }
+---
+function f($a) { static $a; }
+---
+function f() { global $a; static $a; }
+---
+function f() { static $a; global $a; }
+---
+function f() { static $A, $a; }
+---
+class A { function __toString(): string {} }
+---
+class A { function __toString(): never {} }
+---
+class A { function __clone(): void {} }
+---
+class A { function __clone(): never {} }
+---
+class A { function __get($a): void {} }
+---
+class A { function __set($a, $b): void {} }
+---
+class A { function __set($a, $b): never {} }
+---
+class A { function __isset($a): bool {} }
+---
+class A { function __isset($a): true {} }
+---
+class A { function __unset($a): never {} }
+---
+class A { static function __set_state($a): object {} }
+---
+class A { static function __set_state($a): static {} }
+---
+class A { static function __set_state($a): A {} }
+---
+class A { function __debugInfo(): ?array {} }
+---
+class A { function __debugInfo(): array {} }
+---
+class A { function __serialize(): array {} }
+---
+class A { function __unserialize(array $a): void {} }
+---
+class A { function __wakeup(): void {} }
+---
+class A { function __invoke(): int {} }
+---
+class A { function __call($a, $b): int {} }
+---
+class A { static function __callStatic($a, $b): int {} }
+---
+$x = 1 |> (fn($x) => $x);
+---
+$x = 1 |> function ($x) { return $x; };
+---
+$GLOBALS['a'] ??= 1;
+---
+$GLOBALS['a'] .= 1;
+---
+f($GLOBALS);
+---
+sort($GLOBALS);
+---
+$GLOBALS->a = 1;
+---
+$GLOBALS['a']['b'] = 1;
+---
+('A')::$s;
+---
+(A::K)::$s;
+---
+('A')::class;
+---
+$x = ("a" . "b")::$s;
+---
+$x = (PHP_EOL)::$s;
+---
+$x = (__CLASS__)::$s;
+---
+$x = "A"::$s;
+---
+$x = (1)->a;
+---
+$x = true ? 1 : function () { return 1; };
+---
+$x = true ? 1 : static fn() => $this;
+---
+$x = fn() => yield;
+---
+class A { const B = 1; }
+---
+$x = true ? 1 : new static;
+---
+$x = false && yield;
+---
+$x = true || yield;
+---
+$x = $a ? $b and $c : $d;
+---
+$x = $a ? $b or $c : $d;
+---
+$x = $a ? $b xor $c : $d;
+---
+$x = $a ? $b = 1 : $d;
+---
+$x = $a ? print $b : $d;
+---
+$x = $a ? $b : $c and $d;
+---
+$x = $a ? $b ? $c : $d : $e;
+---
+$x = $a ?: $b and $c ?: $d;
+---
+$x = match (1) { 1 => $a and $b };
+---
+$x = [$a and $b];
+---
+f($a and $b);
+---
+$x = $a ? throw $b : $c;
+---
+$x = $a ? fn() => 1 : $c;
+---
+$x = $a ? $b |> f(...) : $c;
+---
+["t" ? [$a, $b] = K : yield $b, $c ??= $c ? $a ?: 1 : $c, [][0]];
+---
+["t" ? [$a, $b] = K : yield $b];
+---
+[[][0]];
+---
+$x = [1][0];
+---
+$x = [][0];
+---
+$x = [1][1];
+---
+f([][0]);
+---
+$x = ["a" => 1]["b"];
+---
+$x = $a ? [][0] : 1;
+---
+function f() { $x = [][0]; }
+---
+$x = [$a][0];
+---
+$x = [K][0];
+---
+$x = [1, 2][1];
+---
+$x = [$this, [][0]];
+---
+$x = [static fn() => 1, [][0]];
+---
+$x = isset([][0]);
+---
+$x = [][0] ?? 1;
+---
+$x = [[]][0][0];
+---
+$x = [1][0][0];
+---
+$x = "abc"[5];
+---
+$x = "abc"[1];
+---
+$x = [1 ?? yield];
+---
+$x = [true ? 1 : yield];
+---
+$x = [false && yield];
+---
+$x = [true || yield];
+---
+$x = [$a && (true ? 1 : yield)];
+---
+$x = [PHP_EOL ? 1 : yield];
+---
+$x = [(1 + 1) ? 1 : yield];
+---
+$x = [!0 ? 1 : yield];
+---
+$x = ['k' => true ? 1 : yield];
+---
+$x = [true ? 1 : yield => 1];
+---
+$x = [[true ? 1 : yield]];
+---
+$x = [-(true ? 1 : yield)];
+---
+$x = [1 + (true ? 1 : yield)];
+---
+$x = [(true ? 1 : yield)[0]];
+---
+$x = array(true ? 1 : yield);
+---
+$x = [...(true ? [1] : yield)];
+---
+$x = [&$a, true ? 1 : yield];
+---
+$x = [true ?: yield];
+---
+$x = [false ? yield : (true ? 1 : yield)];
+---
+$x = [$a ? 1 : (true ? 2 : yield)];
+---
+$x = [false ? $a[] : 1];
+---
+$x = [false ? X[] : 1];
+---
+$x = [true ? 1 : $this = 1];
+---
+$x = [__LINE__ ? 1 : yield];
+---
+$x = [__CLASS__ ? yield : 1];
+---
+$x = [1 <=> 2 ? 1 : yield];
+---
+$x = ["a" . "b" ? 1 : yield];
+---
+$x = [[] ? yield : 1];
+---
+$x = [[1] ? 1 : yield];
+---
+$x = [null ? yield : 1];
+---
+$x = [true ? 1 : isset(1)];
+---
+$x = [A::class ? 1 : yield];
+---
+$x = [\true ? 1 : yield];
+---
+$x = [TRUE ? 1 : yield];
+---
+$x = [(int) true ? 1 : yield];
+---
+$x = [~1 ? 1 : yield];
+---
+[&$a] = f();
+---
+[&$a] = $b->m();
+---
+[&$a] = $b;
+---
+[&$a] = $b[0];
+---
+[&$a] = $b->c;
+---
+[&$a] = A::$b;
+---
+[&$a] = ($b);
+---
+[[&$a]] = $b;
+---
+foreach ($a as [&$b]) {}
+---
+[&$a] = $$b;
+---
+[&$a] = (fn() => 1)();
+---
+list(&$a) = $b;
+---
+[$a] = 1;
+---
+[&$a] = $b[];
+---
+[&$a] = $b->c[0]->d;
+---
+[&$a] = A::$b[0];
+---
+[&$a] = $b::$c;
+---
+[&$a] = strlen($b);
+---
+[&$a] = (clone $b);
+---
+[&$a] = $this;
+---
+[&$a] = $GLOBALS;
+---
+[&$a] = $GLOBALS['x'];
+---
+[$a] = [&$b] = $c;
+---
+[&$a] = $b->c();
+---
+[&$a] = A::m();
+---
+[&$a] = ${'b'};
+---
+[&$a] = $b->{'c'};
+---
+[&$a] = static::$b;
+---
+(1.5)?->p;
+---
+(1)?->p;
+---
+$x = (1.5)?->p;
+---
+(1.5)->p;
+---
+"a"?->p;
+---
+[1]?->p;
+---
+A::K?->p;
+---
+$x = A::K?->p;
+---
+X?->p;
+---
+(X)?->p;
+---
+f()?->p;
+---
+$a?->p;
+---
+(1.5)?->p();
+---
+(1.5)?->p->q;
+---
+isset((1.5)?->p);
+---
+echo (1.5)?->p;
+---
+$c[[]] =& strlen(__CLASS__);
+---
+class A { function m() { $c[[]] =& strlen(__CLASS__); } }
+---
+$c[[]] =& strlen("ab");
+---
+$c[[]] =& strlen(K);
+---
+$c[[]] =& count([1]);
+---
+$c[[]] =& is_int(1);
+---
+$c[[]] =& gettype(1);
+---
+$c[[]] =& intval("1");
+---
+$c[0] =& strlen($b);
+---
+$c[[]] =& strlen($b);
+---
+$c[] =& strlen($b);
+---
+$c->p =& strlen($b);
+---
+A::$p =& strlen($b);
+---
+$c[0][1] =& strlen($b);
+---
+$$c =& strlen($b);
+---
+$c[$d] =& count($b);
+---
+$c[0] =& func_get_args();
+---
+function f() { $c[0] =& func_get_args(); }
+---
+`ls`;
+---
+`ls` and 1;
+---
+false and yield;
+---
+@false && yield;
+---
+!false || yield;
+---
+-0 && yield;
+---
+${"c$d"} =& strlen($b);
+---
+class X { public protected(set) int $p; } class Y extends X { public int $p; }
+---
+class X { public protected(set) int $p; } class Y extends X { public protected(set) int $p; }
+---
+class X { protected int $p; } class Y extends X { public protected(set) int $p; }
+---
+abstract class X { abstract public int $p { get; } } class Y extends X { public private(set) int $p; }
+---
+abstract class X { abstract public int $p { get; } } class Y extends X { public protected(set) int $p; }
+---
+abstract class X { abstract public int $p { get; } } class Y extends X { public readonly int $p; }
+---
+abstract class X { abstract public int $p { set; } } class Y extends X { public int $p { set => $value; } }
+---
+class X { public readonly int $p; } class Y extends X { public readonly int $p; }
+---
+class X { public readonly int $p; } class Y extends X { public public(set) readonly int $p; }
+---
+interface I { public int $p { set; } } class Y implements I { public readonly int $p; }
+---
+interface I { public int $p { get; } } class Y implements I { public readonly int $p; }
+---
+class X { private private(set) int $p; } class Y extends X { public int $p; }
+---
+trait T { public int $p; } class Y { use T; public protected(set) int $p; }
+---
+trait T { public protected(set) int $p; } class Y { use T; public int $p; }
+---
+trait T { public protected(set) int $p; } class X { use T; } class Y extends X { public private(set) int $p; }
+---
+readonly class X { public int $p; } readonly class Y extends X { public int $p; }
+---
+readonly class X { public int $p; } readonly class Y extends X { public protected(set) int $p; }
+---
+class X { protected readonly int $p; } class Y extends X { public readonly int $p; }
+---
+abstract class X { public int $p { get => 1; } } class Y extends X { public protected(set) int $p; }
+---
+class X { public function __construct(public readonly int $p) {} } class Y extends X { public function __construct(public readonly int $p) {} }
+---
+class X { public protected(set) int $p { set { $this->p = $value; } } }
+---
+class X { public protected(set) int $p { get => 1; set {} } }
+---
+abstract class X { abstract public int $p { get; } } class Y extends X { public readonly int $p; }
+---
+abstract class X { abstract public int $p { set; } } abstract class Y extends X { public public(set) readonly int $p; }
+---
+interface I { public int $p { set; } } class Y implements I { public readonly int $p; }
+---
+interface I { public int $p { get; set; } } class Y implements I { public public(set) readonly int $p; }
+---
+interface I { public int $p { set; } } abstract class X implements I {} class Y extends X { public readonly int $p; }
+---
+class X { public private(set) int $p { get => $this->p; } }
+---
+class X { public protected(set) int $p { get => 1; set => 2; } }
+---
+class X { public function __construct(public protected(set) int $p { get => $this->p; }) {} }
+---
+class X { public protected(set) int $p { set => $value; } }
+---
+class X { public protected(set) int $p { set { echo $this->p; } } }
+---
+abstract class X { abstract public protected(set) int $p { get; set; } }
+---
+function &g() { return $c?->p->m(); }
+---
+function &g() { return $c?->m(); }
+---
+function &g() { yield $c?->m(); }
+---
+function &g() { yield 1 => $c?->p->m(); }
+---
+function &g() { return A::m($c?->p); }
+---
+function &g() { return strlen($c); }
+---
+$f = fn&() => $c?->m();
+---
+function &g() { return ($c?->m()); }
+---
+function &g() { return $c?->p::m(); }
+---
+~-1 && yield;
+---
+~0 || yield;
+---
+$x = [PHP_EOL ? 1 : yield];
+---
+$x = [\PHP_EOL ? 1 : yield];
+---
+$x = [K, true ? 1 : yield];
+---
+$x = [E_ALL ? 1 : yield];
+---
+$x = [PHP_VERSION ? 1 : yield];
+---
+$x = [M_PI ? 1 : yield];
+---
+$x = [__LINE__ ? 1 : yield];
+---
+$x = [FILTER_FLAG_NONE ? yield : 1];
+---
+$x = [PHP_INT_MAX ? 1 : yield];
+---
+$x = [TRUE ? 1 : yield];
+---
+$x = [false && K];
+---
+$x = [K ? [] : 1];
+---
+$x = [PHP_EOL ? 1 : $a[]];
+---
+namespace N; $x = [\M_PI ? 1 : yield];
+---
+namespace N; $x = [__LINE__ ? 1 : yield];
+---
+namespace N; $x = [true ? 1 : yield];
+---
+namespace N; $x = [TRUE ? 1 : yield];
+---
+namespace N; $x = [\true ? 1 : yield];
+---
+namespace N; $x = [__NAMESPACE__ ? 1 : yield];
+---
+namespace N; use const PHP_EOL; $x = [PHP_EOL ? 1 : yield];
+---
+namespace { $x = [PHP_EOL ? 1 : yield]; }
+---
+namespace N; $x = [PHP_EOL ? [] : 1];
+---
+~"a" || yield;
+---
+~"" && yield;
+---
+~"\xCF" && yield;
+---
+~"ab" || yield;
+---
+~'0' || yield;
+---
+~"\u{CF}" || yield;
+---
+sort($a[0]);
+---
+sort(f()[0]);
+---
+sort("a");
+---
+sort(K);
+---
+f("a"[0]);
+---
+sort(...["a"[0]]);
+---
+namespace N; sort("a"[0]);
+---
+foreach (clone $b as $v) {}
+---
+foreach ("a"[0] as &$v) {}
+---
+foreach (K[0] as &$v) {}
+---
+foreach ([1][0] as &$v) {}
+---
+foreach ($a[] as &$v) {}
+---
+foreach (A::$s[] as &$v) {}
+---
+foreach (A::{$a} as &$v) {}
+---
+foreach (f()[] as &$v) {}
+---
+foreach ($a->b[] as &$v) {}
+---
+foreach ($a[0][] as &$v) {}
+---
+foreach ([] as &$v) {}
+---
+foreach ([1, 2] as &$v) {}
+---
+foreach (K as &$v) {}
+---
+foreach (f() as &$v) {}
+---
+foreach (new A as &$v) {}
+---
+foreach ($a?->b as &$v) {}
+---
+foreach ($a + $b as &$v) {}
+---
+foreach ("a" as &$v) {}
+---
+foreach ($a as $k => &$v) {}
+---
+foreach (A::K as &$v) {}
+---
+foreach ($$a as &$v) {}
+---
+foreach ($this as &$v) {}
+---
+foreach (A::$s as &$v) {}
+---
+sort(clone $b);
+---
+foreach (clone($b, []) as &$v) {}
+---
+foreach (clone(object: $b) as &$v) {}
+---
+foreach (\clone($b, []) as &$v) {}
+---
+(clone($b, []))->p = 1;
+---
+function &f() { return clone $b; }
+---
+[&$a] = clone $b;
+---
+sort(f(...));
+---
+function &g() { return f(...); }
+---
+[&$a] = f(...);
+---
+$x = (__FILE__)::$s;
+---
+$x = (__CLASS__)::$s;
+---
+$x = (A)::$s;
+---
+$x = (A)::K;
+---
+$x = (A)::m();
+---
+$x = (PHP_EOL)::$s;
+---
+$x = ("a" . "b")::$s;
+---
+$x = (self)::$s;
+---
+class A { function f() { return (self)::$s; } }
+---
+$x = (A\B)::$s;
+---
+const A = __LINE__ ? 1 : Y[];
+---
+$x = new (@"A");
+---
+$x = (@"A")::$s;
+---
+class C { const K = 1; const A = self::K ? 1 : Y[]; }
+---
+class C { const K = 0; const A = self::K ? Y[] : 1; }
+---
+class C { const K = 1; const A = C::K ? 1 : Y[]; }
+---
+class C { const K = 1; } const A = C::K ? 1 : Y[];
+---
+interface I { const K = 1; const A = self::K ? 1 : Y[]; }
+---
+enum E { const K = 1; const A = self::K ? 1 : Y[]; }
+---
+class C { const K = 1; public $p = self::K ? 1 : Y[]; }
+---
+class C { const K = 0; const A = self::K ? Y[] : 1; }
+---
+class D { const K = 0; } class C { const A = D::K ? Y[] : 1; }
+---
+class C { const K = 0; const A = self::K ?? Y[]; }
+---
+class C { const K = "0"; const A = self::K ? Y[] : 1; }
+---
+$x = ["\x30" ? yield : 1];
+---
+$x = ["\0" ? 1 : yield];
+---
+$x = ['\0' ? 1 : yield];
+---
+$x = ["\u{30}" ? yield : 1];
+---
+$x = ["\60" ? yield : 1];
+---
+$x = ["\460" ? yield : 1];
+---
+$x = ["\q" ? 1 : yield];
+---
+function f($a = true ? 1 : Y[]) {}
+---
+class C { const K = 1; #[A(self::K ? 1 : Y[])] function f() {} }
+---
+class D { const K = 0; } #[A(D::K ? Y[] : 1)] function f() {}
+---
+class C { const K = 0; public $p = self::K ? Y[] : 1; }
+---
+class D { const K = 0; } function f() { static $a = D::K ? Y[] : 1; }
+---
+class D { const K = 0; } const A = D::K ? Y[] : 1;
+---
+enum E { case A; const K = 0; const B = self::K ? Y[] : 1; }
+---
+class C { const K = 0; const A = C::K ? Y[] : 1; }
+---
+namespace N; class C { const K = 0; const A = C::K ? Y[] : 1; }
+---
+namespace N; class C { const K = 0; const A = \N\C::K ? Y[] : 1; }
+---
+function f() { static $a = true ? 1 : Y[]; }
+---
+function f() { static $a = PHP_EOL ? 1 : $b[]; }
+---
+function f() { static $a = f($b[]); }
+---
+function f() { static $a = [true ? 1 : $b[]]; }
+---
+function f() { static $a = true ?: $b[]; }
+---
+function f() { static $a = 1 ?? $b[]; }
+---
+function f() { static $a = true ? 1 : yield; }
+---
+function f() { static $a = yield; }
+---
+static $a = true ? 1 : yield;
+---
+function f() { static $a = $this; }
+---
+function f() { static $a = 1, $b = true ? 2 : $c[]; }
+---
+function f() { static $a = false && f($b[]); }
+---
+function f() { static $a = false && (1 ? 2 : $b[]); }
+---
+function f() { static $a = false && (1 ?? $b[]); }
+---
+function f() { static $a = false && ($c instanceof $b[]); }
+---
+$x = [false && f($b[])];
+---
+$x = [false && (true ? 1 : $b[])];
+---
+function f() { static $a = false && @$b[]; }
+---
+function f() { static $a = false && ($b[] = 1); }
+---
+class A { public $p { get { yield; } } }
+---
+class A { public iterable $p { get { yield; } } }
+---
+class A { public Generator $p { get { yield; } } }
+---
+class A { public mixed $p { get { yield; } } }
+---
+class A { public Traversable $p { get { yield; } } }
+---
+class A { public int|Generator $p { get { yield; } } }
+---
+class A { public $p { get => yield; } }
+---
+class A { public object $p { get { yield; } } }
+---
+abstract class A { public $p { &get { yield; } } }
+---
+class A { public $p { set { $f = function () { yield; }; } } }
+---
+$x = [$a, [] => 1];
+---
+$x = [[] => $a];
+---
+$x = [[$a] => 1];
+---
+$x = [K => 1, [] => 2];
+---
+$x = [new A => 1];
+---
+$x = [null => 1];
+---
+$x = [1.5 => 1];
+---
+$x = [true => 1];
+---
+$x = [PHP_EOL => 1];
+---
+$x = [[] => 1, ...$b];
+---
+$x = [&$a, [] => 1];
+---
+[[] => $a] = $b;
+---
+$x = [($a ? [] : []) => 1];
+---
+$x = [[1][0] => 1];
+---
+const A = [X => 1, [] => 2];
+---
+const A = true ? 1 : [[] => 1];
+---
+const A = [K ? [] : 1 => 1];
+---
+trait T {} class P { function f(): T {} } class C extends P { function f(): T {} }
+---
+interface I {} class P implements I { function f(): I {} } class C extends P { function f(): P {} }
+---
+interface I {} class P { function f(): I {} } class D implements I {} class C extends P { function f(): D {} }
+---
+interface J {} interface I extends J {} class P { function f(): J {} } class C extends P { function f(): I {} }
+---
+class D extends Exception {} class P { function f(): Exception {} } class C extends P { function f(): D {} }
+---
+class D extends Exception {} class P { function f(): Throwable {} } class C extends P { function f(): D {} }
+---
+class D extends Exception {} class P { function f(): Stringable {} } class C extends P { function f(): D {} }
+---
+class D extends Exception {} class E extends D {} class P { function f(): Exception {} } class C extends P { function f(): E {} }
+---
+class D extends Exception {} class E extends D {} class P { function f(): D {} } class C extends P { function f(): E {} }
+---
+class D extends Exception {} class P { function f(): object {} } class C extends P { function f(): D {} }
+---
+class D extends ArrayIterator {} class P { function f(): Traversable {} } class C extends P { function f(): D {} }
+---
+class D extends ArrayIterator {} class P { function f(): iterable {} } class C extends P { function f(): D {} }
+---
+class D extends ArrayIterator {} class P { function f(): Countable {} } class C extends P { function f(): D {} }
+---
+class D extends Exception implements Countable { function count(): int {} } class P { function f(): Countable {} } class C extends P { function f(): D {} }
+---
+class D extends Exception { function __toString(): string {} } class P { function f(): Stringable {} } class C extends P { function f(): D {} }
+---
+class P { function f(): Exception {} } class C extends P { function f(): D {} } class D extends Exception {}
+---
+interface I {} class P { public I $p; } class C extends P { public I $p; }
+---
+class D extends Exception {} class P { function f(): D|int {} } class C extends P { function f(): D {} }
+---
+$b = [1]; echo "x ${b['k']} y";
+---
+$b = [1]; echo "x ${b[$c->d]} y";
+---
+echo "x ${b[f()]} y";
+---
+echo "x ${b->c} y";
+---
+echo "x ${b::c} y";
+---
+echo "x ${b()} y";
+---
+echo "x ${'a' . 'b'} y";
+---
+echo "x ${$a[1]} y";
+---
+echo "x ${b [1]} y";
+---
+echo "x ${b[1] } y";
+---
+echo "x ${b
+} y";
+---
+echo "${b[[]]}";
+---
+$x = "${a}" . "${a[0]}" . "${a ?? 1}";
+---
+function &f() { return $c[]; }
+---
+function &f() { return $c[]; $g = function () { yield; }; }
+---
+function &f() { return $c[]; $g = fn () => yield; }
+---
+function &f() { return $c[]; new class { function g() { yield; } }; }
+---
+false && yield;
+---
+function f(): void { $g = function () { yield; }; }
+---
+$f = fn&() => $c[];
+---
+function &f() { return $c[0]; yield; }
+---
+function &f() { yield $c[]; }
+---
+foreach ($b?->p as &$a) {}
+---
+foreach ($b?->p->q as &$a) {}
+---
+const K = 0 ? $b : 1.5;
+---
+const K = 1 ? 1.5 : $b;
+---
+const K = 1 ?: $b;
+---
+const K = 1 ?? $b;
+---
+const K = false && $b;
+---
+const K = true || $b;
+---
+const K = "" ? $b : 1;
+---
+const K = "0" ? $b : 1;
+---
+const K = [] ? $b : 1;
+---
+const K = 0.0 ? $b : 1;
+---
+const K = (1 - 1) ? $b : 1;
+---
+const K = !1 ? $b : 1;
+---
+class C { const K = 0 ? $b : 1; }
+---
+function f($a = 0 ? $b : 1) {}
+---
+class C { public $p = 0 ? $b : 1; }
+---
+const K = null ? $b : 1;
+---
+const K = 0 ? f() : 1;
+---
+const K = 1 ? 2 : (0 ? $b : 3);
+---
+const K = 0 ? $b[] : 1;
+---
+const K = 0 ? [[] => 1] : 1;
+---
+const K = 1 ?? $b[];
+---
+const K = 1 ?? [[] => 1];
+---
+class C { const K = false && new A; }
+---
+class C { const K = 0 ? new A : 1; }
+---
+const K = false && static::X;
+---
+const K = 0 ? static::X : 1;
+---
+const K = false && f();
+---
+const K = false && `ls`;
+---
+const K = false && exit;
+---
+const K = 0 ? exit : 1;
+---
+const K = false && $b = 1;
+---
+const K = false && (function () {});
+---
+const K = false && match (1) { default => 1 };
+---
+const K = false && $b instanceof A;
+---
+const K = false && ($b ? 1 : 2);
+---
+const K = [1][0] ? 1 : $b;
+---
+const K = (int) "1" ? 1 : $b;
+---
+const K = "a" . "" ? 1 : $b;
+---
+const K = 1 <=> 1 ? $b : 1;
+---
+const K = __LINE__ ? 1 : $b;
+---
+const K = __CLASS__ ? $b : 1;
+---
+class C { const K = __CLASS__ ? 1 : $b; }
+---
+function f($a = (1 - 1) ? $b : 1) {}
+---
+class C { const X = 0; const K = self::X ? $b : 1; }
+---
+const K = 1.0 ? 1 : $b;
+---
+const K = -0.0 ? $b : 1;
+---
+const K = "0.0" ? 1 : $b;
+---
+const K = 1 ? 1 : $b[];
+---
+const K = 1 ? 1 : [[] => 1];
+---
+const K = false && 0 ? $b : 1;
+---
+const K = (false && $b) ? $b : 1;
+---
+const K = 1 + (0 ? $b : 1);
+---
+const K = [0 ? $b : 1];
+---
+const K = null ?? 0 ?? $b;
+---
+const K = (string) null ? $b : 1;
+---
+class P { function h(): callable {} } class C extends P { function h(): Zed {} }
+---
+class P { function h(): callable {} } class C extends P { function h(): Closure {} }
+---
+class P { function h(): callable|Zed2 {} } class C extends P { function h(): Zed {} }
+---
+class P { function h(): object {} } class C extends P { function h(): Zed&Zod {} }
+---
+class P { function h(): object {} } class C extends P { function h(): Zed {} }
+---
+class P { function f(Zed $a) {} } class C extends P { function f(callable $a) {} }
+---
+class P { function f(Closure $a) {} } class C extends P { function f(callable $a) {} }
+---
+class P { function h(): callable|A {} } class C extends P { function h(): Zed {} }
+---
+class A {} class P { function h(): callable|A {} } class C extends P { function h(): Zed {} }
+---
+class P { function h(): ?object {} } class C extends P { function h(): (Zed&Zod)|null {} }
+---
+class A {} class P { function h(): callable|object {} } class C extends P { function h(): Zed {} }
+---
+trait T {} function f(T $a) {}
+---
+trait T {} function f(): T {}
+---
+trait T {} class C { public T $p; }
+---
+$x = [false ? [] : 1 => 1];
+---
+fn() => PHP_EOL and yield from $b;
+---
+fn() => $a and yield;
+---
+fn() => $a or yield;
+---
+fn() => $a xor yield;
+---
+$f = fn() => $a and yield;
+---
+fn() => $a = yield;
+---
+PHP_EOL || new A()->p = $b;
+---
+\PHP_EOL || new A()->p = $b;
+---
+!PHP_EOL && new A()->p = $b;
+---
+E_ALL & 0 && new A()->p = $b;
+---
+function f() { static $s = "t" ? $b : $c ? 1 : 2; }
+---
+const K = "t" ? 1 : 2 ? 3 : 4;
+---
+const K = X ? 1 : 2 ? 3 : 4;
+---
+function f($a = 1 ? 2 : 3 ? 4 : 5) {}
+---
+$x = [1 ? 2 : 3 ? 4 : 5];
+---
+$x = [1 ? $b : 3 ? 4 : 5];
+---
+$x = 1 ? 2 : (3 ? 4 : 5);
+---
+$x = (match ($a) { default => 1 })::$s;
+---
+class X { function h(C $a) {} public $q; } class A extends X { function h(Y $a) {} protected $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} protected int $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} protected $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} public $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} public string $q; }
+---
+class X { function h(C $a) {} public Y|Zed $q; } class A extends X { function h(Y|Zed $a) {} protected $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} public ?int $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} public static int $q; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} public readonly int $q; }
+---
+class X { function h(C $a) {} public Zed $q; } class A extends X { function h(Y $a) {} public Zod $q; }
+---
+class X { function h(C $a) {} const K = 1; } class A extends X { function h(Y $a) {} private const K = 1; }
+---
+class X { function h(C $a) {} public int $q; } class A extends X { function h(Y $a) {} public int $q { get => 1; } }
+---
+class X { protected function h(C $a0) {} public Y|Zed $q; }
+class A extends X { protected $q; function h(Y|Zed $a0) {} }
+class C {}
+---
+class X { protected function h(C $a0) {} public $q; }
+class A extends X { protected $q; function h(Y|Zed $a0) {} }
+class C {}
+---
+class X { protected function h(C $a0) {} public $q; }
+class A extends X { protected $q; function h(Y $a0) {} }
+class C {}
+---
+class X { function h(C $a0) {} public $q; }
+class A extends X { protected $q; function h(Y $a0) {} }
+class C {}
+---
+class X { function h(C $a0) {} public $q; }
+class A extends X { protected $q; function h(Y $a0) {} }
+class C extends Exception {}
+---
+class X { function h(): C {} public $q; }
+class A extends X { protected $q; function h(): Y {} }
+class C {}
+---
+class X { function h(): X {} } class A extends X { function h(): static {} }
+---
+class X { function h(): B|X {} } class A extends X { function h(): static {} }
+---
+class X { function h(): B {} public $q; } class A extends X { protected $q; function h(): A {} }
+---
+class X { function h(): self {} } class A extends X { function h(): static {} }

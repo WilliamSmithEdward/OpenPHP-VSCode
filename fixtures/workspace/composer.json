@@ -1,0 +1,12 @@
+{
+    "name": "openphp/fixture",
+    "description": "The project the integration suite and the Run Extension launch open.",
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "scripts": {
+        "greet": "@php -r \"echo 'hello';\""
+    }
+}

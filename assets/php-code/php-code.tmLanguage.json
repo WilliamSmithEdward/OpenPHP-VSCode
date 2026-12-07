@@ -1,0 +1,19 @@
+{
+  "name": "PHP Quick Info",
+  "scopeName": "source.php.openphp-code",
+  "comment": "The one line a hover shows for a declaration, as Visual Studio's Quick Info shows C#: `string User::getName(int $id = 0)`, `(property) int User::$age`, `class App\\Model\\User`. It is not PHP, so the editor's PHP grammar would colour it wrongly. The scopes are the PHP grammar's, so a theme colours each part as it colours PHP.",
+  "patterns": [
+    { "match": "^\\((?:local variable|parameter|property|constant)\\)", "name": "meta.quickinfo.kind.openphp" },
+    { "match": "'(?:[^'\\\\]|\\\\.)*'", "name": "string.quoted.single.php" },
+    { "match": "\"(?:[^\"\\\\]|\\\\.)*\"", "name": "string.quoted.double.php" },
+    { "match": "\\$[A-Za-z_\\x{80}-\\x{10FFFF}][\\w\\x{80}-\\x{10FFFF}]*", "name": "variable.other.php" },
+    { "match": "\\b(?:abstract|final|readonly|static|class|interface|trait|enum|new)\\b(?!\\s*[(:])", "name": "storage.type.php" },
+    { "match": "\\b(?:true|false|null|TRUE|FALSE|NULL)\\b", "name": "constant.language.php" },
+    { "match": "\\b(?:int|float|string|bool|array|mixed|void|never|iterable|callable|object|self|parent|resource|list|positive-int|negative-int|non-empty-string|non-empty-array|class-string|numeric|scalar)\\b(?![\\w\\\\(])", "name": "keyword.other.type.php" },
+    { "match": "[A-Za-z_\\x{80}-\\x{10FFFF}][\\w\\x{80}-\\x{10FFFF}]*(?=\\()", "name": "entity.name.function.php" },
+    { "match": "(?<=::)[A-Za-z_\\x{80}-\\x{10FFFF}][\\w\\x{80}-\\x{10FFFF}]*", "name": "constant.other.class.php" },
+    { "match": "\\\\?(?:[A-Za-z_\\x{80}-\\x{10FFFF}][\\w\\x{80}-\\x{10FFFF}]*\\\\)*[A-Z][\\w\\x{80}-\\x{10FFFF}]*", "name": "entity.name.type.class.php" },
+    { "match": "-?\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][-+]?\\d+)?)\\b", "name": "constant.numeric.php" },
+    { "match": "::|->|\\?|\\||&|\\.\\.\\.|=", "name": "keyword.operator.php" }
+  ]
+}

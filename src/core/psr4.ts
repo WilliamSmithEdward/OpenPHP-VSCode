@@ -1,0 +1,127 @@
+/** The namespace Composer's PSR-4 autoloading gives a folder, and the source of a new class-like file. */
+
+export type ClassKind = 'class' | 'interface' | 'trait' | 'enum';
+
+/**
+ * The namespace for a folder, from composer.json's `autoload` and
+ * `autoload-dev` PSR-4 maps. `folder` is relative to composer.json, with
+ * forward slashes. Returns undefined when no mapped folder holds it.
+ */
+export function namespaceFor(folder: string, composerJson: unknown): string | undefined {
+  const clean = (path: string): string => path.replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '');
+  const target = clean(folder);
+  let best: { base: string; prefix: string } | undefined;
+  for (const section of ['autoload', 'autoload-dev']) {
+    const map = (composerJson as Record<string, { 'psr-4'?: Record<string, string | string[]> } | undefined> | null)?.[section]?.['psr-4'];
+    for (const [prefix, paths] of Object.entries(map ?? {})) {
+      for (const base of [paths].flat().map(clean)) {
+        const inside = base === '' || target === base || target.startsWith(`${base}/`);
+        if (inside && (!best || base.length > best.base.length)) {
+          best = { base, prefix };
+        }
+      }
+    }
+  }
+  if (!best) {
+    return undefined;
+  }
+  const rest = target.slice(best.base.length).replace(/^\//, '');
+  return [best.prefix.replace(/\\+$/, ''), ...rest.split('/')].filter((part) => part !== '').join('\\');
+}
+
+/** Composer's rule for a package name: lower case, `vendor/package`, with `.`, `_` and `-` between the parts. */
+const PACKAGE = /^[a-z0-9]([_.-]?[a-z0-9]+)*\/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$/;
+
+/**
+ * What is wrong with the words given to `composer require`, or undefined: each is a flag such as `--dev`, or a
+ * package name, which may carry a version after `:` or `=`.
+ */
+export function requireProblem(words: string[]): string | undefined {
+  const wrong = words.find((word) => !word.startsWith('-') && !PACKAGE.test(word.split(/[:=]/)[0]));
+  return wrong === undefined ? undefined : `'${wrong}' is not a package name. Composer names packages in lower case as vendor/package.`;
+}
+
+/** The scripts composer.json declares, each with the offsets of its name as written. */
+export function composerScripts(text: string): { name: string; start: number; end: number }[] {
+  return composerKeys(text, ['scripts']);
+}
+
+/**
+ * The keys of composer.json's top-level objects named in `sections`, such as
+ * `require`, each with the offsets of the key as written, quotes included.
+ * Text that is not JSON gives what could be read before it went wrong.
+ */
+export function composerKeys(text: string, sections: string[]): { section: string; name: string; start: number; end: number }[] {
+  const out: { section: string; name: string; start: number; end: number }[] = [];
+  const colon = /\s*:/y;
+  let depth = 0;
+  let topKey: unknown;
+  let inSection = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') {
+        j += text[j] === '\\' ? 2 : 1;
+      }
+      colon.lastIndex = j + 1;
+      if (colon.test(text)) {
+        let key: unknown;
+        try {
+          key = JSON.parse(text.slice(i, j + 1));
+        } catch {
+          key = undefined;
+        }
+        if (depth === 1) {
+          topKey = key;
+        } else if (depth === 2 && inSection && typeof key === 'string') {
+          out.push({ section: topKey as string, name: key, start: i, end: j + 1 });
+        }
+      }
+      i = j;
+    } else if (c === '{' || c === '[') {
+      depth++;
+      inSection = depth === 2 ? c === '{' && typeof topKey === 'string' && sections.includes(topKey) : inSection;
+    } else if (c === '}' || c === ']') {
+      depth--;
+      inSection = depth >= 2 && inSection;
+    }
+  }
+  return out;
+}
+
+/** What Composer recorded of a package it installed. */
+export interface InstalledPackage {
+  version: string;
+  description?: string;
+  homepage?: string;
+  /** Where its source is kept, as a repository URL. */
+  source?: string;
+  /** The package's folder, relative to the vendor folder's `composer` folder, as Composer writes it. */
+  installPath?: string;
+}
+
+/**
+ * A package as `vendor/composer/installed.json` records it, or undefined when
+ * it is not there. Composer 2 writes `{"packages": [...]}`, Composer 1 the
+ * list alone.
+ */
+export function installedPackage(installed: unknown, name: string): InstalledPackage | undefined {
+  const list = Array.isArray(installed) ? installed : (installed as { packages?: unknown } | null)?.packages;
+  const found = (Array.isArray(list) ? list : []).find((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null && entry.name === name);
+  if (!found || typeof found.version !== 'string') {
+    return undefined;
+  }
+  const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
+  return {
+    version: found.version,
+    description: text(found.description),
+    homepage: text(found.homepage),
+    source: text((found.source as { url?: unknown } | undefined)?.url),
+    installPath: text(found['install-path']),
+  };
+}
+
+export function classSource(kind: ClassKind, name: string, namespace: string | undefined): string {
+  return `<?php\n\ndeclare(strict_types=1);\n\n${namespace ? `namespace ${namespace};\n\n` : ''}${kind} ${name}\n{\n}\n`;
+}

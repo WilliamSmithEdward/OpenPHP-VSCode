@@ -1,0 +1,76 @@
+7.4 class A { function f(?int $a = null): ?self { return $this; } }
+7.4 class A { function f(): self { return $this; } }
+7.4 $a = [1, 2,]; f(1, 2,);
+7.4 f(...$args);
+7.4 throw new Exception();
+7.4 (new A)->b(); (new A)::C; (new A)['k'];
+7.4 class A { const X = 1; } interface I { const X = 1; }
+7.4 function f(A &$a, B ...$b) {}
+7.4 $a = 0x1F + 017 + 0b11 + 1_000;
+7.4 $f = fn($x) => $x * 2;
+7.4 class A { public ?int $a = null; }
+7.4 $a ??= 1; $b = [...$c];
+7.4 try {} catch (A | B $e) {}
+7.4 $o->a; $o::X; A::$b; A::b();
+7.4 $f = function () use ($a, $b) {};
+7.4 const X = 1; const Y = X + 1;
+7.4 function f($a = [1, 2], $b = PHP_EOL . 'x') {}
+7.4 class A { use T { m as protected n; } }
+7.4 A::{$b}(); A::{$b . "c"}(1);
+8.1 #[A(b: 1, c: new B(d: 2))] function f() {}
+8.0 $a = match ($b) { 1 => 2, default => 3 };
+8.0 $a?->b;
+8.0 $a?->b();
+8.0 f(a: 1);
+8.0 function f(int|string $a) {}
+8.0 function f(): int|false {}
+8.0 class A { function f(): static { return $this; } }
+8.0 class A { function __construct(private int $a) {} }
+8.0 $a = $b ?? throw new Exception();
+8.0 $f = fn() => throw new Exception();
+8.0 $a = $o::class;
+8.0 try {} catch (Exception) {}
+8.0 function f($a, $b,) {}
+8.1 enum E { case A; }
+8.1 enum E: string { case A = 'a'; }
+8.1 class A { public readonly int $a; }
+8.1 class A { function __construct(public readonly int $a) {} }
+8.1 $f = strlen(...);
+8.1 $f = $o->m(...);
+8.1 function f($a = new A()) {}
+8.1 function f() { static $a = new A(); }
+8.1 const X = new A();
+8.1 #[Attr(new A())] function f() {}
+8.1 function f(A&B $a) {}
+8.1 $a = 0o17;
+8.1 class A { final const X = 1; }
+8.2 readonly class A {}
+8.2 final readonly class A {}
+8.2 function f((A&B)|null $a) {}
+8.2 function f(): null {}
+8.2 function f(): false {}
+8.2 function f(): true {}
+8.2 function f(): ?false {}
+8.2 trait T { const X = 1; }
+8.3 class A { const int X = 1; }
+8.3 interface I { const string X = 'x'; }
+8.3 $a = A::{$b};
+8.3 $a = new readonly class {};
+8.4 class A { public int $a { get => 1; } }
+8.4 class A { public int $a { set => $value; } }
+8.4 class A { function __construct(public int $a { get => 1; }) {} }
+8.4 class A { public private(set) int $a; }
+8.4 class A { function __construct(public protected(set) int $a) {} }
+8.4 new A()->b();
+8.4 new A()->b;
+8.4 new A()::C;
+8.4 new A()['k'];
+8.4 new A()();
+8.5 $a = $b |> strlen(...);
+8.5 $a = clone($b, ['c' => 1]);
+8.5 (void) f();
+8.5 class A { function __construct(final public int $a) {} }
+8.5 #[Attr] const X = 1;
+8.5 function f($a = static function () {}) {}
+8.5 #[Attr(static function () {})] function f() {}
+8.5 const X = static function () {};

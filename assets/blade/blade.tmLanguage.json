@@ -1,0 +1,112 @@
+{
+  "name": "Blade",
+  "scopeName": "text.html.php.blade",
+  "comment": "Blade templates: HTML with {{ }} echoes, {!! !!} raw echoes, {{-- --}} comments and @directives, whose PHP is coloured as PHP. Written for OpenPHP.",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#verbatim" },
+    { "include": "#php-block" },
+    { "include": "#raw-echo" },
+    { "include": "#echo" },
+    { "include": "#escaped" },
+    { "include": "#directive" },
+    { "include": "#php-tag" },
+    { "include": "text.html.basic" }
+  ],
+  "injections": {
+    "L:text.html.php.blade - (comment.block.blade | meta.embedded.line.php | meta.embedded.block.php | meta.verbatim.blade)": {
+      "comment": "Echoes and comments work inside HTML tags and attribute values, where the HTML grammar would otherwise take them as text.",
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#raw-echo" },
+        { "include": "#echo" }
+      ]
+    },
+    "L:text.html.php.blade - (comment.block.blade | meta.embedded.line.php | meta.embedded.block.php | meta.verbatim.blade | source.css | source.js | string)": {
+      "comment": "Directives inside a tag, as in <div @if($a) hidden @endif>; not in CSS, where @media is CSS, nor in JavaScript or a quoted value.",
+      "patterns": [
+        { "include": "#verbatim" },
+        { "include": "#php-block" },
+        { "include": "#directive" }
+      ]
+    }
+  },
+  "repository": {
+    "comment": {
+      "begin": "\\{\\{--",
+      "end": "--\\}\\}",
+      "name": "comment.block.blade",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.blade" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.comment.end.blade" } }
+    },
+    "verbatim": {
+      "begin": "(?<![@\\w])(@verbatim)\\b",
+      "end": "(@endverbatim)\\b",
+      "beginCaptures": { "1": { "name": "keyword.control.directive.blade" } },
+      "endCaptures": { "1": { "name": "keyword.control.directive.blade" } },
+      "contentName": "meta.verbatim.blade",
+      "patterns": [{ "include": "text.html.basic" }]
+    },
+    "php-block": {
+      "begin": "(?<![@\\w])(@php)\\b(?!\\s*\\()",
+      "end": "(@endphp)\\b",
+      "beginCaptures": { "1": { "name": "keyword.control.directive.blade" } },
+      "endCaptures": { "1": { "name": "keyword.control.directive.blade" } },
+      "contentName": "meta.embedded.block.php source.php",
+      "patterns": [{ "include": "source.php" }]
+    },
+    "raw-echo": {
+      "begin": "(?<!@)\\{!!",
+      "end": "!!\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.blade" } },
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.blade" } },
+      "contentName": "meta.embedded.line.php source.php",
+      "patterns": [{ "include": "source.php" }]
+    },
+    "echo": {
+      "begin": "(?<!@)\\{\\{(?!--)",
+      "end": "\\}\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.blade" } },
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.blade" } },
+      "contentName": "meta.embedded.line.php source.php",
+      "patterns": [{ "include": "source.php" }]
+    },
+    "escaped": {
+      "comment": "@{{ and @@ are written out as they are.",
+      "match": "@(?=\\{\\{|@)",
+      "name": "constant.character.escape.blade"
+    },
+    "directive": {
+      "patterns": [
+        {
+          "begin": "(?<![@\\w])(@\\w+)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.blade" },
+            "2": { "name": "punctuation.definition.arguments.begin.blade" }
+          },
+          "endCaptures": { "0": { "name": "punctuation.definition.arguments.end.blade" } },
+          "contentName": "meta.embedded.line.php source.php",
+          "patterns": [{ "include": "#parens" }, { "include": "source.php" }]
+        },
+        {
+          "match": "(?<![@\\w])@\\w+",
+          "name": "keyword.control.directive.blade"
+        }
+      ]
+    },
+    "parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [{ "include": "#parens" }, { "include": "source.php" }]
+    },
+    "php-tag": {
+      "begin": "<\\?(?i:php|=)?",
+      "end": "\\?>",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.php" } },
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.php" } },
+      "contentName": "meta.embedded.block.php source.php",
+      "patterns": [{ "include": "source.php" }]
+    }
+  }
+}
