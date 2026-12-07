@@ -16,6 +16,13 @@
   lacks it.
 - Checking a file of long functions that work one variable out of another is
   two to three times faster.
+- In a Magento project, a class Magento generates when the code first asks
+  for it is no longer reported as undefined: `ProductFactory`,
+  `Session\Proxy`, `Product\Interceptor`, `ProductExtensionInterface` and
+  the like, wherever the class they are generated from is declared.
+- A plain call in a namespace that may reach PHP's function or one another
+  file declares under the same name there, as a test does to stand in for
+  PHP's, is no longer held to either's parameters.
 
 ## 1.0.1
 

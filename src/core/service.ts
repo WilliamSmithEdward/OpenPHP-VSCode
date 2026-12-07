@@ -1249,8 +1249,15 @@ export class Service {
       const name = callee.kind === 'Member' ? callee.name : callee.kind === 'Static' ? callee.member : undefined;
       syms = this.resolve(doc, name ? [...path, callee, name] : [...path, callee])?.syms ?? [];
     }
+    // A plain `strlen()` in a namespace is the namespace's function where one is loaded and PHP's own otherwise.
+    // When another file declares the namespace's, as a test does to stand in for PHP's, which one runs is not known.
+    const [only] = syms;
+    const shadowing = unique && only?.kind === 'function' && only.fqn.includes('\\') && only.uri !== doc.info.uri
+      && node.kind === 'Call' && node.callee.kind === 'Name' && !node.callee.name.includes('\\')
+      && !contextAt(doc.info, node.start).uses.function.has(node.callee.name.toLowerCase())
+      && this.index.lookup('function', node.callee.name).length > 0;
     // A name declared more than once, as a polyfill is, has no single signature to hold a call to.
-    return unique && syms.length !== 1 ? undefined : syms[0];
+    return unique && (syms.length !== 1 || shadowing) ? undefined : only;
   }
 
   /** What implements the class or method at an offset: the classes below it, or their versions of the method. */

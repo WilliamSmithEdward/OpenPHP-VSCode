@@ -182,3 +182,83 @@ Left as they are, each for a reason:
 - The editor: providers, diagnostics as shown, memory of the extension host.
 - Files over a megabyte, which the harness skips.
 - Edits. Every file was read once; nothing was changed and reparsed.
+
+## Second run: Magento 2
+
+The same day, with the changes above in place, the harness was run over
+`magento/magento2` at commit `20994ef8`: 25,651 PHP files, 98.1 MB, again
+without `vendor`. On Windows the clone needs `git config core.longpaths
+true`. It is the largest of the four and the only one that generates
+classes at run time.
+
+No file made the engine throw, and no file had a syntax error.
+
+### Speed and memory
+
+Three runs, on a machine that was doing other work, so each figure is the
+range seen.
+
+| Measure                  | Magento 2      |
+| ------------------------ | -------------: |
+| Index every file         | 11.7 to 15.4 s |
+| of which parsing         |  3.9 to 4.8 s  |
+| Heap after indexing      |         322 MB |
+| Parse one file, p99      |  0.8 to 1.1 ms |
+| Check every file         | 14.0 to 16.3 s |
+| Check one file, p99      |  3.9 to 4.5 ms |
+| Hover, p99               |        0.05 ms |
+| Completion, p95          |  2.9 to 4.7 ms |
+| Completion, p99          |  4.9 to 7.4 ms |
+
+Indexing is mostly reading 25,651 small files from disk, which the harness
+times with the parse; parsing itself is a third of it. Completion costs more
+here than on the other three because a namespace path in a `use` line is
+matched against every class, and there are far more of them. It stays inside
+the 16 ms budget. The slowest single checks and completions (40 to 110 ms)
+were different files on every run, which points at garbage collection on a
+500 MB heap, not at the files.
+
+No speed change came out of this run.
+
+### False reports found and fixed
+
+- **7,202 undefined classes, of which 6,440 end in `Factory`.** Magento
+  writes `ProductFactory`, `Session\Proxy`, `Product\Interceptor`,
+  `ProductExtensionInterface` and a few more kinds the first time the code
+  asks for one, into a `generated` folder that a fresh checkout does not
+  have. Where the index holds Magento's generator
+  (`Magento\Framework\Code\Generator\EntityAbstract`), a missing class whose
+  name is a declared class, or that class's interface, plus one of
+  Magento's endings is no longer reported. 104 are left.
+- **Too few arguments to `session_regenerate_id()`.** A test file declares
+  `Magento\Framework\Session\session_regenerate_id($var)` to stand in for
+  PHP's, and `SessionManager`, in that namespace, calls it with no
+  arguments. PHP runs the stand-in only when that file is loaded. A plain
+  call that could reach either PHP's function or one another file declares
+  in the namespace is no longer held to a signature.
+
+### Reports that were right
+
+- `Framework/Mail/AddressConverter.php` line 98 passes `1` for the `bool` of
+  `var_export()` in a file that declares strict types, on the way to
+  throwing an exception. PHP would throw a `TypeError` there instead.
+- `Config/.../AbstractScopeConfig.php` calls `parent::isSectionAllowed()` and
+  `Reports/.../Review/Collection.php` calls `parent::resetSelect()`; no class
+  above either declares the method. Magento's own comment beside the second
+  tells its analyzer to ignore it.
+- `Framework/DB/Tree.php` line 1066 passes one argument to a constructor
+  that takes two, also marked to be ignored.
+- The unused imports (1,081), the unreachable `break` after a `return`, the
+  duplicate array key and the other argument reports were sampled and were
+  as reported. The other too-few-arguments reports are in tests and
+  fixtures.
+- The 13,456 deprecated hints are hints: Magento marks a great deal as
+  deprecated and still uses it.
+
+### Left as it is
+
+- Most of the 104 undefined classes that remain are virtual types, names
+  that only a module's `di.xml` declares, and names tests make up. Reading
+  `di.xml` would settle the first kind.
+- A generated class is let through, not understood: `$this->productFactory
+  ->create()` has no type, so nothing completes after it.
