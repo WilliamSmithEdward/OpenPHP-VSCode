@@ -112,6 +112,10 @@
 - PHPDoc comments with multiple block tags on one line (such as
   `/** @param int $a @return string */`) are now parsed as separate tags.
 - The throwaway variable `$_` is no longer reported as an unused variable.
+- Qualified completion (`use Aws\Ar`, `GuzzleHttp\Ps`) now buckets
+  declarations by top-level namespace (`Index.eachRoot`), and `@throws`
+  completion iterates `Index.descendants('Throwable')` directly — cutting
+  completion p99 on Moodle (56,354 PHP files) from 3.89 ms to 0.83 ms.
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.
