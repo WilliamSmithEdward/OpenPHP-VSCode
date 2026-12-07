@@ -146,6 +146,29 @@ new \\Laravel\\Prompts\\TextPrompt; \\Laravel\\Prompts\\text(); new \\Laravel\\O
     expect(found((fqn) => fqn.startsWith('App\\'))).toEqual(['Undefined class App\\Ledger\\Entry']);
   });
 
+  test('a class Magento generates is not missing, in a project that has Magento', () => {
+    const uses = `namespace Acme\\Shop\\Model;
+new ProductFactory; new Product\\Proxy; new Product\\Interceptor; new \\Acme\\Shop\\Api\\Data\\ProductExtensionInterface; new \\Acme\\Shop\\Api\\Data\\ProductExtensionInterfaceFactory;
+new \\Acme\\Shop\\Api\\Data\\ProductSearchResults; new GoneFactory; new Product\\Gone; new Factory;`;
+    const own = 'namespace Acme\\Shop\\Model; class Product {} namespace Acme\\Shop\\Api\\Data; interface ProductInterface {}';
+    const magento = 'namespace Magento\\Framework\\Code\\Generator; abstract class EntityAbstract {}';
+    const missing = ['undefined-class Undefined class Acme\\Shop\\Model\\GoneFactory', 'undefined-class Undefined class Acme\\Shop\\Model\\Product\\Gone', 'undefined-class Undefined class Acme\\Shop\\Model\\Factory'];
+    expect(problems(own, magento, uses)).toEqual(missing);
+    // Without Magento an ending means nothing.
+    expect(problems(own, uses)).toHaveLength(9);
+  });
+
+  test('a call that may reach PHP\'s function or another file\'s stand-in for it is not held to either', () => {
+    // A test declares `App\\Session\\session_regenerate_id($var)` to stand in for PHP's; the code under test calls PHP's.
+    const standIn = 'namespace App\\Session; function session_regenerate_id($var) {} function own($a) {}';
+    expect(problems(standIn, 'namespace App\\Session; session_regenerate_id(); own(); \\App\\Session\\session_regenerate_id();')).toEqual([
+      'too-few-arguments Too few arguments to own(): 0 passed, 1 expected',
+      'too-few-arguments Too few arguments to session_regenerate_id(): 0 passed, 1 expected',
+    ]);
+    // In the file that declares it, the stand-in is the one that runs.
+    expect(problems(`${standIn} session_regenerate_id();`)).toEqual(['too-few-arguments Too few arguments to session_regenerate_id(): 0 passed, 1 expected']);
+  });
+
   test('a function named with ::class is no missing class', () => {
     expect(problems('namespace App\\Clock; if (!\\function_exists(now::class)) { function now(): int { return 1; } } function_exists(gone::class);'))
       .toEqual(['undefined-class Undefined class App\\Clock\\gone']);

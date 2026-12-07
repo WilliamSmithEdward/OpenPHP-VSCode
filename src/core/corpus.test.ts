@@ -86,6 +86,7 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
   const checkTimes: { file: string; ms: number; kb: number }[] = [];
   const hoverTimes: number[] = [];
   const completeTimes: number[] = [];
+  const completeSlow: { file: string; ms: number; kb: number }[] = [];
   const crashes: string[] = [];
   let hovers = 0;
   let hoversAnswered = 0;
@@ -122,7 +123,11 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
           hoversAnswered += hover ? 1 : 0;
           from = performance.now();
           service.complete(doc, at + 1);
-          completeTimes.push(performance.now() - from);
+          const took = performance.now() - from;
+          completeTimes.push(took);
+          if (took > 8) {
+            completeSlow.push({ file: `${file}:${lineOf(at)} at '${src.slice(at - 12, at + 1).replace(/\s+/g, ' ')}'`, ms: took, kb: Math.round(src.length / 1024) });
+          }
         } catch (error) {
           crashes.push(`${file}@${at}: ${(error as Error).stack?.split('\n').slice(0, 3).join(' | ')}`);
         }
@@ -142,6 +147,8 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
     indexSeconds: round(indexMs / 1000),
     stubs: `${round(stubBytes / 1048576)} MB in ${round(stubMs)} ms`,
     heapAfterIndexMegabytes: heapAfterIndex,
+    // Indexing less this is reading the files and filing their symbols.
+    parseSeconds: round(parseTimes.reduce((sum, item) => sum + item.ms, 0) / 1000),
     parse: dist(parseTimes.map((item) => item.ms)),
     parseSlowest: slowest(parseTimes),
     checks: dist(checkTimes.map((item) => item.ms)),
@@ -150,11 +157,21 @@ test.skipIf(!root || !reportPath)('corpus', { timeout: 3_600_000 }, () => {
     hover: dist(hoverTimes),
     hoverAnswered: `${hoversAnswered}/${hovers}`,
     complete: dist(completeTimes),
+    completeSlowest: slowest(completeSlow),
     heapMegabytes: Math.round(process.memoryUsage().heapUsed / 1048576),
     syntaxErrorFiles: new Set(syntax.map((item) => item.file)).size,
     syntax: syntax.slice(0, 400),
     problems: Object.fromEntries([...byCode].sort((a, b) => b[1].count - a[1].count).map(([code, entry]) => [code, { count: entry.count, files: entry.files.size, samples: entry.samples }])),
     crashes: crashes.slice(0, 50),
+    // The last word of each undefined name, counted: generated classes show as a few endings.
+    undefinedByEnding: (() => {
+      const counts = new Map<string, number>();
+      for (const item of undefinedNames) {
+        const ending = /[A-Z][a-z0-9]*$/.exec(item)?.[0] ?? item;
+        counts.set(ending, (counts.get(ending) ?? 0) + 1);
+      }
+      return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([ending, count]) => `${count} ${ending}`);
+    })(),
     undefinedByPrefix: (() => {
       const two = (fqn: string): string => fqn.split('\\').slice(0, 2).join('\\').toLowerCase();
       const declared = new Set<string>();
