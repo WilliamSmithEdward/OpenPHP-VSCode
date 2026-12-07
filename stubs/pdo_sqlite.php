@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace Pdo
 {
@@ -12,12 +13,33 @@ namespace Pdo
      */
     class Sqlite extends \PDO
     {
+        /**
+         * Says that a function made with createFunction() gives the same result for the same arguments, which lets SQLite optimise calls to it.
+         */
         public const int DETERMINISTIC = 2048;
+        /**
+         * Opens the database for reading only.
+         */
         public const int OPEN_READONLY = 1;
+        /**
+         * Opens the database for reading and writing.
+         */
         public const int OPEN_READWRITE = 2;
+        /**
+         * Creates the database if it does not exist.
+         */
         public const int OPEN_CREATE = 4;
+        /**
+         * The flags the database is opened with, a combination of the OPEN_ constants. Set in the options of the constructor.
+         */
         public const int ATTR_OPEN_FLAGS = 1000;
+        /**
+         * Whether a statement only reads the database. Read with PDOStatement::getAttribute().
+         */
         public const int ATTR_READONLY_STATEMENT = 1001;
+        /**
+         * Whether errors carry the extended result codes of SQLite.
+         */
         public const int ATTR_EXTENDED_RESULT_CODES = 1002;
         /**
          * A read-only statement attribute, retrieved with PDOStatement::getAttribute(), which is true if the statement has been executed and still has a pending row, and false otherwise. Available as of PHP 8.5.0.

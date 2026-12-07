@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -138,6 +139,9 @@ namespace
          * @return string Returns the string content on success or an empty string on failure.
          */
         public function __toString(): string {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): ?array {}
         /**
          * Counts the children of an element

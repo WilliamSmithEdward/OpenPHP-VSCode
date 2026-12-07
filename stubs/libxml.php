@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -174,11 +175,29 @@ namespace
      */
     class LibXMLError
     {
+        /**
+         * the severity of the error (one of the following constants: LIBXML_ERR_WARNING, LIBXML_ERR_ERROR or LIBXML_ERR_FATAL)
+         */
         public int $level;
+        /**
+         * The error's code.
+         */
         public int $code;
+        /**
+         * The column where the error occurred.
+         */
         public int $column;
+        /**
+         * The error message, if any.
+         */
         public string $message;
+        /**
+         * The filename, or empty if the XML was loaded from a string.
+         */
         public string $file;
+        /**
+         * The line where the error occurred.
+         */
         public int $line;
     }
 }

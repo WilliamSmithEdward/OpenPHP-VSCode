@@ -782,4 +782,5 @@ Documentation Group, used under the
 Each is the manual's summary and the first paragraph of what it says about a
 parameter or a return value, as plain text. They are in `stubs/`, written
 there by `scripts/generate-stubs.php` from the manual's source at the commit
-`scripts/php/Dockerfile` names.
+`scripts/php/Dockerfile` names. The few hundred names the manual does not
+describe have OpenPHP's own words, from `scripts/descriptions.php`.

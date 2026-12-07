@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -250,9 +251,21 @@ namespace
      */
     class RecursiveIteratorIterator implements \OuterIterator
     {
+        /**
+         * The default. Lists only leaves in iteration.
+         */
         public const int LEAVES_ONLY = 0;
+        /**
+         * Lists leaves and parents in iteration with parents coming first.
+         */
         public const int SELF_FIRST = 1;
+        /**
+         * Lists leaves and parents in iteration with leaves coming first.
+         */
         public const int CHILD_FIRST = 2;
+        /**
+         * Ignores an exception thrown while getting the children of an element, and moves on to the next element.
+         */
         public const int CATCH_GET_CHILD = 16;
         /**
          * Construct a RecursiveIteratorIterator
@@ -446,6 +459,9 @@ namespace
          */
         public function getChildren(): ?\RecursiveFilterIterator {}
     }
+    /**
+     * Filters an iterator with a callback, keeping the elements for which the callback returns true.
+     */
     class CallbackFilterIterator extends \FilterIterator
     {
         /**
@@ -462,6 +478,9 @@ namespace
          */
         public function accept(): bool {}
     }
+    /**
+     * Filters a recursive iterator with a callback, keeping the elements for which the callback returns true.
+     */
     class RecursiveCallbackFilterIterator extends \CallbackFilterIterator implements \RecursiveIterator
     {
         /**
@@ -817,6 +836,9 @@ namespace
          * Replace the current entry (see preg_replace(); Not fully implemented yet)
          */
         public const int REPLACE = 4;
+        /**
+         * The replacement text used in RegexIterator::REPLACE mode.
+         */
         public ?string $replacement;
         /**
          * Create a new RegexIterator
@@ -890,6 +912,9 @@ namespace
          * @param int $pregFlags The regular expression flags. These flags depend on the operation mode parameter:
          */
         public function __construct(\RecursiveIterator $iterator, string $pattern, int $mode = \RecursiveRegexIterator::MATCH, int $flags = 0, int $pregFlags = 0) {}
+        /**
+         * Whether the current element matches the regular expression.
+         */
         public function accept(): bool {}
         /**
          * Returns whether an iterator can be obtained for the current entry
@@ -937,13 +962,37 @@ namespace
      */
     class RecursiveTreeIterator extends \RecursiveIteratorIterator
     {
+        /**
+         * Makes current() return the element as it is, without the prefix of the tree.
+         */
         public const int BYPASS_CURRENT = 4;
+        /**
+         * Makes key() return the key as it is, without the prefix of the tree.
+         */
         public const int BYPASS_KEY = 8;
+        /**
+         * The part of the prefix written first on every line. For setPrefixPart().
+         */
         public const int PREFIX_LEFT = 0;
+        /**
+         * The part of the prefix written for a level above the element that has a further sibling. For setPrefixPart().
+         */
         public const int PREFIX_MID_HAS_NEXT = 1;
+        /**
+         * The part of the prefix written for a level above the element that has no further sibling. For setPrefixPart().
+         */
         public const int PREFIX_MID_LAST = 2;
+        /**
+         * The part of the prefix written at the level of the element when it has a further sibling. For setPrefixPart().
+         */
         public const int PREFIX_END_HAS_NEXT = 3;
+        /**
+         * The part of the prefix written at the level of the element when it is the last of its siblings. For setPrefixPart().
+         */
         public const int PREFIX_END_LAST = 4;
+        /**
+         * The part of the prefix written last, just before the element. For setPrefixPart().
+         */
         public const int PREFIX_RIGHT = 5;
         /**
          * Construct a RecursiveTreeIterator
@@ -1125,7 +1174,13 @@ namespace
          * @return string The serialized representation of the ArrayObject.
          */
         public function serialize(): string {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
         /**
          * Create a new iterator from an ArrayObject instance
@@ -1152,6 +1207,9 @@ namespace
          * @return string Returns the iterator class name that is used to iterate over this object.
          */
         public function getIteratorClass(): string {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
     }
     /**
@@ -1283,7 +1341,13 @@ namespace
          * @return string The serialized ArrayIterator.
          */
         public function serialize(): string {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
         /**
          * Rewind array back to the start
@@ -1317,6 +1381,9 @@ namespace
          * @param int $offset The position to seek to.
          */
         public function seek(int $offset): void {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
     }
     /**
@@ -1526,8 +1593,15 @@ namespace
          * @return string Returns the path to the file.
          */
         public function __toString(): string {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
-        /** @deprecated */
+        /**
+         * Internal to PHP, and not for use: throws the exception for an object whose constructor was not called.
+         *
+         * @deprecated
+         */
         final public function _bad_state_ex(): void {}
     }
     /**
@@ -2050,6 +2124,9 @@ namespace
          * @return mixed The value of the first node.
          */
         public function bottom(): mixed {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
         /**
          * Counts the number of elements in the doubly linked list
@@ -2145,7 +2222,13 @@ namespace
          * @return string The serialized string.
          */
         public function serialize(): string {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
     }
     /**
@@ -2252,8 +2335,17 @@ namespace
          * @return bool Returns true if the heap is corrupted, false otherwise.
          */
         public function isCorrupted(): bool {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
     }
     /**
@@ -2289,8 +2381,17 @@ namespace
      */
     class SplPriorityQueue implements \Iterator, \Countable
     {
+        /**
+         * Extracts an array of the data of an element and its priority. For setExtractFlags().
+         */
         public const int EXTR_BOTH = 3;
+        /**
+         * Extracts the priority of an element. For setExtractFlags().
+         */
         public const int EXTR_PRIORITY = 2;
+        /**
+         * Extracts the data of an element. For setExtractFlags().
+         */
         public const int EXTR_DATA = 1;
         /**
          * Compare priorities in order to place elements correctly in the heap while sifting up
@@ -2383,8 +2484,17 @@ namespace
          * @return int Returns the flags of extraction, which is one of the following:
          */
         public function getExtractFlags(): int {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
     }
     /**
@@ -2635,8 +2745,17 @@ namespace
          * @return string A string with the calculated identifier.
          */
         public function getHash(object $object): string {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
     }
     /**
@@ -2730,6 +2849,9 @@ namespace
          * Moves all attached iterator instances forward
          */
         public function next(): void {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
     }
 }

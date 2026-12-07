@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -350,6 +351,9 @@ namespace
      * @return string|int If you opened the writer in memory, this function returns the generated XML buffer, Else, if using URI, this function will write the buffer and return the number of written bytes.
      */
     function xmlwriter_flush(\XMLWriter $writer, bool $empty = true): string|int {}
+    /**
+     * Writes XML to a file, a stream or memory, one piece after another and forward only.
+     */
     class XMLWriter
     {
         /**

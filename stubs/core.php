@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -73,50 +74,185 @@ namespace
      * Bit-mask that contains every single error, warning, and notice.
      */
     const E_ALL = 30719;
+    /**
+     * Populate the "object" index.
+     */
     const DEBUG_BACKTRACE_PROVIDE_OBJECT = 1;
+    /**
+     * Don't include the argument information for functions in the stack trace.
+     */
     const DEBUG_BACKTRACE_IGNORE_ARGS = 2;
+    /**
+     * Whether this PHP was built thread-safe (ZTS).
+     */
     const ZEND_THREAD_SAFE = false;
+    /**
+     * Whether this PHP is a debug build.
+     */
     const ZEND_DEBUG_BUILD = false;
+    /**
+     * How the virtual machine of this build dispatches opcodes: by call, switch, goto or a hybrid of them.
+     */
     const ZEND_VM_KIND = 'ZEND_VM_KIND_HYBRID';
+    /**
+     * The boolean value true.
+     */
     const TRUE = true;
+    /**
+     * The boolean value false.
+     */
     const FALSE = false;
+    /**
+     * The null value: what a variable with no value holds.
+     */
     const NULL = null;
+    /**
+     * The current PHP version as a string in "major.minor.release[extra]" notation.
+     */
     const PHP_VERSION = '8.5.13';
+    /**
+     * The current PHP "major" version as an integer (e.g., int(5) from version "5.2.7-extra").
+     */
     const PHP_MAJOR_VERSION = 8;
+    /**
+     * The current PHP "minor" version as an integer (e.g., int(2) from version "5.2.7-extra").
+     */
     const PHP_MINOR_VERSION = 5;
+    /**
+     * The current PHP "release" version as an integer (e.g., int(7) from version "5.2.7-extra").
+     */
     const PHP_RELEASE_VERSION = 13;
+    /**
+     * The current PHP "extra" version as a string (e.g., '-extra' from version "5.2.7-extra"). Often used by distribution vendors to indicate a package version.
+     */
     const PHP_EXTRA_VERSION = '';
+    /**
+     * The current PHP version as an integer, useful for version comparisons (e.g., int(50207) from version "5.2.7-extra").
+     */
     const PHP_VERSION_ID = 80513;
+    /**
+     * The date and time when PHP was built, in "M d Y H:i:s" format. Available as of PHP 8.5.0.
+     */
     const PHP_BUILD_DATE = 'Nov 24 2026 04:20:21';
+    /**
+     * The provider who built PHP. Available as of PHP 8.5.0.
+     */
     const PHP_BUILD_PROVIDER = 'https://github.com/docker-library/php';
+    /**
+     * Whether this PHP was built thread-safe (ZTS).
+     */
     const PHP_ZTS = false;
+    /**
+     * Whether this PHP is a debug build.
+     */
     const PHP_DEBUG = false;
+    /**
+     * The operating system PHP was built for.
+     */
     const PHP_OS = 'Linux';
+    /**
+     * The operating system family PHP was built for. One of 'Windows', 'BSD', 'Darwin', 'Solaris', 'Linux' or 'Unknown'. Available as of PHP 7.2.0.
+     */
     const PHP_OS_FAMILY = 'Linux';
+    /**
+     * The include path PHP was built with, used when the include_path setting is not set.
+     */
     const DEFAULT_INCLUDE_PATH = '.:/usr/local/lib/php';
+    /**
+     * The folder PEAR packages are installed into, as set when PHP was built.
+     */
     const PEAR_INSTALL_DIR = '/usr/local/lib/php';
+    /**
+     * The default folder for loadable extensions, as set when PHP was built.
+     */
     const PEAR_EXTENSION_DIR = '/usr/local/lib/php/extensions/no-debug-non-zts-20250925';
+    /**
+     * The default directory where to look for dynamically loadable extensions (unless overridden by extension_dir). Defaults to PHP_PREFIX (or PHP_PREFIX . "\\ext" on Windows).
+     */
     const PHP_EXTENSION_DIR = '/usr/local/lib/php/extensions/no-debug-non-zts-20250925';
+    /**
+     * The value --prefix was set to at configure. On Windows, it is the value --with-prefix was set to at configure.
+     */
     const PHP_PREFIX = '/usr/local';
+    /**
+     * The value --bindir was set to at configure. On Windows, it is the value --with-prefix was set to at configure.
+     */
     const PHP_BINDIR = '/usr/local/bin';
+    /**
+     * The value --sbindir was set to at configure. On Windows, it is the value --with-prefix was set to at configure. Available as of PHP 8.4.0.
+     */
     const PHP_SBINDIR = '/usr/local/sbin';
+    /**
+     * Specifies where the manpages were installed into.
+     */
     const PHP_MANDIR = '/usr/local/php/man';
+    /**
+     * The folder for libraries, as set when PHP was built.
+     */
     const PHP_LIBDIR = '/usr/local/lib/php';
+    /**
+     * The folder for read-only data files, as set when PHP was built.
+     */
     const PHP_DATADIR = '/usr/local/share/php';
+    /**
+     * The folder for configuration files, as set when PHP was built.
+     */
     const PHP_SYSCONFDIR = '/usr/local/etc';
+    /**
+     * The folder for data that changes as programs run, as set when PHP was built.
+     */
     const PHP_LOCALSTATEDIR = '/usr/local/var';
+    /**
+     * The folder PHP looks for php.ini in.
+     */
     const PHP_CONFIG_FILE_PATH = '/usr/local/etc/php';
+    /**
+     * The folder PHP scans for further .ini files.
+     */
     const PHP_CONFIG_FILE_SCAN_DIR = '/usr/local/etc/php/conf.d';
+    /**
+     * The build-platform's shared library suffix, such as "so" (most Unixes) or "dll" (Windows).
+     */
     const PHP_SHLIB_SUFFIX = 'so';
+    /**
+     * The correct 'End Of Line' symbol for this platform.
+     */
     const PHP_EOL = "\x0a";
+    /**
+     * The maximum length of filenames (including path) supported by this build of PHP.
+     */
     const PHP_MAXPATHLEN = 4096;
+    /**
+     * The largest integer supported in this build of PHP. Usually int(2147483647) in 32 bit systems and int(9223372036854775807) in 64 bit systems.
+     */
     const PHP_INT_MAX = 9223372036854775807;
+    /**
+     * The smallest integer supported in this build of PHP. Usually int(-2147483648) in 32 bit systems and int(-9223372036854775808) in 64 bit systems. Usually, PHP_INT_MIN === ~PHP_INT_MAX.
+     */
     const PHP_INT_MIN = -9223372036854775807-1;
+    /**
+     * The size of an integer in bytes in this build of PHP.
+     */
     const PHP_INT_SIZE = 8;
+    /**
+     * The maximum number of file descriptors for select system calls. Available as of PHP 7.1.0.
+     */
     const PHP_FD_SETSIZE = 1024;
+    /**
+     * Number of decimal digits that can be rounded into a float and back without precision loss. Available as of PHP 7.2.0.
+     */
     const PHP_FLOAT_DIG = 15;
+    /**
+     * Smallest representable positive number x, so that x + 1.0 != 1.0. Available as of PHP 7.2.0.
+     */
     const PHP_FLOAT_EPSILON = 2.220446049250313E-16;
+    /**
+     * Largest representable floating point number. Available as of PHP 7.2.0.
+     */
     const PHP_FLOAT_MAX = 1.7976931348623157E+308;
+    /**
+     * Smallest representable positive floating point number. If you need the smallest representable negative floating point number, use - PHP_FLOAT_MAX. Available as of PHP 7.2.0.
+     */
     const PHP_FLOAT_MIN = 2.2250738585072014E-308;
     /**
      * Indicates that output buffering has begun.
@@ -206,9 +342,21 @@ namespace
      * A PHP extension stopped the file upload. PHP does not provide a way to ascertain which extension caused the file upload to stop; examining the list of loaded extensions with phpinfo() may help. The value of the constant is 8.
      */
     const UPLOAD_ERR_EXTENSION = 8;
+    /**
+     * The Server API for this build of PHP. See also php_sapi_name().
+     */
     const PHP_SAPI = 'cli';
+    /**
+     * Specifies the PHP binary path during script execution.
+     */
     const PHP_BINARY = '/usr/local/bin/php';
+    /**
+     * Indicates whether the setting and getting of the process title is available. Available only under the CLI SAPI.
+     */
     const PHP_CLI_PROCESS_TITLE = true;
+    /**
+     * Creates a copy of an object. The properties named in $withProperties take those values in the copy.
+     */
     function clone(object $object, array $withProperties = []): object {}
     /**
      * Terminate the current script with a status code or message
@@ -942,12 +1090,33 @@ namespace
      */
     class Exception implements \Throwable
     {
+        /**
+         * The exception message
+         */
         protected $message;
+        /**
+         * The string representation of the stack trace
+         */
         private string $string;
+        /**
+         * The exception code
+         */
         protected $code;
+        /**
+         * The filename where the exception was created
+         */
         protected string $file;
+        /**
+         * The line where the exception was created
+         */
         protected int $line;
+        /**
+         * The stack trace as an array
+         */
         private array $trace;
+        /**
+         * The previously thrown exception
+         */
         private ?\Throwable $previous;
         /**
          * Clone the exception
@@ -961,6 +1130,9 @@ namespace
          * @param ?\Throwable $previous The previous exception used for the exception chaining.
          */
         public function __construct(string $message = '', int $code = 0, ?\Throwable $previous = null) {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __wakeup(). If present, this function can reconstruct any resources that the object may have.
+         */
         public function __wakeup(): void {}
         /**
          * Gets the Exception message
@@ -1014,6 +1186,9 @@ namespace
      */
     class ErrorException extends \Exception
     {
+        /**
+         * The severity of the exception
+         */
         protected int $severity;
         /**
          * Constructs the exception
@@ -1038,12 +1213,33 @@ namespace
      */
     class Error implements \Throwable
     {
+        /**
+         * The error message
+         */
         protected $message;
+        /**
+         * The string representation of the stack trace
+         */
         private string $string;
+        /**
+         * The error code
+         */
         protected $code;
+        /**
+         * The filename where the error happened
+         */
         protected string $file;
+        /**
+         * The line where the error happened
+         */
         protected int $line;
+        /**
+         * The stack trace as an array
+         */
         private array $trace;
+        /**
+         * The previously thrown exception
+         */
         private ?\Throwable $previous;
         /**
          * Clone the error
@@ -1057,6 +1253,9 @@ namespace
          * @param ?\Throwable $previous The previous throwable used for the exception chaining.
          */
         public function __construct(string $message = '', int $code = 0, ?\Throwable $previous = null) {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __wakeup(). If present, this function can reconstruct any resources that the object may have.
+         */
         public function __wakeup(): void {}
         /**
          * Gets the error message
@@ -1188,6 +1387,9 @@ namespace
          * @return \Closure Returns the currently executing Closure instance.
          */
         public static function getCurrent(): \Closure {}
+        /**
+         * The __invoke() method is called when a script tries to call an object as a function.
+         */
         public function __invoke() {}
     }
     /**
@@ -1241,6 +1443,9 @@ namespace
          * @return mixed Returns the generator's return value once it has finished executing.
          */
         public function getReturn(): mixed {}
+        /**
+         * This method is called by var_dump() when dumping an object to get the properties that should be shown. If the method isn't defined on an object, then all public, protected and private properties will be shown.
+         */
         public function __debugInfo(): array {}
     }
     /**
@@ -1320,15 +1525,45 @@ namespace
      */
     final class Attribute
     {
+        /**
+         * The attribute may be placed on a class.
+         */
         public const int TARGET_CLASS = 1;
+        /**
+         * The attribute may be placed on a function.
+         */
         public const int TARGET_FUNCTION = 2;
+        /**
+         * The attribute may be placed on a method.
+         */
         public const int TARGET_METHOD = 4;
+        /**
+         * The attribute may be placed on a property.
+         */
         public const int TARGET_PROPERTY = 8;
+        /**
+         * The attribute may be placed on a class constant.
+         */
         public const int TARGET_CLASS_CONSTANT = 16;
+        /**
+         * The attribute may be placed on a parameter of a function or method.
+         */
         public const int TARGET_PARAMETER = 32;
+        /**
+         * The attribute may be placed on a constant declared with const outside a class.
+         */
         public const int TARGET_CONSTANT = 64;
+        /**
+         * The attribute may be placed anywhere an attribute is allowed.
+         */
         public const int TARGET_ALL = 127;
+        /**
+         * The attribute may be placed more than once on the same declaration.
+         */
         public const int IS_REPEATABLE = 128;
+        /**
+         * Where the attribute may be placed and whether it may repeat: a bitmask of the Attribute::TARGET_ constants and Attribute::IS_REPEATABLE.
+         */
         public int $flags;
         /**
          * Construct a new Attribute instance
@@ -1370,6 +1605,9 @@ namespace
      */
     final class SensitiveParameterValue
     {
+        /**
+         * The sensitive value to be protected against accidental exposure.
+         */
         private readonly mixed $value;
         /**
          * Constructs a new SensitiveParameterValue object
@@ -1405,7 +1643,13 @@ namespace
      */
     final class Deprecated
     {
+        /**
+         * An optional message explaining the reason for the deprecation and possible replacement functionality. Will be included in the emitted deprecation message.
+         */
         public readonly ?string $message;
+        /**
+         * An optional string indicating since when the functionality is deprecated. The contents are not validated by PHP and may contain a version number, a date or any other value that is considered appropriate. Will be included in the emitted deprecation message.
+         */
         public readonly ?string $since;
         /**
          * Construct a new Deprecated attribute instance
@@ -1420,6 +1664,9 @@ namespace
      */
     final class NoDiscard
     {
+        /**
+         * An optional message explaining why the return value should not be discarded.
+         */
         public readonly ?string $message;
         /**
          * Construct a new NoDiscard attribute instance
