@@ -48,6 +48,10 @@
 - A plain call in a namespace that may reach PHP's function or one another
   file declares under the same name there, as a test does to stand in for
   PHP's, is no longer held to either's parameters.
+- Go to Definition, Find All References and the type hierarchy no longer
+  parse a file that is not open to say where in it a name is. In a project
+  whose functions sit in large files, going to one took several milliseconds
+  and now takes about one.
 
 ## 1.0.1
 

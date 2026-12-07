@@ -14,10 +14,12 @@ const BATCH = 24;
 /** How long the file system must be quiet before new and deleted folders are dealt with, so a copy or an install is handled once, whole. */
 const FOLDER_SETTLE_MS = 1000;
 const decoder = new TextDecoder();
-const lineStarts = new WeakMap<Doc, number[]>();
+/** A file's text, which is all a range is worked out from. A `Doc` is one. */
+export type Text = Pick<Doc, 'src'>;
+const lineStarts = new WeakMap<Text, number[]>();
 
-/** A span of a parsed file as an editor range. The file need not be open. */
-export function rangeOf(doc: Doc, span: Span): vscode.Range {
+/** A span of a file as an editor range. The file need not be open, or parsed. */
+export function rangeOf(doc: Text, span: Span): vscode.Range {
   let starts = lineStarts.get(doc);
   if (!starts) {
     starts = [0];
@@ -257,14 +259,23 @@ export class Workspace implements vscode.Disposable {
     }
   }
 
-  /** A parse of any indexed file, for answers that point into files that are not open. */
+  /** A parse of any indexed file, for answers that need the tree of a file that is not open. */
   async docAt(uri: string): Promise<Doc | undefined> {
+    const text = await this.textAt(uri);
+    return text && ('program' in text ? text : openDoc(uri, text.src));
+  }
+
+  /**
+   * The text of any indexed file, for answers that only point into it. A range needs a file's lines and not its
+   * parse, which for a large file is most of what Go to Definition would cost.
+   */
+  async textAt(uri: string): Promise<Doc | Text | undefined> {
     const document = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uri);
     if (document) {
       return this.doc(document);
     }
     try {
-      return openDoc(uri, decoder.decode(await this.bytes(vscode.Uri.parse(uri))));
+      return { src: decoder.decode(await this.bytes(vscode.Uri.parse(uri))) };
     } catch {
       return undefined;
     }
