@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- A project opened before its dependencies are installed is no longer full
+  of "Undefined class": a namespace counts as known by its vendor and
+  package, so `Symfony\Component\Console` in the project says nothing about
+  `Symfony\Component\Yaml`. A class under a namespace that composer.json's
+  PSR-4 map keeps in the project is still reported wherever it is missing.
+- Fewer false reports, found by running the checks over Laravel, Symfony and
+  WordPress (docs/corpus-runs.md): a Blade template that ends in a directive,
+  CSS at-rules such as `@media` in a template's `<style>`, an abstract method
+  of a `@mixin` class, the argument count of `$this->method()` inside a
+  closure that may be bound to another object, a superglobal assigned and
+  read elsewhere, `name::class` of a function, and `Pdo\Mysql` on a PHP that
+  lacks it.
+- Checking a file of long functions that work one variable out of another is
+  two to three times faster.
+
 ## 1.0.1
 
 - PHP's own functions, methods, classes and constants show the PHP manual's

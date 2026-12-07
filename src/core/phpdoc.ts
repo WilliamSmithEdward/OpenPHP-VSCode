@@ -40,6 +40,11 @@ export interface DocNotes {
 
 /** Splits text on a separator that is not inside brackets, so `array<int, Foo>|null` splits on the bar alone. */
 export function splitTop(text: string, separator: string): string[] {
+  // Most types are one name, and this is asked for every member reached in a file.
+  if (!text.includes(separator)) {
+    const only = text.trim();
+    return only === '' ? [] : [only];
+  }
   const parts: string[] = [];
   let depth = 0;
   let from = 0;

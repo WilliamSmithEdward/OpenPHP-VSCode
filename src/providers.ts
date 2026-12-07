@@ -12,7 +12,7 @@ import { manualPage, openDoc, TOKEN_MODIFIERS, TOKEN_TYPES, type Completion, typ
 import type { Sym, SymKind } from './core/symbols';
 import { prose } from './core/phpdoc';
 import { classSource } from './core/psr4';
-import { classFileOf, namespaceOf, phpVersionOf } from './launchpad';
+import { autoloadsOf, classFileOf, namespaceOf, phpVersionOf } from './launchpad';
 import type { Tools } from './tools';
 import { rangeOf, type Workspace } from './workspace';
 
@@ -355,6 +355,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   // composer.json or the setting changes.
   const folders = new Map<string, Promise<unknown>>();
   const autoloaded = new Map<string, string | undefined>();
+  const owned = new Map<string, ((fqn: string) => boolean) | undefined>();
   const versions = new Map<string, string | undefined>();
   // The text that puts a problem right, for the quick fix the light bulb shows on it.
   const replacements = new WeakMap<vscode.Diagnostic, string>();
@@ -363,8 +364,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     const folder = vscode.Uri.joinPath(uri, '..').toString();
     if (uri.scheme === 'file' && !folders.has(folder)) {
       const at = vscode.Uri.parse(folder);
-      folders.set(folder, Promise.all([namespaceOf(at).catch(() => undefined), phpVersionOf(at).catch(() => undefined)]).then(([namespace, version]) => {
+      folders.set(folder, Promise.all([namespaceOf(at).catch(() => undefined), phpVersionOf(at).catch(() => undefined), autoloadsOf(at).catch(() => undefined)]).then(([namespace, version, own]) => {
         autoloaded.set(folder, namespace);
+        owned.set(folder, own);
         versions.set(folder, version);
       }));
     }
@@ -414,6 +416,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         undefinedNames: workspace.indexed && !workspace.indexing && config.get('undefinedSymbols', true),
         builtin: (uri) => workspace.isStub(uri),
         autoloadNamespace: autoloaded.get(folder),
+        autoloads: owned.get(folder),
         phpVersion: versions.get(folder),
       }) : [];
     // What PHP's compiler refuses in a file that parses. It knows what a built-in function takes and what a
@@ -509,6 +512,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const reread = (): void => {
     folders.clear();
     autoloaded.clear();
+    owned.clear();
     versions.clear();
     checkAll();
     checkWorkspaceSoon();

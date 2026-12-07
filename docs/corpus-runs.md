@@ -1,0 +1,184 @@
+# Running the engine over real projects
+
+On 2026-12-07 the engine was run over three large open-source PHP projects to
+look for false reports, crashes and slow files. This page records what was
+run, what it found and what was changed, so the run can be repeated and the
+numbers compared.
+
+## What was run
+
+| Project   | Commit     | PHP files | Size    |
+| --------- | ---------- | --------: | ------: |
+| Laravel   | `6499ba1`  |     3,213 | 18.4 MB |
+| Symfony   | `624e3e50` |    13,292 | 80.7 MB |
+| WordPress | `3b075b6`  |     2,072 | 23.0 MB |
+
+Each is a shallow clone of the default branch of `laravel/framework`,
+`symfony/symfony` and `WordPress/WordPress` as it stood that day. Composer
+dependencies were not installed, so every project was read without its
+`vendor` folder. Blade templates count as PHP files.
+
+## How
+
+`src/core/corpus.test.ts` is the harness. It is skipped unless `CORPUS` names
+a folder and `CORPUS_REPORT` a file:
+
+    CORPUS=/path/to/project CORPUS_REPORT=/path/to/report.json NODE_OPTIONS=--expose-gc npx vitest run src/core/corpus.test.ts
+
+It does what the extension does with a workspace, without the editor:
+
+1. Parses and indexes the stubs, then every `.php` file of a megabyte or
+   less, timing each parse.
+2. Runs the checks and the compile rules on every file, with undefined names
+   on, timing each file and catching anything thrown.
+3. On one file in twenty, asks for hover and completion at up to forty names.
+
+The report is JSON: the timings as p50, p95, p99 and maximum, the slowest
+files, the heap after indexing, every syntax error, and each kind of problem
+with its count and up to forty samples. It goes to the file `CORPUS_REPORT`
+names, and without one the harness is skipped. `CORPUS_ONLY` keeps the files
+whose path contains it, for a second look at one folder.
+
+The harness drives the core only. It does not prove a provider is registered
+or that the editor shows what the core answers; the integration suite does.
+
+## Speed and memory
+
+Node 24.18 on a 16-thread desktop, Windows 11, one run each, after the
+changes below. Times are wall clock on one thread.
+
+| Measure                     | Laravel | Symfony | WordPress |
+| --------------------------- | ------: | ------: | --------: |
+| Index every file            |  0.90 s |  3.64 s |    0.72 s |
+| Heap after indexing         |   79 MB |  173 MB |     68 MB |
+| Parse one file, p99         |  2.0 ms |  2.0 ms |    3.3 ms |
+| Parse one file, slowest     |  9.5 ms |   83 ms |    6.2 ms |
+| Check every file            |  2.87 s |  7.37 s |    1.68 s |
+| Check one file, p99         |  9.0 ms |  5.8 ms |   10.5 ms |
+| Check one file, slowest     |   76 ms |   53 ms |     55 ms |
+| Hover, p99                  | 0.04 ms | 0.03 ms |   0.04 ms |
+| Completion, p99             |  1.0 ms |  2.1 ms |    0.7 ms |
+| Completion, slowest         |  2.7 ms |   29 ms |    2.2 ms |
+
+The stubs, 1.24 MB, load in about 70 ms. The heap figure includes them.
+
+Against the budgets in the README: hover and completion are far inside 16 ms
+at the 99th percentile on all three. The slowest single answers (a 29 ms
+completion, an 83 ms parse) were each seen once in a run and were not
+reproduced as slow files; a garbage collection in the middle of the
+measurement is the likely cause, and that is a guess.
+
+No file made the engine throw.
+
+### The one slow file, and what fixed it
+
+WordPress's `wp-includes/sodium_compat/src/Core32/Curve25519.php` (130 KB)
+took 154 ms to check, eight times its 140 KB sibling. Its functions are
+hundreds of lines of one variable worked out of another:
+
+    $f2f4_2 = $f2_2->mulInt64($f4, 28);
+    $f2f5_2 = $f2_2->mulInt64($f5, 28);
+
+The type of each variable is the type of the call that assigned it, which
+needs the type of the variable before it, up to twelve steps back. A profile
+showed where the time went: every step looked up the scope of the same
+assignment again (`pathAt`, 28 percent, and `scopeOf`), and every member
+looked up split its receiver's type on `|` character by character
+(`splitTop`, 8 percent), though nearly every type is one name.
+
+Two changes, neither of which alters an answer:
+
+- `Service.scopeFor` keeps the scope of an expression once it is worked out.
+  A scope comes from the tree alone, so it never goes stale.
+- `splitTop` returns at once when the separator is not in the text.
+
+That file now takes 55 ms. Laravel's slowest file went from 145 ms to 76 ms,
+and the check of all of Symfony from 9.4 s to 7.4 s. The problems reported
+are the same, count for count, before and after.
+
+What is left is the chain itself: a use twelve assignments down walks all
+twelve. Keeping each expression's type would remove that, but a type depends
+on the index, so it would have to be dropped whenever any file changes. That
+was left alone.
+
+## Syntax errors
+
+Three plain PHP files were reported, all of them written wrong on purpose:
+Laravel's `tests/Foundation/Fixtures/bad-syntax-strategy.php` and Symfony's
+`Config/Tests/Fixtures/ParseError.php` and
+`Translation/Tests/Fixtures/extractor-ast-syntax-error/syntax-error.php`.
+WordPress had none. The parser called no valid PHP file invalid.
+
+Blade templates were another matter, below.
+
+## False reports found and fixed
+
+Each has a test in `checks.test.ts` or `service.test.ts`.
+
+| Report | Where it showed | Cause | Change |
+| --- | --- | --- | --- |
+| `Expected ';'` at the end of a template | 12 of Laravel's 130 Blade templates | A template that ends in a directive ends in a PHP statement with nothing after it | In Blade, that error is dropped when only white space follows |
+| Syntax errors inside `<style>` | Laravel's error and mail templates | `@media` and other CSS at-rules were read as Blade directives | `bladeSpans` skips CSS at-rules |
+| "does not implement" an abstract method | Laravel's `RedisManager` | An abstract method of a `@mixin` class was counted as owed | Only what the class itself inherits is owed |
+| Too few arguments to `$this->m()` | Symfony's `BuildDebugContainerTrait` | Inside a closure, `$this` may be another object after `Closure::bind` | No argument count for `$this`, `self`, `static` or `parent` inside a closure |
+| `$_GET` "assigned and never used" | Scripts that set a superglobal | A superglobal is read by code elsewhere | Superglobals are never called unused |
+| Undefined class `now` | Laravel | `now::class` names a function, as Laravel's helpers do | `name::class` is let through when a function has that name |
+| Undefined class `Pdo\Mysql` | Symfony | Only the stubs declare the `Pdo` namespace, and a project on an older PHP lacks its classes | A namespace only the stubs declare proves nothing |
+| "Undefined class" for every dependency | All three, with no `vendor` | One class under `Symfony\` made every other `Symfony\...` name count as checked | A namespace is known by its vendor and package, the first two segments |
+
+The last is the one a user is most likely to meet: a project opened before
+`composer install`. Reports of undefined classes fell from 3,177 to 309 on
+Symfony and from 284 to 37 on Laravel. WordPress's 85 did not change.
+
+That rule alone went too far for a project's own code. The integration suite
+caught it: `new \App\Ledger\Entry` in a project with no `App\Ledger` yet was
+no longer reported, so the fix that creates the class was never offered. A
+name under a prefix that composer.json's PSR-4 map keeps in the project is
+therefore always checked (`autoloads` in `psr4.ts`), whatever the index
+holds. The harness does not read composer.json, so the counts on this page
+are those of the vendor and package rule alone.
+
+## Reports that were right
+
+Checked by hand, and against `php -l` where PHP can say:
+
+- Symfony's `DependencyInjection/Tests/Fixtures/php/services1-1.php`: "'Container'
+  is already in use". PHP refuses the file too.
+- WordPress's `wp-includes/Requests/src/Iri.php` line 728 throws
+  `UnexpectedValueException` without importing it, so the name resolves into
+  `WpOrg\Requests`. That is a bug in the library.
+- Symfony's argument-type and return-type reports (25) are tests that pass a
+  wrong type to see a `TypeError`, and fixtures.
+- Symfony's nine undefined constants are `LazyObjectState::STATUS_*`, read by
+  code kept for an older version of the class.
+- The undefined method is `stdClass::__invoke()` in a test.
+- The unused private members and unused imports are nearly all in fixtures
+  and generated containers. The samples read were unused as reported.
+- Unused variables and unreachable code: the samples read were as reported.
+  WordPress's 16 unreachable lines follow a `return` or `exit` in admin pages.
+
+The deprecated hints (99, 285 and 370) were sampled, not read one by one.
+The undefined classes that remain were sampled too: most are classes of an
+optional dependency within a package the project does declare
+(`MongoDB\Driver`, `PHPUnit\Runner`, WordPress's bundled `third-party`
+folder), and names that tests make up on purpose.
+
+## Known limits this run met
+
+Left as they are, each for a reason:
+
+- A private member used only through a closure bound from another file is
+  called unused (Symfony's `CacheItem::pack`). Seeing the use would mean
+  following `Closure::bind` across files.
+- A deprecated class that names itself in its own file gets the deprecated
+  hint there.
+- An optional dependency that shares a vendor and package with code the
+  project has is still reported as undefined when it is not installed.
+
+## Not covered
+
+- A project with `vendor` installed, where two packages can declare the same
+  class. Issue 12 was of that kind.
+- The editor: providers, diagnostics as shown, memory of the extension host.
+- Files over a megabyte, which the harness skips.
+- Edits. Every file was read once; nothing was changed and reparsed.

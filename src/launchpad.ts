@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
 import { counterpart, nearest, testSource } from './core/phpunit';
-import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, testFileFor, type ClassKind } from './core/psr4';
+import { autoloads, classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, testFileFor, type ClassKind } from './core/psr4';
 import { lowestVersion } from './core/versions';
 import type { Workspace } from './workspace';
 
@@ -271,6 +271,12 @@ async function composer(subcommand?: string, script?: string, manifest?: vscode.
 export async function namespaceOf(folder: vscode.Uri): Promise<string | undefined> {
   const manifest = await composerOf(folder);
   return manifest && namespaceFor(folder.path.slice(manifest.at.path.length), manifest.json);
+}
+
+/** Whether the PSR-4 map of the nearest composer.json keeps a name in the project's own folders. */
+export async function autoloadsOf(folder: vscode.Uri): Promise<((fqn: string) => boolean) | undefined> {
+  const manifest = await composerOf(folder);
+  return manifest && ((fqn) => autoloads(fqn, manifest.json));
 }
 
 /**

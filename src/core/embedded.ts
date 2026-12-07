@@ -263,12 +263,19 @@ export function bladeView(src: string): { code: string; regions: { start: number
   return { code: out.join(''), regions: regions.sort((a, b) => a.start - b.start) };
 }
 
+/** The at-rules of CSS, and of Tailwind's, none of which is a directive of Blade's. */
+const CSS_AT_RULES = /^@(media|supports|import|charset|keyframes|font-face|font-feature-values|page|namespace|layer|container|property|counter-style|starting-style|scope|tailwind|apply|screen|theme|source|plugin|config|utility|variant|custom-variant)\b(?!-)/;
+
 /** The Blade in a template: `{{-- --}}`, `{!! !!}`, `{{ }}`, `@php ... @endphp`, and each `@directive` with its parenthesised arguments. */
 function bladeSpans(text: string): { start: number; end: number }[] {
   const spans: { start: number; end: number }[] = [];
   const pattern = /\{\{--[\s\S]*?(?:--\}\}|$)|(?<!@)\{!![\s\S]*?(?:!!\}|$)|(?<!@)\{\{[\s\S]*?(?:\}\}|$)|(?<![\w@])@php\b(?!\s*\()[\s\S]*?(?:@endphp\b|$)|(?<![\w@.])@\w+/g;
   for (const match of text.matchAll(pattern)) {
     let end = match.index + match[0].length;
+    // `@media (min-width: 640px)` in a template's style sheet is CSS, which Blade leaves as it is.
+    if (CSS_AT_RULES.test(text.slice(match.index, match.index + 24))) {
+      continue;
+    }
     // A directive's arguments run to the parenthesis that closes the one after it, strings and nesting allowed for.
     if (/^@\w+$/.test(match[0])) {
       const open = /^\s*\(/.exec(text.slice(end, end + 200));

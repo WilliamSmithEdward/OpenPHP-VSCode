@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, testFileFor } from './psr4';
+import { autoloads, classSource, composerKeys, composerScripts, fileFor, installedPackage, namespaceFor, requireProblem, testFileFor } from './psr4';
 
 const composer = {
   autoload: { 'psr-4': { 'App\\': 'src/', 'App\\Admin\\': ['admin/src', 'legacy/'] } },
@@ -11,6 +11,16 @@ test('maps a folder to its PSR-4 namespace', () => {
   expect(namespaceFor('src/Model/Billing', composer)).toBe('App\\Model\\Billing');
   expect(namespaceFor('admin\\src\\Users', composer)).toBe('App\\Admin\\Users');
   expect(namespaceFor('./tests/Unit/', composer)).toBe('App\\Tests\\Unit');
+});
+
+test('says which names PSR-4 keeps in the project', () => {
+  expect(autoloads('App\\Ledger\\Entry', composer)).toBe(true);
+  expect(autoloads('app\\tests\\Unit\\EntryTest', composer)).toBe(true);
+  expect(autoloads('Application\\Entry', composer)).toBe(false);
+  expect(autoloads('App', composer)).toBe(false);
+  // The empty prefix is a fallback for any name at all.
+  expect(autoloads('Acme\\Entry', { autoload: { 'psr-4': { '': 'src/' } } })).toBe(false);
+  expect(autoloads('App\\Entry', null)).toBe(false);
 });
 
 test('maps a class to the file PSR-4 gives it', () => {

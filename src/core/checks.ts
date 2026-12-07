@@ -63,6 +63,8 @@ export interface CheckOptions {
   builtin?: (uri: string) => boolean;
   /** The namespace composer.json's PSR-4 map gives the file's folder, when it maps the folder at all. */
   autoloadNamespace?: string;
+  /** Whether composer.json's PSR-4 map puts a name in the project's own folders, where a missing class is missing. */
+  autoloads?: (fqn: string) => boolean;
   /** The PHP version the project is written for, as `8.1`, when a setting or composer.json says. */
   phpVersion?: string;
 }
@@ -173,8 +175,9 @@ export function unimplemented(index: Index, cls: Sym): Sym[] {
     .filter((member) => member.kind === 'method' && !required(member)).map((member) => member.name.toLowerCase()));
   // An enum gets cases(), from() and tryFrom() from PHP itself; extending one is a different error.
   const enumerated = hierarchy.some((owner) => owner.kind === 'enum');
+  // Only what is inherited is owed: a `@mixin` class's abstract methods answer through `__call`, and ask nothing.
   return index.members(cls.fqn).filter((member) =>
-    member.kind === 'method' && !member.magic && member.container !== cls.fqn && required(member)
+    member.kind === 'method' && !member.magic && member.container !== cls.fqn && kindOf.has(member.container!) && required(member)
     && !bodies.has(member.name.toLowerCase())
     && !(enumerated && /^(UnitEnum|BackedEnum)$/.test(member.container!)));
 }
@@ -613,7 +616,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
     return type !== undefined && type.split('|').every((part) => PLAIN.test(part));
   };
   for (const { variable, values } of intact ? unusedVariables(doc) : []) {
-    if (values.every(plain)) {
+    // What is written to `$_SESSION` or `$_ENV` is read by code the function never sees.
+    if (values.every(plain) && !GIVEN.has(variable.name)) {
       report(variable, 'unused-variable', 'hint', `'${variable.name}' is assigned and never used`, 'unnecessary');
     }
   }
@@ -685,9 +689,13 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           const context = contextAt(doc.info, node.start);
           const fqn = resolveName(context, node.name, kind);
           // An unqualified call may reach a global function of an extension that has no stubs here.
-          const certain = kind === 'class' || node.name.includes('\\') || context.uses.function.has(node.name.toLowerCase());
-          // Only a name in a namespace the index holds code for is known to be missing; anything else may simply not be indexed.
-          if (certain && service.index.declaresNamespace(fqn)) {
+          // `now::class` is how a function's full name is written as a string: no class is named.
+          const named = parent.kind === 'Static' && parent.class === node && parent.member.kind === 'Ident' && parent.member.name.toLowerCase() === 'class'
+            && service.index.lookup('function', fqn).length > 0;
+          const certain = !named && (kind === 'class' || node.name.includes('\\') || context.uses.function.has(node.name.toLowerCase()));
+          // Only a name composer.json keeps in the project, or one in a namespace the index holds code for, is known
+          // to be missing; anything else may simply not be indexed.
+          if (certain && (options.autoloads?.(fqn) || service.index.declaresNamespace(fqn, options.builtin))) {
             const start = node.end - (node.name.length - node.name.lastIndexOf('\\') - 1);
             report({ start, end: node.end }, `undefined-${kind}`, 'warning', `Undefined ${kind} ${fqn}${kind === 'function' ? '()' : ''}`);
           }
@@ -700,7 +708,11 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
         const direct = callee.kind === 'Name'
           || (callee.kind === 'Static' && callee.class.kind === 'Name')
           || (callee.kind === 'Member' && callee.object.kind === 'Variable' && callee.object.name === '$this');
-        const sym = direct ? service.callee(doc, [...ancestors, node], true) : undefined;
+        // In a closure `$this`, `self` and `parent` are whatever `Closure::bind` makes them, which may be another class.
+        const reached = callee.kind === 'Static' ? callee.class : callee.kind === 'Member' ? callee.object : undefined;
+        const rebound = reached !== undefined && (reached.kind === 'Variable' || (reached.kind === 'Name' && SELF.has(reached.name.toLowerCase())))
+          && ancestors.some((above) => above.kind === 'Function' && !above.name);
+        const sym = direct && !rebound ? service.callee(doc, [...ancestors, node], true) : undefined;
         const missing = sym && !sym.magic ? missingArguments(doc, node, sym) : undefined;
         if (sym && missing) {
           const name = sym.container ? `${sym.container}::${sym.name}` : sym.name;

@@ -26,7 +26,9 @@ export interface Doc {
 export function openDoc(uri: string, src: string): Doc {
   const blade = /\.blade\.php$/i.test(uri);
   const code = blade ? bladeCode(src) : src;
-  const { program, errors } = parse(code, blade);
+  const { program, errors: found } = parse(code, blade);
+  // A template's statements end where the next piece of Blade starts, and its last one ends with the template.
+  const errors = blade ? found.filter((error) => error.message !== "Expected ';'" || code.slice(error.start).trim() !== '') : found;
   return { uri, src: code, program, errors, info: analyze(uri, program, code) };
 }
 
@@ -457,6 +459,7 @@ function fuzzy(name: string, needle: string): boolean {
 export class Service {
   private readonly events = new WeakMap<Node, VarEvent[]>();
   private readonly eventsByName = new WeakMap<Node, Map<string, VarEvent[]>>();
+  private readonly scopes = new WeakMap<Node, Scope>();
 
   constructor(readonly index: Index) {}
 
@@ -478,6 +481,19 @@ export class Service {
 
   private scopeAt(doc: Doc, offset: number): Scope {
     return this.scopeOf(doc, pathAt(doc.program, offset));
+  }
+
+  /**
+   * The scope an expression is in, kept: a function of a thousand lines that works one variable out of another
+   * (`$b = $a->add($c)`) asks for the scope of the same assignments once for every use below them.
+   */
+  private scopeFor(doc: Doc, expr: Node): Scope {
+    let scope = this.scopes.get(expr);
+    if (scope?.doc !== doc) {
+      scope = this.scopeAt(doc, expr.start);
+      this.scopes.set(expr, scope);
+    }
+    return scope;
   }
 
   private eventsOf(scope: Scope): VarEvent[] {
@@ -863,7 +879,7 @@ export class Service {
       return undefined;
     }
     const of = (node: Node | undefined): string | undefined => (node ? this.typeOf(doc, node, depth + 1) : undefined);
-    const scope = (): Scope => this.scopeAt(doc, expr.start);
+    const scope = (): Scope => this.scopeFor(doc, expr);
     switch (expr.kind) {
       case 'Literal':
         return expr.type;

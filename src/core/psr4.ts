@@ -30,6 +30,20 @@ export function namespaceFor(folder: string, composerJson: unknown): string | un
 }
 
 /**
+ * Whether composer.json's PSR-4 maps put a name in the project's own folders: a class under such a prefix that
+ * no file declares is missing, not merely uninstalled. The empty prefix, a fallback for any name, says nothing.
+ */
+export function autoloads(fqn: string, composerJson: unknown): boolean {
+  return ['autoload', 'autoload-dev'].some((section) => {
+    const map = (composerJson as Record<string, { 'psr-4'?: Record<string, unknown> } | undefined> | null)?.[section]?.['psr-4'];
+    return Object.keys(map ?? {}).some((written) => {
+      const prefix = written.replace(/\\+$/, '').toLowerCase();
+      return prefix !== '' && fqn.toLowerCase().startsWith(`${prefix}\\`);
+    });
+  });
+}
+
+/**
  * The file composer.json's PSR-4 maps give a class, relative to composer.json: the reverse of `namespaceFor`.
  * The longest prefix that holds the name wins, and of several folders the first, as Composer looks there first.
  * Returns undefined when no prefix holds the name.

@@ -124,6 +124,56 @@ new User; new Gone; new Client; new Model\\Missing;
     ]);
   });
 
+  test('a missing name is reported only under a vendor and package the project has code for', () => {
+    // Before `composer install` a project's dependencies are not indexed: one package of a vendor is no word on another.
+    const own = 'namespace Laravel\\Octane; class Server {} namespace App\\Models; class User {}';
+    expect(problems(own, `namespace App\\Http;
+new \\Laravel\\Prompts\\TextPrompt; \\Laravel\\Prompts\\text(); new \\Laravel\\Octane\\Gone; new \\App\\Models\\Gone; new \\App\\Gone; new \\Pdo\\Mysql; \\Pdo\\Sqlite::class;
+`)).toEqual([
+      'undefined-class Undefined class Laravel\\Octane\\Gone',
+      'undefined-class Undefined class App\\Models\\Gone',
+      'undefined-class Undefined class App\\Gone',
+    ]);
+  });
+
+  test('a missing name is reported wherever composer.json keeps the namespace in the project', () => {
+    const index = new Index();
+    const doc = openDoc('file:///src/a.php', '<?php\nnamespace App\\Service; class Mailer {} new \\App\\Ledger\\Entry; new \\Acme\\Ledger\\Entry;');
+    index.set(doc.info);
+    const found = (autoloads?: (fqn: string) => boolean): string[] => check(new Service(index), doc, { undefinedNames: true, autoloads }).map((problem) => problem.message);
+    // No file declares anything in App\Ledger yet, which is where a class about to be written goes.
+    expect(found()).toEqual([]);
+    expect(found((fqn) => fqn.startsWith('App\\'))).toEqual(['Undefined class App\\Ledger\\Entry']);
+  });
+
+  test('a function named with ::class is no missing class', () => {
+    expect(problems('namespace App\\Clock; if (!\\function_exists(now::class)) { function now(): int { return 1; } } function_exists(gone::class);'))
+      .toEqual(['undefined-class Undefined class App\\Clock\\gone']);
+  });
+
+  test('a superglobal that is written to is read elsewhere', () => {
+    expect(problems('function f() { $_SESSION = []; $_ENV = []; $left = 1; }')).toEqual(["unused-variable '$left' is assigned and never used"]);
+  });
+
+  test('a mixin asks for nothing, and a closure may be bound to another class', () => {
+    expect(problems(`
+abstract class Connection { abstract public function subscribe($channels); }
+/** @mixin Connection */
+class Manager { function __call($name, $arguments) {} }
+interface Shape { function area(); }
+class Square implements Shape {}
+class Kernel { function build(int $depth) {} function boot() {
+  $this->build();
+  $bound = \\Closure::bind(function () { return $this->build(); }, new Other, Other::class);
+  $arrow = fn () => self::make();
+} static function make(int $n) {} }
+class Other { function build() {} }
+`)).toEqual([
+      'unimplemented Class Square must implement the method area()',
+      'too-few-arguments Too few arguments to Kernel::build(): 0 passed, 1 expected',
+    ]);
+  });
+
   test('a class_alias declares the alias', () => {
     const lib = "namespace App; class Real { public function go(int $times) {} } class_alias(Real::class, 'App\\\\Alias'); class_alias('App\\\\Real', 'App\\\\Other');";
     expect(problems(lib, 'namespace App; new Alias; new Other; new Neither;')).toEqual(["undefined-class Undefined class App\\Neither"]);
