@@ -1169,6 +1169,17 @@ describe('implementations and hints', () => {
     expect(names(0, src.indexOf('return'))).toEqual(['$a', '$b', '$a', '$c']);
     expect(names(src.indexOf('$b ='), src.indexOf('$c') - 1)).toEqual(['$b', '$a']);
   });
+
+  test('links promoted constructor parameter uses inside __construct to the property', () => {
+    const src = '<?php class Box { public function __construct(private string $label) { echo $label; } public function show() { return $this->label; } }';
+    const { doc } = file('box.php', src);
+    const fromProp = service.resolveAt(doc, src.indexOf('$this->label') + 8)!;
+    const fromParamUse = service.resolveAt(doc, src.indexOf('echo $label') + 6)!;
+    expect(fromParamUse.syms[0]?.fqn).toBe('Box::label');
+    expect(service.references(doc, fromProp).map((span) => src.slice(span.start, span.end))).toEqual(['$label', '$label', 'label']);
+    expect(service.references(doc, fromParamUse).map((span) => src.slice(span.start, span.end))).toEqual(['$label', '$label', 'label']);
+    index.delete('box.php');
+  });
 });
 
 describe('signature help', () => {

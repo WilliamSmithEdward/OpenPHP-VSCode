@@ -647,9 +647,6 @@ analyzers. Language features still work there.
 - **Analyzers beyond PHPStan, Psalm and PHP_CodeSniffer.** Those three and
   the two fixers are run, each tested against the real tool; others, such as
   PHP Mess Detector, are not yet, and run from a task or Composer script.
-- **A persistent index cache.** Indexing 22,400 files takes about 1.7 seconds
-  in the editor, nearly all of it reading the files, so a cache would add code
-  and an invalidation problem to save very little.
 
 ## How it was checked
 

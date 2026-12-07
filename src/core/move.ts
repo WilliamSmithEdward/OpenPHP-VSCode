@@ -9,7 +9,9 @@
  * the whole move is left alone: undefined, and the file keeps its namespace.
  */
 import { walk, type Name } from './ast';
+import { lex } from './lexer';
 import { BUILTIN_TYPES } from './parser';
+import { splitTop } from './phpdoc';
 import { contextAt, keyOf, resolveName, type NameContext } from './symbols';
 import type { Doc } from './service';
 
@@ -27,6 +29,8 @@ export interface TextEdit {
 }
 
 const NOT_CLASSES = new Set([...BUILTIN_TYPES, 'self', 'static', 'parent']);
+/** PHPDoc tags whose leading argument is a type expression that may name classes. */
+const DOC_TYPE_TAG = /@(?:param|return|throws|var|mixin|property(?:-read|-write)?|(?:\w+-)?(?:template-)?(?:extends|implements|use))\s+/g;
 const lower = (name: string): string => name.toLowerCase();
 const namespaceOf = (fqn: string): string => fqn.slice(0, Math.max(0, fqn.lastIndexOf('\\')));
 
@@ -101,6 +105,44 @@ export function moveEdits(moves: readonly Moved[], docs: readonly Doc[], declare
     });
     if (!ok) {
       return undefined;
+    }
+    // Update class names inside PHPDoc type tags (`@param`, `@return`, `@var`, `@throws`, etc.) that name a moved class.
+    for (const token of lex(doc.src)) {
+      if (!token.doc) {
+        continue;
+      }
+      const raw = token.doc;
+      const docStart = doc.src.lastIndexOf(raw, token.start);
+      if (docStart < 0) {
+        continue;
+      }
+      const context = contextAt(doc.info, docStart);
+      for (const match of raw.matchAll(DOC_TYPE_TAG)) {
+        const typeStart = match.index + match[0].length;
+        const lineEnd = raw.indexOf('\n', typeStart);
+        const rest = raw.slice(typeStart, lineEnd < 0 ? raw.length : lineEnd).replace(/\*\/\s*$/, '');
+        // Isolate the type expression at the start of the tag (respecting spaces inside `<...>` / `(...)`).
+        const words = splitTop(rest, ' ');
+        const typeText = words[0] ?? '';
+        if (!typeText) {
+          continue;
+        }
+        const typeOffset = docStart + typeStart + rest.indexOf(typeText);
+        for (const id of typeText.matchAll(/\\?[A-Za-z_][\w\\]*/g)) {
+          const written = id[0];
+          if (NOT_CLASSES.has(lower(written))) {
+            continue;
+          }
+          const old = resolveName(context, written, 'class');
+          if (!renamed.has(lower(old))) {
+            continue;
+          }
+          const start = typeOffset + id.index;
+          if (!name(doc, { kind: 'Name', name: written, as: 'class', start, end: start + written.length }, to)) {
+            return undefined;
+          }
+        }
+      }
     }
     for (const [context, lines] of imports) {
       if (lines.size > 0) {

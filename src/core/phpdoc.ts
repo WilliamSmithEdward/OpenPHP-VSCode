@@ -148,6 +148,23 @@ export function prose(text: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** Known block tags that may start a new tag even when written after another tag on the same line. */
+const INLINE_BLOCK_TAG = /\s+(?=@(?:param|return|throws|var|deprecated|mixin|property(?:-read|-write)?|method|template(?:-covariant|-contravariant)?|(?:phpstan|psalm)-(?:type|import-type)|(?:\w+-)?(?:template-)?(?:extends|implements|use))\b)/g;
+
+/** Splits lines that hold multiple block tags (e.g. `@param int $a @return string`) into one tag per line. */
+function expandTags(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith('@') && INLINE_BLOCK_TAG.test(line)) {
+      INLINE_BLOCK_TAG.lastIndex = 0;
+      out.push(...line.split(INLINE_BLOCK_TAG));
+    } else {
+      out.push(line);
+    }
+  }
+  return out;
+}
+
 export function parseDoc(doc: string | undefined): DocInfo {
   const info: DocInfo = {
     summary: '', params: new Map(), deprecated: false, properties: [], methods: [], templates: [], mixins: [], supplies: [], aliases: new Map(), imports: [], notes: {},
@@ -155,7 +172,7 @@ export function parseDoc(doc: string | undefined): DocInfo {
   if (!doc) {
     return info;
   }
-  const lines = doc.replace(/^\/\*\*|\*\/$/g, '').split('\n').map((line) => line.replace(/^\s*\*? ?/, '').trimEnd());
+  const lines = expandTags(doc.replace(/^\/\*\*|\*\/$/g, '').split('\n').map((line) => line.replace(/^\s*\*? ?/, '').trimEnd()));
   const summary: string[] = [];
   const { notes } = info;
   /** Adds a line to the words of the tag being read: a tag's text runs on until the next tag. */
