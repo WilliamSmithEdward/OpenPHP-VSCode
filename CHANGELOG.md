@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
-The first build, version 0.1.0. README.md describes each feature and how it
-was checked.
+The first release. README.md describes each feature and how it was checked.
 
 ### Language
 
