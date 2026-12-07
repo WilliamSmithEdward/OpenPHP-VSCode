@@ -541,6 +541,16 @@
         "category": "OpenPHP"
       },
       {
+        "command": "openphp.organizeImports",
+        "title": "%commands.organizeImports.title%",
+        "category": "OpenPHP"
+      },
+      {
+        "command": "openphp.goToTest",
+        "title": "%commands.goToTest.title%",
+        "category": "OpenPHP"
+      },
+      {
         "command": "openphp.showDependencies",
         "title": "%commands.showDependencies.title%",
         "category": "OpenPHP"
@@ -601,6 +611,11 @@
           "group": "9_cutcopypaste@9"
         },
         {
+          "command": "openphp.organizeImports",
+          "when": "editorLangId == php && !editorReadonly",
+          "group": "1_modification@90"
+        },
+        {
           "command": "openphp.showDependencies",
           "when": "editorLangId == php",
           "group": "navigation@90"
@@ -609,6 +624,11 @@
           "command": "openphp.showDependants",
           "when": "editorLangId == php",
           "group": "navigation@91"
+        },
+        {
+          "command": "openphp.goToTest",
+          "when": "editorLangId == php && resourceScheme == file",
+          "group": "navigation@92"
         },
         {
           "command": "openphp.runFile",
@@ -641,6 +661,14 @@
         },
         {
           "command": "openphp.copyQualifiedName",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.organizeImports",
+          "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.goToTest",
           "when": "editorLangId == php"
         },
         {
@@ -1251,7 +1279,7 @@
     "test:integration": "npm run compile && vscode-test",
     "check": "npm run compile && node scripts/l10n.js --check && npm test",
     "l10n": "node scripts/l10n.js",
-    "generate:stubs": "docker build -q -t openphp-php scripts/php && docker run --rm -v ./scripts:/scripts:ro -v ./stubs:/stubs openphp-php php /scripts/generate-stubs.php /stubs"
+    "generate:stubs": "docker build -q -t openphp-php scripts/php && docker run --rm -v ./scripts:/scripts:ro -v ./stubs:/stubs openphp-php php /scripts/generate-stubs.php /stubs /opt/php-manual"
   },
   "overrides": {
     "@vscode/test-cli": {

@@ -267,6 +267,23 @@ Fin::gone(); (new Fin)->gone(); (new Fin)->known(); Child::gone(); Child::inBase
     ]);
   });
 
+  test('a class above declared twice is every one of its declarations, and nothing is surely missing', () => {
+    // A tool in vendor ships its own empty `TestCase`, and the index meets it before the real one.
+    const cutDown = 'namespace PHPUnit\\Framework; abstract class TestCase {}';
+    const real = 'namespace PHPUnit\\Framework; abstract class Assert { final public static function assertSame(mixed $a, mixed $b): void {} const LIMIT = 1; public static int $count = 0; }\n'
+      + 'abstract class TestCase extends Assert { protected function setUp(): void {} }';
+    const base = 'namespace Tests; abstract class BaseTestCase extends \\PHPUnit\\Framework\\TestCase {}';
+    const test = 'namespace Tests; final class ThingTest extends BaseTestCase { function testIt(): void {\n'
+      + 'self::assertSame(1, 1); static::assertSame(1, 1); $this->assertSame(1, 1); $this->setUp(); self::gone(); self::LIMIT; self::NOPE; self::$count; self::$nope; } }';
+    expect(problems(cutDown, real, base, test)).toEqual([]);
+    // Declared once, the chain is known, and what is missing is said.
+    expect(problems(real, base, test)).toEqual([
+      'undefined-method Call to undefined method Tests\\ThingTest::gone()',
+      'undefined-constant Undefined constant Tests\\ThingTest::NOPE',
+      'undefined-property Access to undeclared static property Tests\\ThingTest::$nope',
+    ]);
+  });
+
   test('a class constant no class in a known hierarchy has', () => {
     expect(problems(`
 interface Shape { const SIDES = 0; } class Base implements Shape { const BASE = 1; } final class Square extends Base { const four = 4; }

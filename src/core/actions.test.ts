@@ -97,11 +97,11 @@ describe('did you mean', () => {
   test('a name a letter or two from a class or function offers it, imported when it has to be', async () => {
     const lib = '<?php\nnamespace App\\Model; class Customer {} class Costumer {}';
     const near = await fixesAt(lib, '<?php\nnamespace App\\Model; class Order {}', '<?php\nnamespace App\\Model;\n\nnew Ordr|();\n');
-    expect(near.titles).toEqual(["Change to 'Order'"]);
+    expect(near.titles).toEqual(["Change to 'Order'", 'Create class App\\Model\\Ordr']);
     expect(near.apply("Change to 'Order'")).toBe('<?php\nnamespace App\\Model;\n\nnew Order();\n');
     const far = await fixesAt(lib, '<?php\nnamespace App;\n\nnew Custmer|();\n');
     // Nearest first: Customer is one letter away, Costumer two.
-    expect(far.titles).toEqual(["Change to 'Customer' (App\\Model\\Customer)", "Change to 'Costumer' (App\\Model\\Costumer)"]);
+    expect(far.titles).toEqual(["Change to 'Customer' (App\\Model\\Customer)", "Change to 'Costumer' (App\\Model\\Costumer)", 'Create class App\\Custmer']);
     expect(far.apply("Change to 'Customer' (App\\Model\\Customer)")).toBe('<?php\nnamespace App;\n\nuse App\\Model\\Customer;\n\nnew Customer();\n');
     // A function in another namespace is out of reach of the short name; a global one is not.
     const fn = await fixesAt('<?php\nnamespace Lib; function strlen2() {}', '<?php\nfunction str_len() {}', '<?php\nnamespace App;\n\nstrlen|2x();\n');
@@ -143,8 +143,28 @@ describe('did you mean', () => {
   });
 
   test('nothing is guessed for a short name or one far from any', async () => {
-    expect((await fixesAt('<?php\nclass Ab {}', '<?php\nnew A|c;\n')).titles).toEqual([]);
-    expect((await fixesAt('<?php\nclass Order {}', '<?php\nnew Invo|ice;\n')).titles).toEqual([]);
+    expect((await fixesAt('<?php\nclass Ab {}', '<?php\nnew A|c;\n')).titles).toEqual(['Create class Ac']);
+    expect((await fixesAt('<?php\nclass Order {}', '<?php\nnew Invo|ice;\n')).titles).toEqual(['Create class Invoice']);
+  });
+
+  test('a class no file declares can be created: an interface after implements, a trait where one is used', async () => {
+    const declared = async (src: string) => {
+      const index = new Index();
+      const doc = openDoc('file:///src/0.php', unmark(src));
+      index.set(doc.info);
+      const at = src.indexOf('|');
+      return (await actions(new Service(index), doc, { start: at, end: at }, async () => undefined)).find((action) => action.declares)?.declares;
+    };
+    expect(await declared('<?php\nnamespace App\\Http;\n\nuse App\\Model\\Invoice;\n\nnew Invo|ice;\n')).toEqual({ fqn: 'App\\Model\\Invoice', kind: 'class' });
+    expect(await declared('<?php\nnamespace App;\n\nnew Billing\\Invo|ice;\n')).toEqual({ fqn: 'App\\Billing\\Invoice', kind: 'class' });
+    expect(await declared('<?php\nnamespace App;\n\nclass A implements Pay|able {}\n')).toEqual({ fqn: 'App\\Payable', kind: 'interface' });
+    expect(await declared('<?php\nnamespace App;\n\ninterface A extends Pay|able {}\n')).toEqual({ fqn: 'App\\Payable', kind: 'interface' });
+    expect(await declared('<?php\nnamespace App;\n\nclass A extends Ba|se {}\n')).toEqual({ fqn: 'App\\Base', kind: 'class' });
+    expect(await declared('<?php\nnamespace App;\n\nclass A { use Tim|ed; }\n')).toEqual({ fqn: 'App\\Timed', kind: 'trait' });
+    // A class that is declared, a keyword that stands for one, and a name an import would bring in are not created.
+    expect(await declared('<?php\nnamespace App;\n\nclass A { function f() { return new se|lf; } }\n')).toBeUndefined();
+    expect(await declared('<?php\nnamespace App;\n\nclass A {}\nnew |A;\n')).toBeUndefined();
+    expect((await fixesAt('<?php\nnamespace Lib; class Client {}', '<?php\nnamespace App;\n\nnew Cli|ent;\n')).titles).toEqual(['Import Lib\\Client']);
   });
 });
 
@@ -506,6 +526,34 @@ interface CartInterface
     expect(await convert('string $x', "        case 'a': echo 1; return 1;\n        default: return 0;")).toBeUndefined();
     expect(await convert('string $x', "        case 'a': $y = 1; break;\n        default: $z = 0; break;")).toBeUndefined();
     expect(await convert('string $x', "        // why\n        case 'a': return 1;\n        default: return 0;")).toBeUndefined();
+  });
+
+  test('adds an arm for each case of an enum a match leaves out', async () => {
+    const SUIT = '<?php\nnamespace App\\Cards;\nenum Suit { case Hearts; case Spades; case Clubs; const Wild = self::Hearts; }';
+    const add = (code: string): Promise<string | undefined> => refactored('Add missing match arms', SUIT, `<?php\nnamespace App;\nuse App\\Cards\\Suit;\nfunction f(Suit $suit, ?Suit $maybe, int $n) {\n${code}\n}\n`);
+    const body = (text: string | undefined): string | undefined => text?.split('\n').slice(4, -2).join('\n');
+    const todo = "throw new \\LogicException('Not implemented.')";
+    // Arms on lines of their own get lines of their own, with the comma the last one lacked.
+    expect(body(await add("    return mat|ch ($suit) {\n        Suit::Hearts => 'red'\n    };")))
+      .toBe(`    return match ($suit) {\n        Suit::Hearts => 'red',\n        Suit::Spades => ${todo},\n        Suit::Clubs => ${todo},\n    };`);
+    expect(body(await add("    return mat|ch ($suit) {\n        Suit::Hearts, Suit::Clubs => 'x',\n    };")))
+      .toBe(`    return match ($suit) {\n        Suit::Hearts, Suit::Clubs => 'x',\n        Suit::Spades => ${todo},\n    };`);
+    // On one line they stay on it, and an empty match is filled a line each.
+    expect(body(await add("    return mat|ch ($suit) { Suit::Hearts => 1, Suit::Spades => 2 };")))
+      .toBe(`    return match ($suit) { Suit::Hearts => 1, Suit::Spades => 2, Suit::Clubs => ${todo} };`);
+    expect(body(await add('    return mat|ch ($suit) {};')))
+      .toBe(`    return match ($suit) {\n        Suit::Hearts => ${todo},\n        Suit::Spades => ${todo},\n        Suit::Clubs => ${todo},\n    };`);
+    // The enum is written as the arms already write it.
+    expect(body(await add("    return mat|ch ($suit) {\n        \\App\\Cards\\Suit::Hearts => 1,\n        \\App\\Cards\\Suit::Spades => 2,\n    };")))
+      .toContain(`        \\App\\Cards\\Suit::Clubs => ${todo},`);
+    // Nothing to add: every case is there, a default takes the rest, or the arms are not this enum's cases.
+    expect(await add('    return mat|ch ($suit) { Suit::Hearts => 1, Suit::Spades => 2, Suit::Clubs => 3 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($suit) { Suit::Hearts => 1, default => 2 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($suit) { Suit::Wild => 1 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($suit) { other() => 1 };')).toBeUndefined();
+    // Not an enum, or one that may be null, which would need an arm of its own.
+    expect(await add('    return mat|ch ($n) { 1 => 1 };')).toBeUndefined();
+    expect(await add('    return mat|ch ($maybe) { Suit::Hearts => 1 };')).toBeUndefined();
   });
 
   test('writes Closure::fromCallable() in the first-class callable syntax', async () => {

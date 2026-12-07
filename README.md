@@ -49,6 +49,7 @@ the same steps.
 - [Left out, and why](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#left-out-and-why)
 - [How it was checked](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#how-it-was-checked)
 - [Developing](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#developing)
+- [Credits](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#credits)
 
 ## Features
 
@@ -56,9 +57,9 @@ the same steps.
 
 | Feature | Notes |
 | --- | --- |
-| Completion | Members after `->` and `::`, inherited, from traits and from `@property`, `@method` and `@mixin`; variables in scope; classes, functions, constants and keywords. A class from another namespace adds its `use` line. After `function` in a class, the methods it may override, written out with a body that calls the parent. In a doc comment, its tags; `/**` above a declaration writes one. |
-| Hover | One line in the layout of Visual Studio's Quick Info, `string User::getName()`, then the doc comment's summary, `Returns:` and `Exceptions:`. A method without a doc comment shows the one it overrides. PHP's own functions and classes link to PHP's manual. A literal shows its value as `var_dump` prints it. |
-| Signature help | The parameters of a function, method or constructor, with the one being typed marked and its `@param` text. |
+| Completion | Members after `->` and `::`, inherited, from traits and from `@property`, `@method` and `@mixin`; variables in scope; classes, functions, constants and keywords. A class from another namespace adds its `use` line. Where an argument starts, the parameters the call has yet to be given, as `name:`, for PHP 8.0 and later. Inside `$row['']`, the keys of an array shape. After `function` in a class, the methods it may override, written out with a body that calls the parent. In a doc comment, its tags; `/**` above a declaration writes one. |
+| Hover | One line in the layout of Visual Studio's Quick Info, `string User::getName()`, then the doc comment's summary, `Parameters:`, `Returns:` and `Exceptions:`. A method without a doc comment shows the one it overrides. PHP's own functions, methods, classes and constants show the PHP manual's description of them, and link to their page there, and so do the constructs written like functions: `array(`, `isset(`, `echo`, `require`. A doc comment's Markdown is kept, tables and lists and code; a rule of `=====` or `-----` makes no heading, a banner or a heading is bold at the size of the words around it, and `<b>`, `<code>`, `<pre>`, `{@see}` and `{@link}` are shown as what they mean. A literal shows its value as `var_dump` prints it, and so do `Name::class` and the magic constants the file settles, such as `__CLASS__` and `__METHOD__`; `__FILE__`, `__DIR__` and `static::class` show no value, since the file does not hold it. |
+| Signature help | The parameters of a function, method or constructor, with the one being typed marked and its `@param` text; for PHP's own, what the manual says of the parameter. |
 | Inlay hints | Parameter names before literal arguments, or before all; double-click makes a named argument. Optionally, inferred variable types, closure parameter types and return types; double-click writes a return type PHP can enforce. |
 | Semantic colors | A name is colored by what it resolves to, with declarations, static, abstract, read-only, built-in and deprecated names marked for the theme. A name that does not resolve keeps the grammar's color. |
 | Formatting | A file, a selection, a paste or the line just typed, and Format PHP Files... for a folder. Indentation, spacing and an optional brace style, with the HTML around the PHP given to the editor's HTML formatter. Or the project's PHP CS Fixer or phpcbf. See [Formatting](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#formatting). |
@@ -81,6 +82,7 @@ the same steps.
 | Links | `require` paths and `@see` targets link to the file or declaration. |
 | Folding, Smart Select | Brackets, comments, multi-line strings, `use` blocks and `#region` markers fold. Expand Selection grows through expressions and statements. |
 | PHAR archives | PHP files inside a `.phar` are indexed and open read-only. **Browse PHAR...** lists an archive's files. Archives in PHP's own format are read, stored plain or gzip. |
+| Go to Test or Tested Class | From `User.php` to `UserTest.php` and back, by file name, so Pest's tests are found too; of several, the one in matching folders. A class with no test is offered one, PHPUnit's or Pest's as the project has, where its place in its namespace puts it. In the editor's context menu and the launchpad. |
 | Copy Fully Qualified Name | `App\User`, `App\User::save()` or `App\User::$name`, from the editor's context menu. |
 
 ### Problems and fixes
@@ -90,10 +92,10 @@ the same steps.
 | Syntax errors | Reported as you type, for PHP 8.x, with what PHP's compiler refuses in code that parses, and syntax newer than the project's PHP version. |
 | Problems | Unused imports and variables, undefined classes, functions, methods and constants, wrong argument counts and literal types, unimplemented methods, PSR-4 mismatches and more. Dead code and unused private members are dimmed. See [Problems](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#problems). |
 | Project analyzers | The project's PHPStan, Psalm and PHP_CodeSniffer run on save, and their problems are listed beside OpenPHP's. **Analyse Workspace** runs them over the whole project. |
-| Quick fixes | Import a class, remove unused imports, fix a namespace for PSR-4, correct a misspelt name, implement missing methods, create a missing method or function, and ignore a problem on its line. Fix All removes unused imports. |
+| Quick fixes | Import a class, remove unused imports, fix a namespace for PSR-4, correct a misspelt name, implement missing methods, create a missing method or function, create a missing class, interface or trait in the file composer.json's PSR-4 map gives it, and ignore a problem on its line. Fix All removes unused imports. |
 | Rename | Every reference across files, including method names in callable arrays, `'Class::method'` strings and the attributes of PHPUnit and Symfony. Renaming a class renames its file when the file is named after it. |
 | Refactorings | Generate a constructor, getters, setters and doc comments; extract a method, function, variable, constant or interface; inline a variable; convert to `match`, `??`, arrow functions, first-class callables and string interpolation; and more. Each is offered only where the result means the same to PHP. |
-| Organize Imports | Sorts each block of `use` statements and drops the unused ones. |
+| Organize Imports | Sorts each block of `use` statements and drops the unused ones. **Remove and Sort Imports** in the editor's context menu does the same. |
 | Moving files | A PHP file or folder moved in the Explorer to another PSR-4 namespace takes its classes with it, and every file that names them is updated. Asks first by default. |
 
 ### Running, testing and debugging
@@ -134,6 +136,9 @@ Each is offered only where PHP gives the result the same meaning.
   `isset($a) ? $a : $b` to `??`, `$a ? $a : $b` to `?:`, `$a = $a + $b` to
   `+=`, a concatenation to `"Hi {$name}!"`, `Closure::fromCallable()` to
   `strlen(...)`, and a `switch` to `match` where `==` and `===` agree.
+- Add the arms a `match` over an enum leaves out, one for each missing case,
+  each throwing until it is written. Offered where every arm is a case of the
+  enum and there is no `default`.
 - Fully qualify a function or constant, and remove a closing `?>` that ends
   the file.
 
@@ -579,11 +584,14 @@ analyzers. Language features still work there.
   columns are linked, because each is written in a file of the project; a
   route named in more than one place, or under a group's prefix, is not, and
   neither is a column a migration adds with raw SQL or in a loop.
-- **Descriptions for built-ins, and stubs for extensions outside the official
-  PHP image.** The bundled stubs hold about 3,350 declarations generated from
-  PHP 8.5's own reflection, which carries signatures and no prose. The prose
-  lives in the PHP manual, which is someone else's text, and OpenPHP ships
-  none.
+- **Stubs for extensions outside the official PHP image.** The bundled stubs
+  hold about 3,350 declarations generated from PHP 8.5's own reflection, each
+  with the PHP manual's description where the manual has one. An extension
+  the image lacks has neither.
+- **More of the manual than a first paragraph.** A description is the
+  manual's one-line summary, and the first paragraph of what it says about
+  each parameter and the return value. Examples, notes and changelogs stay on
+  the manual's page, which the hover links to.
 - **Type inference across branches.** A variable's type is its last
   assignment before the caret in source order, narrowed by the tests listed
   above. Types that depend on which branch ran are not merged.
@@ -675,6 +683,9 @@ analyzers. Language features still work there.
   version that first accepted each one. Over PHP's test files, 2,091 files
   hold syntax some version before 8.5 lacks, and each was linted by the PHP
   before the newest version found in it. That PHP refused every one.
+- The manual's descriptions were counted in the stubs: 1,211 of the 1,212
+  functions have one, 1,369 of 1,681 methods, 234 of 255 classes and 1,519 of
+  2,197 constants. The rest are names the manual has no page or entry for.
 - The manual link was followed for one in forty of the built-in functions,
   classes and methods: 73 of 76 go straight to a page, and the other three
   (an alias, `clone`, `__PHP_Incomplete_Class`) to a search for the name.
@@ -761,3 +772,14 @@ socket. The `run` then answered with a break inside the script's loop.
 Press F5 with "Run Extension (fixture project)" to try a build by hand against
 `fixtures/workspace`. See `AGENTS.md` for the layout and the rules
 the code follows.
+
+## Credits
+
+The descriptions of PHP's own functions, methods, classes and constants are
+from the [PHP Manual](https://www.php.net/manual/en/), copyright the PHP
+Documentation Group, used under the
+[Creative Commons Attribution 3.0 License](https://creativecommons.org/licenses/by/3.0/).
+Each is the manual's summary and the first paragraph of what it says about a
+parameter or a return value, as plain text. They are in `stubs/`, written
+there by `scripts/generate-stubs.php` from the manual's source at the commit
+`scripts/php/Dockerfile` names.

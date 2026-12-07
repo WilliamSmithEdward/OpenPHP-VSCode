@@ -142,7 +142,9 @@ namespace App\\Service;
 class Area
 {
     /**
+     * ===== Measuring =====
      * The area, in square units.
+     * ==========================
      *
      * @param float $scale How much to grow it by.
      * @return float The area.
@@ -159,7 +161,8 @@ class Area
       const hover = (hovers[0].contents[0] as vscode.MarkdownString).value;
       // Laid out as Visual Studio's Quick Info: the one line, then the summary, then each section under its name.
       assert.ok(hover.trimStart().startsWith('```openphp-code\nfloat Area::measure(float $scale)\n```'), `the declaration is the Quick Info line, got ${hover}`);
-      assert.match(hover, /The area, in square units\.\n\nReturns: {2}\nThe area\.\n\nExceptions: {2}\n`InvalidArgumentException` When the scale is negative\./);
+      // A banner is bold, and the rule under the summary makes no heading of it.
+      assert.match(hover, /\*\*Measuring\*\*\n\nThe area, in square units\.\n\nParameters: {2}\n`\$scale` How much to grow it by\.\n\nReturns: {2}\nThe area\.\n\nExceptions: {2}\n`InvalidArgumentException` When the scale is negative\./);
       const help = await vscode.commands.executeCommand<vscode.SignatureHelp>('vscode.executeSignatureHelpProvider', document.uri, at(document, 'measure(2', 'measure('.length));
       assert.equal(help.signatures[0].label, 'float Area::measure(float $scale)');
       assert.deepEqual(help.signatures[0].parameters[0].label, ['float Area::measure('.length, 'float Area::measure(float $scale'.length], 'the parameter is marked where it is, past the return type');
@@ -169,6 +172,9 @@ class Area
       const item = list.items.find((candidate) => candidate.label === 'measure');
       assert.match((item?.documentation as vscode.MarkdownString | undefined)?.value ?? '', /Returns: {2}\nThe area\./, 'the chosen item shows the documentation');
       assert.equal(item?.detail, 'float Area::measure(float $scale)', 'the item\'s detail is the Quick Info line');
+      // Where an argument starts, the parameter can be passed by name.
+      const named = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, at(document, 'measure(2', 'measure('.length));
+      assert.equal(named.items.find((candidate) => candidate.label === 'scale:')?.insertText, 'scale: ', 'the parameter is offered by name');
     } finally {
       await vscode.workspace.fs.delete(made);
     }
@@ -180,7 +186,19 @@ class Area
     assert.equal(hovers.length, 1, 'the editor\'s own basic PHP hover is switched off by default');
     const text = (hovers[0].contents[0] as vscode.MarkdownString).value;
     assert.match(text, /string sprintf\(string \$format, mixed \.\.\.\$values\)/);
+    // The manual's words for it: what it does, each parameter, and what it returns.
+    assert.match(text, /Return a formatted string\n\nParameters: {2}\n`\$format` The format string is composed of[^\n]*\n\nReturns: {2}\nReturns a string produced according to the formatting string \$format\./);
     assert.match(text, /\[PHP manual\]\(https:\/\/www\.php\.net\/manual-lookup\.php\?pattern=sprintf&scope=quickref\)/);
+    // A construct written like a function is described as one.
+    const made = fileUri('src/Service/Construct.php');
+    await vscode.workspace.fs.writeFile(made, Buffer.from('<?php\n$pair = array(1, 2);\n'));
+    try {
+      const construct = await open('src/Service/Construct.php');
+      const [hover] = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', construct.uri, at(construct, 'array(', 2));
+      assert.match((hover.contents[0] as vscode.MarkdownString).value, /array array\(mixed \.\.\.\$values\)\n```\n+Create an array\n[^]*pattern=array&scope=quickref/);
+    } finally {
+      await vscode.workspace.fs.delete(made);
+    }
   });
 
   test('follows a WordPress hook from where it is listened to, to where it is fired', async () => {
@@ -907,6 +925,45 @@ class Area
     }
   });
 
+  test('Remove and Sort Imports, from the context menu, sorts the imports and drops the unused', async () => {
+    const menu: { command: string }[] = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON.contributes.menus['editor/context'];
+    assert.ok(menu.some((item) => item.command === 'openphp.organizeImports'), 'the command is in the editor\'s context menu');
+    const uri = fileUri('public/unsorted.php');
+    await vscode.workspace.fs.writeFile(uri, Buffer.from('<?php\nuse App\\Service\\Greeter;\nuse App\\Model\\Role;\nuse App\\Model\\User;\n\nnew Greeter(new User(\'a\'));\n'));
+    try {
+      const document = await open('public/unsorted.php');
+      await vscode.commands.executeCommand('openphp.organizeImports');
+      await until(() => (/^<\?php\nuse App\\Model\\User;\nuse App\\Service\\Greeter;\n\nnew/.test(document.getText()) ? true : undefined), 'the imports should be sorted and Role dropped')
+        .catch((error: Error) => assert.fail(`${error.message}; got ${document.getText()}`));
+    } finally {
+      await revertAll();
+      await vscode.workspace.fs.delete(uri);
+    }
+  });
+
+  test('creates a class no file declares, where composer.json puts it', async () => {
+    const uri = fileUri('src/Unwritten.php');
+    await vscode.workspace.fs.writeFile(uri, Buffer.from('<?php\n\nnamespace App\\Service;\n\nuse App\\Ledger\\LedgerEntry;\n\nnew LedgerEntry();\n'));
+    try {
+      const document = await vscode.workspace.openTextDocument(uri);
+      await until(() => (ourErrors(uri).some((diagnostic) => diagnostic.code === 'undefined-class') ? true : undefined), 'LedgerEntry should be undefined');
+      const position = at(document, 'LedgerEntry()', 2);
+      const offered = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', uri, new vscode.Range(position, position));
+      const create = offered.find((action) => action.title === 'Create class App\\Ledger\\LedgerEntry');
+      assert.ok(create?.edit, `the class should be offered; got ${offered.map((action) => action.title).join(', ')}`);
+      assert.ok(await vscode.workspace.applyEdit(create.edit));
+      // The new file is open and unsaved, as any edit leaves a file, and ends its lines as files.eol says.
+      const written = (await vscode.workspace.openTextDocument(fileUri('src/Ledger/LedgerEntry.php'))).getText().replace(/\r\n/g, '\n');
+      assert.equal(written, '<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Ledger;\n\nclass LedgerEntry\n{\n}\n');
+      await until(() => (ourErrors(uri).length === 0 ? true : undefined), 'the problem should go once the class is there');
+    } finally {
+      await revertAll();
+      await vscode.workspace.fs.delete(uri);
+      // The folder goes with the class: what a deleted folder held leaves the index with it.
+      await vscode.workspace.fs.delete(fileUri('src/Ledger'), { recursive: true }).then(undefined, () => undefined);
+    }
+  });
+
   test('reports problems in files that are not open when the scope is the workspace', async () => {
     const uri = fileUri('src/Unopened.php');
     await vscode.workspace.fs.writeFile(uri, Buffer.from('<?php\n\nfunction unopened(): void\n{\n    $never = 1;\n}\n'));
@@ -1548,6 +1605,31 @@ scope('');
     const document = await vscode.workspace.openTextDocument({ language: 'php', content: '<?php\nif ($a) {\n    echo 1;\n        }\n' });
     const edits = await vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatOnTypeProvider', document.uri, new vscode.Position(3, 9), '}', { tabSize: 4, insertSpaces: true });
     assert.deepEqual(edits.map((edit) => [edit.range.start.line, edit.newText]), [[3, '']]);
+  });
+
+  test('goes from a class to its test and back, and creates a test that is not there', async () => {
+    const active = (): string => vscode.workspace.asRelativePath(vscode.window.activeTextEditor!.document.uri);
+    try {
+      await open('src/Service/Greeter.php');
+      await vscode.commands.executeCommand('openphp.goToTest');
+      assert.equal(active(), 'tests/GreeterTest.php');
+      await vscode.commands.executeCommand('openphp.goToTest');
+      assert.equal(active(), 'src/Service/Greeter.php');
+      // Role has no test: one is written where the class's place in its namespace puts it, and opened.
+      await open('src/Model/Role.php');
+      const made = await vscode.commands.executeCommand<vscode.Uri>('openphp.goToTest', { create: true });
+      assert.equal(vscode.workspace.asRelativePath(made), 'tests/Model/RoleTest.php');
+      assert.equal(active(), 'tests/Model/RoleTest.php');
+      assert.equal(vscode.window.activeTextEditor!.document.getText(), '<?php\n\ndeclare(strict_types=1);\n\nuse PHPUnit\\Framework\\TestCase;\n\n'
+        + "final class RoleTest extends TestCase\n{\n    public function testRole(): void\n    {\n        self::markTestIncomplete('Not written yet.');\n    }\n}\n");
+      await open('src/Model/Role.php');
+      await vscode.commands.executeCommand('openphp.goToTest');
+      assert.equal(active(), 'tests/Model/RoleTest.php', 'the new test is found from its class');
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      // The folder goes with the test: what a deleted folder held leaves the index with it.
+      await vscode.workspace.fs.delete(fileUri('tests/Model'), { recursive: true }).then(undefined, () => undefined);
+    }
   });
 
   test('creates a class file in its PSR-4 namespace and indexes it', async () => {

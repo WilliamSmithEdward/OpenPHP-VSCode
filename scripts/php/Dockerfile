@@ -96,3 +96,23 @@ RUN set -eux; \
 
 # Pest, from the first stage. Run it as php /opt/pest/vendor/bin/pest in a project.
 COPY --from=pest /opt/pest /opt/pest
+
+# The PHP manual's source, whose words the stub generator writes into the stubs as
+# doc comments. The manual is (c) the PHP Documentation Group, under the Creative
+# Commons Attribution 3.0 License. Pinned by commit, which git checks as it
+# fetches. No updater follows this pin: to move it, take a commit of
+# github.com/php/doc-en that is at least a week old, then regenerate and review
+# the diff in stubs/. Only what the generator reads is kept.
+ARG PHP_MANUAL_COMMIT=0af738075e16a7ea2f263a60fa43429910a01d16
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends git; \
+    git init -q /tmp/manual; \
+    git -C /tmp/manual fetch -q --depth 1 https://github.com/php/doc-en "${PHP_MANUAL_COMMIT}"; \
+    git -C /tmp/manual checkout -q FETCH_HEAD; \
+    mkdir -p /opt/php-manual/language; \
+    mv /tmp/manual/reference /tmp/manual/language-snippets.ent /opt/php-manual/; \
+    mv /tmp/manual/language/predefined /tmp/manual/language/control-structures /opt/php-manual/language/; \
+    rm -rf /tmp/manual; \
+    apt-get purge -y --auto-remove git; \
+    rm -rf /var/lib/apt/lists/*

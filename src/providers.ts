@@ -10,7 +10,9 @@ import { keyAt, type KeyKind, type KeyUse } from './core/keys';
 import { folds, includes, selections, todos } from './core/ranges';
 import { manualPage, openDoc, TOKEN_MODIFIERS, TOKEN_TYPES, type Completion, type Doc, type Docs, type Resolved, type Span } from './core/service';
 import type { Sym, SymKind } from './core/symbols';
-import { namespaceOf, phpVersionOf } from './launchpad';
+import { prose } from './core/phpdoc';
+import { classSource } from './core/psr4';
+import { classFileOf, namespaceOf, phpVersionOf } from './launchpad';
 import type { Tools } from './tools';
 import { rangeOf, type Workspace } from './workspace';
 
@@ -31,21 +33,26 @@ const DIAGNOSTIC_DELAY_MS = 250;
  * XML documentation: whether it is deprecated, the summary, then what it returns and what it throws. A parameter's
  * words are shown by signature help, against the parameter being typed.
  */
-function documentation(docs: Docs | undefined, into = new vscode.MarkdownString()): vscode.MarkdownString {
+function documentation(docs: Docs | undefined, into = new vscode.MarkdownString(), parameters = true): vscode.MarkdownString {
   const { summary, notes, deprecated } = docs ?? {};
   const parts: string[] = [];
   if (deprecated) {
-    parts.push(`**${vscode.l10n.t('Deprecated.')}**${notes?.deprecated ? ` ${notes.deprecated}` : ''}`);
+    parts.push(`**${vscode.l10n.t('Deprecated.')}**${notes?.deprecated ? ` ${prose(notes.deprecated)}` : ''}`);
   }
   if (summary) {
-    parts.push(summary);
+    parts.push(prose(summary));
   }
   // As Visual Studio lays out Quick Info: each section's name on its own line, what it says below it.
+  // Signature help leaves the parameters out, since it shows the one being typed beside its own words.
+  const params = Object.entries(parameters ? notes?.params ?? {} : {});
+  if (params.length > 0) {
+    parts.push(`${vscode.l10n.t('Parameters:')}  \n${params.map(([name, words]) => `\`${name}\` ${prose(words)}`).join('  \n')}`);
+  }
   if (notes?.returns) {
-    parts.push(`${vscode.l10n.t('Returns:')}  \n${notes.returns}`);
+    parts.push(`${vscode.l10n.t('Returns:')}  \n${prose(notes.returns)}`);
   }
   if (notes?.throws?.length) {
-    parts.push(`${vscode.l10n.t('Exceptions:')}  \n${notes.throws.map((thrown) => `\`${thrown.type.replace(/^\\/, '')}\`${thrown.text ? ` ${thrown.text}` : ''}`).join('  \n')}`);
+    parts.push(`${vscode.l10n.t('Exceptions:')}  \n${notes.throws.map((thrown) => `\`${thrown.type.replace(/^\\/, '')}\`${thrown.text ? ` ${prose(thrown.text)}` : ''}`).join('  \n')}`);
   }
   return into.appendMarkdown(parts.join('\n\n'));
 }
@@ -574,7 +581,15 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         // A guess at a misspelt name is offered only on the problem it answers.
         const reported = (action: { fixes?: string }): boolean => context.diagnostics.some((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
         const offered = (await actions(service, doc, span, (uri) => workspace.docAt(uri))).filter((action) => !action.guess || reported(action));
-        return [...replacing, ...offered.map((action) => {
+        // A class to be written goes where composer.json's PSR-4 map puts it, and is not offered where no map holds it.
+        const placed = new Map<(typeof offered)[number], vscode.Uri>();
+        for (const action of offered) {
+          const file = action.declares && await classFileOf(vscode.Uri.joinPath(document.uri, '..'), action.declares.fqn);
+          if (file) {
+            placed.set(action, file);
+          }
+        }
+        return [...replacing, ...offered.filter((action) => !action.declares || placed.has(action)).map((action) => {
           const kind = action.organize ? vscode.CodeActionKind.SourceOrganizeImports : action.refactor === 'extract' ? vscode.CodeActionKind.RefactorExtract
             : action.refactor === 'inline' ? vscode.CodeActionKind.RefactorInline
             : action.refactor ? vscode.CodeActionKind.RefactorRewrite
@@ -586,6 +601,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             const created = vscode.Uri.joinPath(document.uri, '..', action.created.name);
             made.edit.createFile(created);
             made.edit.insert(created, new vscode.Position(0, 0), action.created.text);
+          }
+          const file = placed.get(action);
+          if (action.declares && file) {
+            const cut = action.declares.fqn.lastIndexOf('\\');
+            made.edit.createFile(file);
+            made.edit.insert(file, new vscode.Position(0, 0), classSource(action.declares.kind, action.declares.fqn.slice(cut + 1), cut < 0 ? undefined : action.declares.fqn.slice(0, cut)));
           }
           for (const edit of action.edits) {
             made.edit.replace(document.uri, rangeOf(doc, edit), edit.text);
@@ -619,7 +640,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             return item;
           });
         }
-        const items = service.complete(doc, offset).map((completion) => completionItem(document, position, completion));
+        const items = service.complete(doc, offset, versions.get(vscode.Uri.joinPath(document.uri, '..').toString())).map((completion) => completionItem(document, position, completion));
         // A long list was cut short, so the editor asks again as more is typed.
         return new vscode.CompletionList(items, items.length >= 200);
       },
@@ -732,7 +753,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         if (!signature) {
           return undefined;
         }
-        const info = new vscode.SignatureInformation(signature.label, documentation(signature.docs));
+        const info = new vscode.SignatureInformation(signature.label, documentation(signature.docs, undefined, false));
         const words = signature.docs.notes?.params;
         // Each parameter by where it is in the label, which starts with the return type: a search for its text could stop there.
         let from = signature.label.indexOf('(') + 1;
@@ -740,7 +761,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           const start = signature.label.indexOf(label, from);
           from = start + label.length;
           return new vscode.ParameterInformation([start, start + label.length], words?.[signature.names[at]]
-            ? new vscode.MarkdownString(`\`${signature.names[at]}\` ${words[signature.names[at]]}`) : undefined);
+            ? new vscode.MarkdownString(`\`${signature.names[at]}\` ${prose(words[signature.names[at]])}`) : undefined);
         });
         const help = new vscode.SignatureHelp();
         help.signatures = [info];
@@ -918,6 +939,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         return builder.build();
       },
     }, LEGEND),
+
+    // The editor's Organize Imports under the name Visual Studio gives it, so it can sit in the editor's context menu.
+    vscode.commands.registerCommand('openphp.organizeImports', () => vscode.commands.executeCommand('editor.action.organizeImports')),
 
     vscode.commands.registerTextEditorCommand('openphp.copyQualifiedName', async (editor) => {
       const name = service.qualifiedName(...offsetOf(editor.document, editor.selection.active));

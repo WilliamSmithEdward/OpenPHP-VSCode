@@ -399,7 +399,8 @@ export class Index {
       // Depth first, as inheritance is looked up: traits, then parents, then interfaces.
       const list: Sym[] = [];
       const seen = new Set<Sym>();
-      const pending = [root];
+      // Every declaration of the name, the first one first: see `lineage`.
+      const pending = [...this.lookup('class', fqn)].reverse();
       while (pending.length > 0) {
         const cls = pending.pop()!;
         if (!seen.has(cls)) {
@@ -422,8 +423,8 @@ export class Index {
    * asked for: a chain of classes can be as long as a generator cares to make it.
    */
   private lineage(fqn: string): Lineage | undefined {
-    const root = this.lookup('class', fqn)[0];
-    const pending = root ? [root] : [];
+    const [root] = this.lookup('class', fqn);
+    const pending = [...this.lookup('class', fqn)].reverse();
     const started = new Set<Sym>();
     while (pending.length > 0) {
       const cls = pending[pending.length - 1];
@@ -432,7 +433,11 @@ export class Index {
         continue;
       }
       const names = [...(cls.traits ?? []), ...(cls.extends ?? []), ...(cls.implements ?? [])];
-      const parents = names.flatMap((name) => this.lookup('class', name)[0] ?? []);
+      // A name declared more than once, as when a tool in vendor ships its own cut-down copy of a class, is every
+      // one of its declarations: which of them PHP loads is the autoloader's to say, and the first the index met
+      // may be an empty one.
+      const declared = names.map((name) => this.lookup('class', name));
+      const parents = declared.flat();
       // Parents first. One that is already under way is this class's own descendant, in code that cannot run.
       const waiting = started.has(cls) ? [] : parents.filter((parent) => !this.lineages.has(parent) && !started.has(parent));
       started.add(cls);
@@ -440,7 +445,8 @@ export class Index {
         pending.push(...waiting);
         continue;
       }
-      let complete = parents.length === names.length;
+      // Known in full only where each name is declared once: with two, the members are a union and none is surely missing.
+      let complete = declared.every((found) => found.length === 1) && this.lookup('class', cls.fqn).length === 1;
       let demands = cls.kind === 'interface' || (cls.members ?? []).some((member) => member.modifiers.includes('abstract'));
       for (const parent of parents) {
         const above = this.lineages.get(parent);

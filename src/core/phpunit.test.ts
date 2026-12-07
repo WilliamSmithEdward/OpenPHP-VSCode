@@ -1,7 +1,31 @@
 import { expect, test } from 'vitest';
 import { Index } from './index';
-import { parseClover, parseTeamCity, pestFilter, pestTests, testClasses, testFilter, testMethods, type PestTest } from './phpunit';
+import { counterpart, nearest, parseClover, parseTeamCity, pestFilter, pestTests, testClasses, testFilter, testMethods, testSource, type PestTest } from './phpunit';
+import { parse } from './parser';
 import { openDoc } from './service';
+
+test('a class and its test answer to each other by name, and the nearest of several wins', () => {
+  expect(counterpart('User')).toEqual({ name: 'UserTest', isTest: true });
+  expect(counterpart('UserTest')).toEqual({ name: 'User', isTest: false });
+  // A class named Test is no test of nothing.
+  expect(counterpart('Test')).toEqual({ name: 'TestTest', isTest: true });
+  const tests = ['tests/Unit/Model/UserTest.php', 'tests/Unit/Admin/UserTest.php', 'tests/UserTest.php'];
+  expect(nearest('src/Model/User.php', tests)).toEqual(['tests/Unit/Model/UserTest.php']);
+  expect(nearest('src/Admin/User.php', tests)).toEqual(['tests/Unit/Admin/UserTest.php']);
+  // Nothing tells these apart.
+  expect(nearest('src/Other/User.php', tests)).toEqual(tests);
+  expect(nearest('tests/Unit/Model/UserTest.php', ['src/Model/User.php', 'lib/User.php'])).toEqual(['src/Model/User.php']);
+});
+
+test('writes a new test that parses, for PHPUnit and for Pest', () => {
+  const phpunit = testSource('UserTest', 'App\\Tests\\Model', false);
+  expect(phpunit).toBe('<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Tests\\Model;\n\nuse PHPUnit\\Framework\\TestCase;\n\n'
+    + "final class UserTest extends TestCase\n{\n    public function testUser(): void\n    {\n        self::markTestIncomplete('Not written yet.');\n    }\n}\n");
+  expect(testSource('UserTest', undefined, false)).not.toContain('namespace');
+  const pest = testSource('UserTest', 'App\\Tests', true);
+  expect(pest).toBe("<?php\n\ntest('User')->todo();\n");
+  expect([phpunit, pest].map((source) => parse(source).errors)).toEqual([[], []]);
+});
 
 test('finds test classes and their test methods', () => {
   const index = new Index();
