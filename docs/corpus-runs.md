@@ -527,3 +527,39 @@ Moodle clones:
 | ---------- | -----: | ---------------------: | -------------------------------: | ----------------------------: | ------: | ---------------: |
 | Shopware 6 | 12,986 |                 6.60 s |                           2.49 s |                    **1.31 s** |    5.0x | 197 MB -> 193 MB |
 | Moodle     | 56,356 |                26.46 s |                          11.56 s |                    **5.78 s** |    4.6x | 952 MB -> 926 MB |
+
+## Eighth run: TYPO3 CMS
+
+On 2026-12-07 the harness was run over `TYPO3/typo3` at commit `1bb24e34`:
+7,298 PHP files, 43.2 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error or compile error.
+
+### Speed and memory
+
+| Measure                  | TYPO3 CMS |
+| ------------------------ | --------: |
+| Index every file         |    3.77 s |
+| Heap after indexing      |    130 MB |
+| Parse one file, p99      |   1.28 ms |
+| Check every file         |    4.96 s |
+| Check one file, p99      |   6.07 ms |
+| Hover, p99               |   0.03 ms |
+| Completion, p95          |   0.51 ms |
+| Completion, p99          |   0.87 ms |
+| Completion, slowest      |   7.71 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors** across 7,298 modern PHP 8
+  files; all 10,467 sampled completions finished under 7.71 ms (0.87 ms p99).
+- **38 undefined classes:** 32 from the uninstalled
+  `TYPO3\CMS\Composer\Plugin\*` Composer plugin package and 6 in
+  `ExtensionScanner` test fixtures.
+- **Other reports:** 22 undefined variables, 8 undefined methods, 2 undefined
+  properties, and 1 undefined constant (all in `ExtensionScanner` legacy-code
+  test fixtures); 12 too-few-arguments (in `.phpstorm.meta.php` placeholder
+  calls); 17 unused variables, 10 unused private members, and 1 unreachable
+  statement (all genuine, including `FlexSectionContainer`'s `@todo` unused
+  properties and a leftover `$b = 1;` in `Schema/Parser/Parser.php`); and 230
+  deprecated hints.
