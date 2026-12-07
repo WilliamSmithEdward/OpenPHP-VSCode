@@ -643,3 +643,42 @@ No file made the engine throw, and no file had a syntax error.
   `joomla/filesystem` Composer package lives in uninstalled `vendor/`.
 - **Other reports:** 8 unused variables, 2 unused private methods, and 2,649
   deprecated hints.
+
+## Eleventh run: Matomo
+
+On 2026-12-07 the harness was run over `matomo-org/matomo` (`6.x-dev`) at
+commit `86c9238`: 3,895 PHP files, 23.5 MB, without `vendor`. On Windows the
+clone needs `git config core.longpaths true`.
+
+No file made the engine throw, and no file had a syntax error or compile error.
+
+### Speed and memory
+
+| Measure                  | Matomo  |
+| ------------------------ | ------: |
+| Index every file         |  2.10 s |
+| Heap after indexing      |   82 MB |
+| Parse one file, p99      | 1.60 ms |
+| Check every file         |  2.69 s |
+| Check one file, p99      | 5.82 ms |
+| Hover, p99               | 0.03 ms |
+| Completion, p95          | 0.31 ms |
+| Completion, p99          | 0.52 ms |
+| Completion, slowest      | 2.66 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors** across 3,895 PHP files; all
+  5,052 sampled completions finished under 2.66 ms (0.52 ms p99).
+- **31 undefined classes & 16 undefined functions:** `DI\*` (`php-di/php-di`
+  in uninstalled `vendor/`), optional `Piwik\Plugins\CustomVariables\*` /
+  `Provider\*` plugins, and 3 intentional `ClassNotFound` test cases in
+  `LegacyAutoLoaderTest.php`.
+- **1 duplicate array key (genuine):**
+  `tests/PHPUnit/Framework/TestDataHelper/LogHelper.php:41–42` defines
+  `'config_resolution'` twice back to back.
+- **1 argument-type error (intentional test):**
+  `tests/PHPUnit/Unit/Period/DayTest.php:25` passes `'Invalid Date'` to
+  `new Day()` under `$this->expectException(\TypeError::class)`.
+- **Other reports:** 13 unused variables, 8 unused private members, 8
+  unreachable statements, and 1,229 deprecated hints.
