@@ -682,3 +682,37 @@ No file made the engine throw, and no file had a syntax error or compile error.
   `new Day()` under `$this->expectException(\TypeError::class)`.
 - **Other reports:** 13 unused variables, 8 unused private members, 8
   unreachable statements, and 1,229 deprecated hints.
+
+## Twelfth run: CakePHP
+
+On 2026-12-07 the harness was run over `cakephp/cakephp` at commit `1ef94cb`:
+1,741 PHP files, 12.3 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error or compile error.
+
+### Speed and memory
+
+| Measure                  | CakePHP  |
+| ------------------------ | -------: |
+| Index every file         |   1.05 s |
+| Heap after indexing      |    53 MB |
+| Parse one file, p99      |  2.54 ms |
+| Parse one file, slowest  | 12.25 ms |
+| Check every file         |   1.70 s |
+| Check one file, p99      | 12.79 ms |
+| Hover, p99               |  0.04 ms |
+| Completion, p95          |  0.25 ms |
+| Completion, p99          |  0.42 ms |
+| Completion, slowest      |  3.81 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors** across 1,741 strict-typed
+  PHP 8 files; every single parse (up to 334 KB `FormHelperTest.php`) and every
+  single sampled completion (2,381 queries) finished well under 16 ms.
+- **Only 9 non-deprecated warnings across the entire repository**, all inside
+  `tests/`: 5 `undefined-class` (in test fixtures/templates), 2 `unused-import`
+  (in `tests/test_app/templates/Pages/home.php`), 1 `undefined-method`
+  (`RouterTest.php:3533`), and 1 `argument-type` (`XmlTest.php:259`), plus 91
+  deprecated hints. Zero `unused-variable`, `unused-private`, `unreachable`,
+  or `duplicate-key` warnings.
