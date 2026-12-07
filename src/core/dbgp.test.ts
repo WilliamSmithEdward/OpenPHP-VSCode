@@ -35,6 +35,13 @@ test('parses an engine response with attributes, children, entities and CDATA', 
   expect(() => parseXml('<response')).toThrow();
 });
 
+test("keeps an attribute named like an object's own machinery as a plain attribute", () => {
+  const xml = parseXml('<response __proto__="x" constructor="y" status="break"/>');
+  expect(Object.getPrototypeOf(xml.attrs)).toBe(Object.prototype);
+  expect(Object.getOwnPropertyNames(xml.attrs).sort()).toEqual(['__proto__', 'constructor', 'status']);
+  expect(xml.attrs.status).toBe('break');
+});
+
 test('splits a byte stream into packets wherever the chunks fall', () => {
   const one = '<init fileuri="file:///app/x.php"/>';
   const two = '<response note="h\u00e9"/>';

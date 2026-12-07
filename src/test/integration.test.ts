@@ -253,9 +253,12 @@ class Area
     try {
       const document = await open('src/Service/Draft.php');
       const position = at(document, 'prepare', 2);
-      const fixes = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, new vscode.Range(position, position), vscode.CodeActionKind.QuickFix.value);
-      const create = fixes.find((fix) => fix.title === "Create method 'prepare()'");
-      assert.ok(create?.edit, `the fix should be offered, got ${fixes.map((fix) => fix.title).join(', ')}`);
+      // A slow machine may not have taken in the new file yet when first asked.
+      const create = await until(async () => {
+        const fixes = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, new vscode.Range(position, position), vscode.CodeActionKind.QuickFix.value);
+        return fixes.find((fix) => fix.title === "Create method 'prepare()'" && fix.edit);
+      }, 'the fix should be offered');
+      assert.ok(create.edit);
       await vscode.workspace.applyEdit(create.edit);
       assert.match(document.getText(), /private function prepare\(int \$arg1\)\n    \{\n        throw new \\LogicException\('Not implemented\.'\);\n    \}\n\}\n$/);
     } finally {

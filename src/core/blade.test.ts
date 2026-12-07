@@ -3,8 +3,14 @@ import {
   appLocale, arrayKeys, bladeSymbols, componentClass, componentNameAt, cssClasses, namedArrayKeys, signatureParameters, componentOfClass, componentOfView, componentProps, componentTagAt, configKeyOffset, DIRECTIVES, directivePrefix, envNames, livewireClasses, livewireOfView, namedPrefix, namedReferences, routeNameOffsets, routeNames, viewFiles, viewReferences, wireValueAt,
 } from './blade';
 
+/** The text without its caret marker, the first `|`; a `||` later in the text stays. */
+const unmark = (text: string): string => {
+  const at = text.indexOf('|');
+  return at < 0 ? text : text.slice(0, at) + text.slice(at + 1);
+};
+
 test("finds the attribute being typed in a component's tag, and what the component declares", () => {
-  const at = (text: string) => componentTagAt(text.replace('|', ''), text.indexOf('|'));
+  const at = (text: string) => componentTagAt(unmark(text), text.indexOf('|'));
   expect(at('<x-alert |')).toEqual({ component: 'alert', livewire: false, start: 9, typed: '', written: [] });
   expect(at('<x-forms.input type="text" :val|')).toEqual({ component: 'forms.input', livewire: false, start: 27, typed: ':val', written: ['type'] });
   expect(at('<x-alert\n    dismissible\n    :message="$m" ti|')).toMatchObject({ typed: 'ti', written: ['dismissible', 'message'] });
@@ -57,7 +63,7 @@ test("finds Livewire's tags and the name a wire: attribute is being given", () =
   expect(livewireClasses('posts.create-form')).toEqual(['App\\Livewire\\Posts\\CreateForm', 'App\\Http\\Livewire\\Posts\\CreateForm']);
   expect(livewireOfView('livewire/posts/create-form.blade.php')).toBe('posts.create-form');
   expect(livewireOfView('components/alert.blade.php')).toBe(undefined);
-  const at = (text: string) => wireValueAt(text.replace('|', ''), text.indexOf('|'));
+  const at = (text: string) => wireValueAt(unmark(text), text.indexOf('|'));
   expect(at('<input wire:model.live.debounce="ti|')).toEqual({ directive: 'model', start: 33, typed: 'ti' });
   expect(at("<button wire:click='|")).toMatchObject({ directive: 'click', typed: '' });
   expect(at('<button wire:click="save(|')).toBe(undefined);
@@ -65,7 +71,7 @@ test("finds Livewire's tags and the name a wire: attribute is being given", () =
 });
 
 test('finds the name being typed in a call that reads a value by name', () => {
-  const at = (text: string) => namedPrefix(text.replace('|', ''), text.indexOf('|'));
+  const at = (text: string) => namedPrefix(unmark(text), text.indexOf('|'));
   expect(at("<?php echo config('app.na|")).toEqual({ kind: 'config', typed: 'app.na', start: 19 });
   expect(at('{{ __("messages.|')).toMatchObject({ kind: 'lang', typed: 'messages.' });
   expect(at("redirect()->route('|")).toMatchObject({ kind: 'route', typed: '' });

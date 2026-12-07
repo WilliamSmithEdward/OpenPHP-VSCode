@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import { actions, docTemplate, type Action } from './actions';
 
+/** The text without its caret marker, the first `|`; a `||` later in the code stays. */
+const unmark = (text: string): string => {
+  const at = text.indexOf('|');
+  return at < 0 ? text : text.slice(0, at) + text.slice(at + 1);
+};
+
 test('writes the doc comment for the declaration below the caret', () => {
   const at = (src: string) => {
-    const doc = openDoc('file:///t.php', src.replace('|', ''));
+    const doc = openDoc('file:///t.php', unmark(src));
     return docTemplate(doc, src.indexOf('|'));
   };
   expect(at('<?php\nclass A {\n    /**/|\n    #[Pure]\n    public static function f(int $a, &$out, string ...$rest): ?string {\n'
@@ -27,7 +33,7 @@ async function fixesAt(...sources: string[]): Promise<{ titles: string[]; apply:
   const index = new Index();
   const marked = sources[sources.length - 1];
   const offset = marked.indexOf('|');
-  const docs = [...sources.slice(0, -1), marked.replace('|', '')].map((src, n) => openDoc(`file:///src/${n}.php`, src));
+  const docs = [...sources.slice(0, -1), unmark(marked)].map((src, n) => openDoc(`file:///src/${n}.php`, src));
   docs.forEach((doc) => index.set(doc.info));
   const doc = docs[docs.length - 1];
   const byUri = new Map<string, Doc>(docs.map((other) => [other.uri, other]));
@@ -406,7 +412,7 @@ function extracted($n, $a)
   test('extracts an interface of the public methods to a file beside the class', async () => {
     const extract = async (uri: string, src: string): Promise<Action | undefined> => {
       const index = new Index();
-      const doc = openDoc(uri, src.replace('|', ''));
+      const doc = openDoc(uri, unmark(src));
       index.set(doc.info);
       const found = await actions(new Service(index), doc, { start: src.indexOf('|'), end: src.indexOf('|') }, async () => undefined);
       return found.find((action) => action.title.startsWith('Extract interface'));
@@ -608,7 +614,7 @@ class B${at('class')}ox
   test('a constructor that takes every property the class declares', async () => {
     const fixes = await fixesAt(box('class'));
     expect(fixes.titles).toEqual(['Generate constructor']);
-    expect(fixes.apply('Generate constructor')).toBe(box('class').replace('|', '').replace(/\}\n$/, `
+    expect(fixes.apply('Generate constructor')).toBe(unmark(box('class')).replace(/\}\n$/, `
     public function __construct(int $size, ?string $first_label, array $fixed)
     {
         $this->size = $size;
@@ -627,7 +633,7 @@ class B${at('class')}ox
     expect((await fixesAt(box('total'))).titles).toEqual([]);
     const fixes = await fixesAt(box('label'));
     expect(fixes.titles).toEqual(['Generate getter for $first_label', 'Generate setter for $first_label', 'Generate getter and setter for $first_label']);
-    expect(fixes.apply('Generate getter and setter for $first_label')).toBe(box('label').replace('|', '').replace(/\}\n$/, `
+    expect(fixes.apply('Generate getter and setter for $first_label')).toBe(unmark(box('label')).replace(/\}\n$/, `
     public function getFirstLabel(): ?string
     {
         return $this->first_label;
@@ -644,7 +650,7 @@ class B${at('class')}ox
   test('a doc comment for a function that has none', async () => {
     const fixes = await fixesAt(box('method'));
     expect(fixes.titles).toEqual(['Add doc comment']);
-    expect(fixes.apply('Add doc comment')).toBe(box('method').replace('|', '').replace('    #[Pure]', `    /**
+    expect(fixes.apply('Add doc comment')).toBe(unmark(box('method')).replace('    #[Pure]', `    /**
      * @param int $by
      * @param string ...$notes
      * @return static
