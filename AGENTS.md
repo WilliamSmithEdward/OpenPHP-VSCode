@@ -93,6 +93,8 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     fixtures/versions  snippets and the PHP version that first accepts each, which versions.test.ts replays
     fixtures/profile   a profile Xdebug 3.5 wrote of fixtures/workspace/public/debug.php
     fixtures/phar      an archive PHP wrote (scripts/phar-fixture.php), one file plain and one gzip
+    docs/              records of work on the engine: corpus-runs.md is the run over Laravel, Symfony
+                       and WordPress, which src/core/corpus.test.ts repeats when CORPUS names a folder
 
 ## Conventions that carry weight
 

@@ -1297,6 +1297,17 @@ class Square implements Shape {
     expect(labels('<?php\nnamespace Tests;\nfinal class ThingTest extends BaseTestCase { function testIt() { self::ass| } }')).toContain('assertSame');
   });
 
+  test('a Blade template that ends in a directive, or holds CSS at-rules, has no syntax error', () => {
+    const errors = (src: string): string[] => openDoc('file:///views/a.blade.php', src).errors.map((error) => error.message);
+    expect(errors("@extends('errors::minimal')\n\n@section('code', '401')\n@section('message', __('Unauthorized'))")).toEqual([]);
+    expect(errors("<div>\n    @yield('message')\n</div>\n")).toEqual([]);
+    expect(errors("@include('partials.row', ['a' => $b])")).toEqual([]);
+    expect(errors('<style>\n@media (min-width:640px){.a{color:red}}\n@supports (display:grid){.b{display:grid}}\n@font-face{font-family:x}\n@import url("a.css");\n</style>\n{{ $a }}')).toEqual([]);
+    // What is wrong in a template is still said.
+    expect(errors("@if ($a +)\n@endif")).not.toEqual([]);
+    expect(errors('{{ $a b }}\n<p></p>')).not.toEqual([]);
+  });
+
   test('completion lists a construct once', () => {
     expect(labels('<?php iss|').filter((label) => label === 'isset')).toHaveLength(1);
     const { doc, at } = file('test.php', '<?php iss|');

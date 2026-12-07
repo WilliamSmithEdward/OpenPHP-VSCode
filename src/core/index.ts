@@ -149,24 +149,31 @@ export class Index {
   }
 
   /**
-   * Whether the index holds a class or function in the top-level namespace of
-   * `fqn`. A missing name there is really missing; a name under a namespace
-   * the index has never seen belongs to code that is simply not indexed.
+   * Whether the index holds a class or function of the project's under the vendor and package that start `fqn`:
+   * its first two names, as Composer's packages are named, or its first when it has only two. A missing name there
+   * is really missing; a name under a prefix the index has never seen belongs to code that is simply not indexed,
+   * as a project's dependencies are before they are installed. `builtin` says which files are PHP's own: a
+   * namespace only they declare, `Pdo` or `Dom`, also holds the classes of extensions that have no stubs here.
    */
-  declaresNamespace(fqn: string): boolean {
+  declaresNamespace(fqn: string, builtin?: (uri: string) => boolean): boolean {
     if (!this.roots) {
       this.roots = new Set();
       for (const table of [this.tables.class, this.tables.function]) {
-        for (const key of table.keys()) {
+        for (const [key, syms] of table) {
           const cut = key.indexOf('\\');
-          if (cut > 0) {
+          if (cut > 0 && !(builtin && syms.every((sym) => builtin(sym.uri)))) {
+            const next = key.indexOf('\\', cut + 1);
             this.roots.add(key.slice(0, cut));
+            if (next > 0) {
+              this.roots.add(key.slice(0, next));
+            }
           }
         }
       }
     }
     const cut = fqn.indexOf('\\');
-    return cut > 0 && this.roots.has(fqn.slice(0, cut).toLowerCase());
+    const next = cut < 0 ? -1 : fqn.indexOf('\\', cut + 1);
+    return cut > 0 && this.roots.has(fqn.slice(0, next > 0 ? next : cut).toLowerCase());
   }
 
   /** The classes that extend, implement or use `fqn` directly. */
