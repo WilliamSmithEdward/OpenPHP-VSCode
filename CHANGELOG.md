@@ -111,6 +111,7 @@
   Highlight, and Rename.
 - PHPDoc comments with multiple block tags on one line (such as
   `/** @param int $a @return string */`) are now parsed as separate tags.
+- The throwaway variable `$_` is no longer reported as an unused variable.
 - A file moved to another namespace keeps the meaning of `Sub\helper()`,
   `Sub\LIMIT` and `namespace\helper()`, which are written in full as
   `Sub\Thing` already was; they used to be left to name the new namespace.

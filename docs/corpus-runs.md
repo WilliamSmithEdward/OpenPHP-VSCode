@@ -394,3 +394,40 @@ No file made the engine throw, and no file had a syntax error.
   `includes/Languages/Data/ZhConversion.php`, 19 unused variables, 24 unused
   private members, 6 unused imports, 1 unreachable statement
   (`docs/config-vars.php`), and 1,751 deprecated hints.
+
+## Fifth run: Nextcloud Server
+
+On 2026-12-07 the harness was run over `nextcloud/server` at commit `79791b6`:
+6,050 PHP files, 28.1 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error.
+
+### Speed and memory
+
+| Measure                  | Nextcloud Server |
+| ------------------------ | ---------------: |
+| Index every file         |           3.27 s |
+| of which parsing         |           1.18 s |
+| Heap after indexing      |           115 MB |
+| Parse one file, p99      |          1.54 ms |
+| Check every file         |           5.04 s |
+| Check one file, p99      |          8.38 ms |
+| Hover, p99               |          0.04 ms |
+| Completion, p95          |          0.57 ms |
+| Completion, p99          |          1.00 ms |
+| Completion, slowest      |          4.56 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors.**
+- **Only 12 undefined classes** across 6,050 files (9 from optional external
+  apps `OCA\Talk` and `OCA\AppAPI` with partial stubs in `build/stubs/`).
+- **1 false-positive pattern fixed:** `$_` (used as an intentional throwaway
+  variable in `tests/lib/AppFramework/ORM/RepositoryTest.php`) was reported as
+  `unused-variable`; `$_` is now skipped.
+- **Other reports:** 54 undefined constants (mostly `Imagick::*` missing from
+  Nextcloud's own partial `build/stubs/imagick.php`), 3 compile errors in
+  Nextcloud's own `build/stubs/*.php` redeclaring built-in methods/functions,
+  91 unused private members, 48 unused variables, 17 unreachable statements,
+  14 too-few-arguments (mostly LDAP integration test mocks), 4 duplicate array
+  keys, 1 argument-type mismatch, and 2,067 deprecated hints.
