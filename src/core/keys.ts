@@ -8,7 +8,7 @@
  */
 import { walk, type Arg, type Attr, type ClassDecl, type Node, type Program } from './ast';
 
-export type KeyKind = 'hook' | 'route' | 'binding' | 'gate';
+export type KeyKind = 'hook' | 'route' | 'binding' | 'gate' | 'event';
 
 export interface KeyUse {
   kind: KeyKind;
@@ -49,7 +49,7 @@ const AUTHORIZES = /^(authorize|authorizeForUser)$/i;
 /** A policy's methods that are no ability: Laravel calls `before` and `after` around every check. */
 const NOT_ABILITIES = /^(before|after|__\w+)$/i;
 /** What a file has to mention to have a key at all, which spares a walk of most files. */
-const MENTIONS = /_action|_filter|Route|app\b|App::|resolve\(|getFacadeAccessor|Gate::|authorize|Policy\b/i;
+const MENTIONS = /_action|_filter|Route|app\b|App::|resolve\(|getFacadeAccessor|Gate::|authorize|Policy\b|->\s*dispatch\s*\(/i;
 
 /** Whether an expression is Laravel's container as code reaches it: `$this->app`, `app()`, `App::` (checked by the caller). */
 function isContainer(node: Node): boolean {
@@ -270,6 +270,13 @@ export function keyUses(program: Program, src: string, resolveClass: (name: stri
       const name = plain(argument(node.args, 'ability', node.callee.name.name.toLowerCase() === 'authorize' ? 0 : 1), src);
       if (name) {
         uses.push({ kind: 'gate', name: name.text, start: name.start, end: name.end, declares: false });
+      }
+    } else if (node.kind === 'Call' && !node.callee.paren && node.callee.kind === 'Member' && node.callee.name.kind === 'Ident'
+      && node.callee.name.name.toLowerCase() === 'dispatch') {
+      // Magento event dispatch: `$eventManager->dispatch('event_name', [...])`.
+      const name = plain(argument(node.args, 'eventName', 0), src);
+      if (name) {
+        uses.push({ kind: 'event', name: name.text, start: name.start, end: name.end, declares: true });
       }
     } else if (node.kind === 'Class' && node.classKind === 'class' && node.name && /Policy$/.test(node.name.name)) {
       for (const member of node.members) {

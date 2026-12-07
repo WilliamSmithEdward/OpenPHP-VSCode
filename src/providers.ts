@@ -113,6 +113,10 @@ function keyCounts(kind: KeyKind, defined: number, used: number): string {
     return defined ? vscode.l10n.t('Defined in {0}; checked in {1}.', places(defined), places(used))
       : vscode.l10n.t('Defined nowhere the index holds; checked in {0}.', places(used));
   }
+  if (kind === 'event') {
+    return defined ? vscode.l10n.t('Dispatched in {0}; observed in {1}.', places(defined), places(used))
+      : vscode.l10n.t('Dispatched nowhere the index holds; observed in {0}.', places(used));
+  }
   return defined ? vscode.l10n.t('Declared in {0}; used in {1}.', places(defined), places(used))
     : vscode.l10n.t('Declared nowhere the index holds; used in {0}.', places(used));
 }
@@ -127,7 +131,7 @@ const routesYielded = (document: vscode.TextDocument): boolean =>
 
 /** The name of a kind of key, as a hover starts with it. */
 const keyTitle = (kind: KeyKind): string => (kind === 'hook' ? vscode.l10n.t('Hook') : kind === 'route' ? vscode.l10n.t('Route')
-  : kind === 'gate' ? vscode.l10n.t('Gate') : vscode.l10n.t('Binding'));
+  : kind === 'gate' ? vscode.l10n.t('Gate') : kind === 'event' ? vscode.l10n.t('Event') : vscode.l10n.t('Binding'));
 
 /** What a key's definitions say of it beside its name: a route's path, the class a binding makes, when every definition agrees. */
 function keyDetail(defined: readonly { use: KeyUse }[]): string | undefined {
@@ -725,12 +729,13 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         }
         if (key) {
           const range = new vscode.Range(document.positionAt(key.start), document.positionAt(key.end));
-          return key.kind !== 'hook' && key.declares ? [] : index.definedKeys(key.kind).map((name) => {
-            const item = new vscode.CompletionItem(name, key.kind === 'hook' ? vscode.CompletionItemKind.Event : vscode.CompletionItemKind.Reference);
+          return key.kind !== 'hook' && key.kind !== 'event' && key.declares ? [] : index.definedKeys(key.kind).map((name) => {
+            const item = new vscode.CompletionItem(name, key.kind === 'hook' || key.kind === 'event' ? vscode.CompletionItemKind.Event : vscode.CompletionItemKind.Reference);
             item.range = range;
             item.detail = key.kind === 'hook' ? vscode.l10n.t('hook')
-              : keyDetail(index.keys(key.kind, name).filter(({ use }) => use.declares))
-                ?? (key.kind === 'route' ? vscode.l10n.t('route') : key.kind === 'gate' ? vscode.l10n.t('gate') : vscode.l10n.t('binding'));
+              : key.kind === 'event' ? vscode.l10n.t('event')
+                : keyDetail(index.keys(key.kind, name).filter(({ use }) => use.declares))
+                  ?? (key.kind === 'route' ? vscode.l10n.t('route') : key.kind === 'gate' ? vscode.l10n.t('gate') : vscode.l10n.t('binding'));
             chosen.set(item, () => {
               item.documentation = keyText(key.kind, name);
             });

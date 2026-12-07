@@ -45,16 +45,21 @@ export function generatedClass(declared: Declared, fqn: string, attributes: Attr
   if (extension) {
     return extension;
   }
-  const ending = /(Factory|\\Proxy|\\Interceptor)$/i.exec(fqn)?.[1];
+  const ending = /(Factory|\\Proxy|\\Interceptor|SearchResultsInterface|SearchResults)$/i.exec(fqn)?.[1];
   const named = ending && fqn.slice(0, -ending.length);
+  const endingLower = ending?.toLowerCase();
   // A factory is generated for an extension interface too, which is itself generated.
-  const from = named && (declared(named) ?? (ending.toLowerCase() === 'factory' ? extensionClass(named, attributes) : undefined));
+  // SearchResults may be named after `Product` or `ProductInterface`.
+  const from = named && (declared(named)
+    ?? (endingLower === 'factory' ? extensionClass(named, attributes) : undefined)
+    ?? ((endingLower === 'searchresults' || endingLower === 'searchresultsinterface') ? declared(`${named}Interface`) : undefined));
   if (!ending || !from || !from.members) {
     return undefined;
   }
   const at = { uri: from.uri, start: from.start, end: from.end, nameStart: from.nameStart, nameEnd: from.nameEnd };
-  const made: Sym = { ...at, kind: 'class', name: fqn.slice(fqn.lastIndexOf('\\') + 1), fqn, modifiers: [], members: [], generated: true };
-  if (ending.toLowerCase() === 'factory') {
+  const isInterface = endingLower === 'searchresultsinterface';
+  const made: Sym = { ...at, kind: isInterface ? 'interface' : 'class', name: fqn.slice(fqn.lastIndexOf('\\') + 1), fqn, modifiers: [], members: [], generated: true };
+  if (endingLower === 'factory') {
     made.summary = `Magento generates this factory. It makes ${from.name} objects.`;
     made.members!.push({
       ...at, kind: 'method', name: 'create', fqn: `${fqn}::create`, container: fqn, modifiers: ['public'], generated: true,
@@ -62,6 +67,13 @@ export function generatedClass(declared: Declared, fqn: string, attributes: Attr
       params: [{ name: '$data', type: 'array', declared: 'array', default: '[]', variadic: false, byRef: false }],
       type: `\\${from.fqn}`,
     });
+  } else if (endingLower === 'searchresults' || endingLower === 'searchresultsinterface') {
+    made.summary = `Magento generates this search results ${isInterface ? 'interface' : 'class'} for ${from.name}.`;
+    made.extends = [isInterface ? 'Magento\\Framework\\Api\\SearchResultsInterface' : 'Magento\\Framework\\Api\\SearchResults'];
+    made.members!.push(
+      { ...at, kind: 'method', name: 'getItems', fqn: `${fqn}::getItems`, container: fqn, modifiers: ['public'], generated: true, params: [], type: `\\${from.fqn}[]`, summary: `Gets the ${from.name} list.` },
+      { ...at, kind: 'method', name: 'setItems', fqn: `${fqn}::setItems`, container: fqn, modifiers: ['public'], generated: true, params: [{ name: '$items', type: `\\${from.fqn}[]`, declared: 'array', variadic: false, byRef: false }], type: 'static', summary: `Sets the ${from.name} list.` },
+    );
   } else {
     made.summary = `Magento generates this class. It stands in for ${from.name}.`;
     made[from.kind === 'interface' ? 'implements' : 'extends'] = [from.fqn];
@@ -171,9 +183,32 @@ const emptyInfo = (uri: string): FileInfo => ({
   uri, symbols: [], contexts: [{ start: 0, namespace: '', uses: { class: new Map(), function: new Map(), const: new Map() }, insertAt: 0, hasUses: false }], byStart: new Map(), keys: [],
 });
 
+/** The active `<event name><observer instance/></event>` registrations in a Magento `events.xml`. */
+export function eventsXml(uri: string, xml: string): FileInfo {
+  const info = emptyInfo(uri);
+  const live = uncommented(xml);
+  for (const block of live.matchAll(/<event\b[^>]*\bname\s*=\s*(["'])([^"'\s]+)\1[^>]*>([\s\S]*?)<\/event>/g)) {
+    const eventName = block[2];
+    const inner = block.index + block[0].indexOf(block[3], block[0].indexOf('>'));
+    for (const tag of block[3].matchAll(/<observer\b[^>]*>/g)) {
+      if (/\sdisabled\s*=\s*(["'])true\1/i.test(tag[0])) {
+        continue;
+      }
+      const instance = /\sinstance\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1/.exec(tag[0]);
+      if (instance) {
+        const start = inner + tag.index + instance.index + instance[0].length - 1 - instance[2].length;
+        info.keys.push({ kind: 'event', name: eventName, start, end: start + instance[2].length, declares: false, target: instance[2] });
+      }
+    }
+  }
+  return info;
+}
+
 /** Whether a file is one of Magento's that the index reads beside PHP, and what it holds. */
 export function magentoXml(uri: string, xml: string): FileInfo | undefined {
-  return /\/di\.xml$/i.test(uri) ? virtualTypes(uri, xml) : /\/extension_attributes\.xml$/i.test(uri) ? extensionAttributes(uri, xml) : undefined;
+  return /\/di\.xml$/i.test(uri) ? virtualTypes(uri, xml)
+    : /\/extension_attributes\.xml$/i.test(uri) ? extensionAttributes(uri, xml)
+      : /\/events\.xml$/i.test(uri) ? eventsXml(uri, xml) : undefined;
 }
 
 /**

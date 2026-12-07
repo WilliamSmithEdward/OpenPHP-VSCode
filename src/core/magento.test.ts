@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { check } from './checks';
 import { Index } from './index';
-import { extensionAttributes, virtualTypes } from './magento';
+import { eventsXml, extensionAttributes, virtualTypes } from './magento';
 import { openDoc, Service } from './service';
 
 const MAGENTO = '<?php namespace Magento\\Framework\\Code\\Generator; abstract class EntityAbstract {}';
@@ -224,5 +224,33 @@ describe('the virtual types of a di.xml', () => {
     expect(service.implementationsOf(iface)).toEqual([]);
     expect(service.implementationsOf(repoSave)).toEqual([]);
     expect(service.bases(beforeSave)).toEqual([]);
+  });
+
+  test('events.xml observers link to ->dispatch() calls and SearchResults gets typed getItems/setItems', () => {
+    const { index, service } = project(MAGENTO, SHOP);
+    const events = `<?xml version="1.0"?>
+<config>
+    <event name="catalog_product_save_after">
+        <observer name="log_save" instance="Acme\\Shop\\Observer\\LogSave"/>
+        <observer name="disabled_obs" instance="Acme\\Shop\\Observer\\Off" disabled="true"/>
+    </event>
+</config>`;
+    index.set(eventsXml('file:///etc/events.xml', events));
+    const src = `<?php
+namespace Acme\\Shop\\Model;
+function run($eventManager, ProductSearchResults $results) {
+    $eventManager->dispatch('catalog_product_save_after', []);
+    foreach ($results->getItems() as $item) {
+        $item->getSku();
+    }
+}`;
+    const doc = openDoc('file:///src/run.php', src);
+    index.set(doc.info);
+    expect(index.keys('event', 'catalog_product_save_after').map(({ uri, use }) => `${uri}:${use.declares}:${use.target ?? ''}`)).toEqual([
+      'file:///etc/events.xml:false:Acme\\Shop\\Observer\\LogSave',
+      'file:///src/run.php:true:',
+    ]);
+    expect(service.hover(doc, src.indexOf('getItems') + 1)?.code).toBe('Product[] ProductSearchResults::getItems()');
+    expect(service.hover(doc, src.indexOf('getSku') + 1)?.code).toBe('string Product::getSku()');
   });
 });

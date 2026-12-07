@@ -68,9 +68,9 @@ async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => P
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
-/** What is read into the index: PHP files, and Magento's di.xml and extension_attributes.xml for the classes they stand for. */
-const INDEXED = '**/{*.php,di.xml,extension_attributes.xml}';
-const isMagentoXml = (key: string): boolean => /\/(di|extension_attributes)\.xml$/i.test(key);
+/** What is read into the index: PHP files, and Magento's di.xml, extension_attributes.xml and events.xml. */
+const INDEXED = '**/{*.php,di.xml,extension_attributes.xml,events.xml}';
+const isMagentoXml = (key: string): boolean => /\/(di|extension_attributes|events)\.xml$/i.test(key);
 /** A file no name is searched for in. */
 const NO_WORDS = wordFilter('');
 /** How long the file system must be quiet before new and deleted folders are dealt with, so a copy or an install is handled once, whole. */
