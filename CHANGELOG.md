@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 - PHP's own functions, methods, classes and constants show the PHP manual's
   description of them in hover, in completion and in signature help: what
