@@ -16,6 +16,26 @@
   lacks it.
 - Checking a file of long functions that work one variable out of another is
   two to three times faster.
+- A file moved to another namespace keeps the meaning of `Sub\helper()`,
+  `Sub\LIMIT` and `namespace\helper()`, which are written in full as
+  `Sub\Thing` already was; they used to be left to name the new namespace.
+  `namespace\Thing` is written in full too, where the move used to be
+  refused. The question asked before a folder's move counts only the files
+  that take a new namespace.
+- A file renamed in the Explorer offers to rename the class it was named
+  after, and every name of that class in the project.
+  `openphp.files.renameClass` decides whether it asks first.
+- The quick fix for a namespace composer.json's PSR-4 map would not find
+  now updates the files that name the class too; it used to change the
+  `namespace` line alone and leave them naming a class that was gone. A file
+  not named after its class has a fix that renames it.
+- Rename on a `namespace` line renames the namespace and every namespace
+  below it, in the files that declare them and wherever their classes are
+  named, and offers to move the files to the folder composer.json maps to
+  the new name. `openphp.files.moveWithNamespace` decides whether it asks
+  first.
+- Classes moved together keep reading each other as `Sub\Thing` and
+  `namespace\Thing`, which used to be written in full.
 
 ## 1.0.1
 

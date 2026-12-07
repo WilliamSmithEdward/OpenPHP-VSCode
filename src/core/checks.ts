@@ -21,6 +21,8 @@ export interface Problem extends Span {
   tag?: 'unnecessary' | 'deprecated';
   /** The text that puts it right in place of the span, when there is one: a quick fix of its own. */
   replacement?: string;
+  /** The name the file should have, when its name is the problem: a quick fix that renames it. */
+  fileName?: string;
 }
 
 /**
@@ -51,7 +53,7 @@ export function autoloadProblems(doc: Doc, expected: string): Problem[] {
   }
   const file = decodeURIComponent(doc.uri.slice(doc.uri.lastIndexOf('/') + 1));
   if (/\.php$/i.test(file) && file.slice(0, -4) !== cls.name.name) {
-    problems.push({ start: cls.name.start, end: cls.name.end, code: 'psr4', severity: 'warning', message: `The autoloader looks for ${cls.name.name} in ${cls.name.name}.php, and this file is ${file}.` });
+    problems.push({ start: cls.name.start, end: cls.name.end, code: 'psr4', severity: 'warning', message: `The autoloader looks for ${cls.name.name} in ${cls.name.name}.php, and this file is ${file}.`, fileName: `${cls.name.name}.php` });
   }
   return problems;
 }

@@ -64,6 +64,9 @@ describe('PSR-4 autoloading', () => {
     expect(found('file:///p/src/Model/Users.php', '<?php\nnamespace App\\Model;\nfinal class User {}\n', 'App\\Model'))
       .toEqual([{ text: 'User', message: 'The autoloader looks for User in User.php, and this file is Users.php.', replacement: undefined }]);
     expect(found('file:///p/src/User.php', '<?php\nclass User {}\n', 'App')[0]).toMatchObject({ text: 'User', replacement: undefined });
+    // Only the file's name carries the name it should have.
+    expect(autoloadProblems(openDoc('file:///p/src/Model/Users.php', '<?php\nnamespace App\\Models;\nfinal class User {}\n'), 'App\\Model').map((problem) => problem.fileName))
+      .toEqual([undefined, 'User.php']);
   });
   test('holds only a file of one class to the rule', () => {
     expect(found('file:///p/src/Model/User.php', '<?php\nnamespace App\\Model;\nclass User {}\n', 'App\\Model')).toEqual([]);

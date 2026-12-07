@@ -149,6 +149,23 @@ composer.json says, hold only classes, and whose names keep their meaning with
 a plain edit; otherwise it leaves the move as the Explorer made it and says
 why. `openphp.files.updateNamespaces` decides whether it asks first.
 
+A file renamed in the Explorer gives its new name to the class it was named
+after, and to every name of that class in the project, when the file declares
+that class and nothing else. `openphp.files.renameClass` decides whether it
+asks first. Renaming the class renames its file in the same way.
+
+Rename on a `namespace` line renames the whole namespace and every namespace
+below it: in the files that declare them and in every file that names their
+classes. Where those files are where composer.json says and it maps a folder
+to the new name, they move there too, the whole folder when the new one is
+not there yet; `openphp.files.moveWithNamespace` decides whether it asks
+first. It renames nothing where a file declares a function or a constant in
+the namespace, or a file is already in the way, and says which.
+
+Where a file's namespace or name is not what composer.json's PSR-4 map looks
+for, the quick fix on the warning puts the namespace right in the file and in
+every file that names the class, or renames the file after its class.
+
 ## Types
 
 Type information comes from declared types, `@param`, `@return` and `@var`
@@ -549,6 +566,8 @@ breakpoint added while the script runs takes effect at its next pause.
 | `openphp.phpcbf.command` | (empty) | The command that runs phpcbf, which is given the file on stdin; `vendor/bin/phpcbf` when empty. |
 | `openphp.paste.addImports` | `true` | Add the `use` lines pasted code needs to name the classes it named where it was copied. |
 | `openphp.files.updateNamespaces` | `prompt` | When a file or folder is moved to a folder composer.json maps to another namespace, update the classes' namespace and the files that name them: `prompt`, `always` or `never`. |
+| `openphp.files.renameClass` | `prompt` | When a file named after the one class it declares is renamed, rename the class and every name of it: `prompt`, `always` or `never`. |
+| `openphp.files.moveWithNamespace` | `prompt` | When a namespace is renamed on its `namespace` line, move its files to the folder composer.json maps to the new name: `prompt`, `always` or `never`. |
 | `openphp.inlayHints.parameterNames` | `literals` | `none`, `literals` or `all`. |
 | `openphp.inlayHints.variableTypes` | `false` | Show the type of a variable assigned a value whose type is not written, and of a closure's untyped parameter. |
 | `openphp.inlayHints.returnTypes` | `false` | Show the return type of a function that declares none. |

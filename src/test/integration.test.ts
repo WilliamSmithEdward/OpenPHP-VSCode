@@ -576,19 +576,37 @@ class Area
 
   test('says where composer.json\'s PSR-4 map would not find a class, and puts the namespace right', async () => {
     const folder = fileUri('src/Model/Mapped');
+    const namer = vscode.Uri.joinPath(folder, 'namesMappedThing.php');
     await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, 'Thing.php'), new TextEncoder().encode('<?php\nnamespace App\\Models\\Mapped;\n\nclass Thing\n{\n}\n'));
+    await vscode.workspace.fs.writeFile(namer, new TextEncoder().encode('<?php\nuse App\\Models\\Mapped\\Thing;\n\nfunction namesMappedThing(): Thing { return new \\App\\Models\\Mapped\\Thing(); }\n'));
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, 'Misnamed.php'), new TextEncoder().encode('<?php\nnamespace App\\Model\\Mapped;\n\nclass MappedRightly\n{\n}\n'));
+    // The edit of a fix that searches the project is worked out when the fix is chosen: the last argument asks for it.
+    const fixes = (uri: vscode.Uri, range: vscode.Range): Thenable<vscode.CodeAction[]> =>
+      vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', uri, range, vscode.CodeActionKind.QuickFix.value, 10);
     try {
+      // Indexed from its text: the watcher can take longer than the wait to see a file in a new folder.
+      await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', namer);
       const thing = await open('src/Model/Mapped/Thing.php');
       const found = await until(() => ourErrors(thing.uri).find((diagnostic) => diagnostic.code === 'psr4'), 'the namespace should be reported');
       assert.match(found.message, /maps this folder to the namespace App\\Model\\Mapped, so the autoloader looks here for App\\Model\\Mapped\\Thing/);
-      const offered = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', thing.uri, found.range, vscode.CodeActionKind.QuickFix.value);
+      const offered = await fixes(thing.uri, found.range);
       const fix = offered.find((action) => action.title === 'Change to App\\Model\\Mapped');
       assert.ok(fix?.edit, offered.map((action) => action.title).join(', '));
       assert.ok(await vscode.workspace.applyEdit(fix.edit));
       assert.match(thing.getText(), /^namespace App\\Model\\Mapped;$/m);
+      // The file that named the class names it still.
+      assert.equal((await vscode.workspace.openTextDocument(namer)).getText(), '<?php\nuse App\\Model\\Mapped\\Thing;\n\nfunction namesMappedThing(): Thing { return new \\App\\Model\\Mapped\\Thing(); }\n');
       await until(() => (ourErrors(thing.uri).some((diagnostic) => diagnostic.code === 'psr4') ? undefined : true), 'the problem should clear');
+      // A file not named after its class is renamed after it.
+      const misnamed = await open('src/Model/Mapped/Misnamed.php');
+      const name = await until(() => ourErrors(misnamed.uri).find((diagnostic) => diagnostic.code === 'psr4'), 'the file name should be reported');
+      const rename = (await fixes(misnamed.uri, name.range)).find((action) => action.title === 'Rename the file to MappedRightly.php');
+      assert.ok(rename?.edit);
+      assert.ok(await vscode.workspace.applyEdit(rename.edit));
+      assert.ok((await vscode.workspace.fs.readDirectory(folder)).some(([file]) => file === 'MappedRightly.php'));
     } finally {
-      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+      await revertAll();
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(folder, { recursive: true });
     }
   });
@@ -1700,11 +1718,20 @@ scope('');
         await until(async () => (await vscode.commands.executeCommand<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', name))
           .some((symbol) => symbol.name === name) || undefined, `${name} is indexed`);
       }
+      // Two that keep their namespaces: a file that was not where composer.json says, and one renamed where it is.
+      const astray = '<?php\nnamespace Somewhere\\Astray;\n\nclass MovesAstray\n{\n}\n';
+      const inPlace = '<?php\nnamespace App\\Moves\\Old;\n\nclass MovesKeepsItsName\n{\n}\n';
+      await vscode.workspace.fs.writeFile(fileUri('src/Moves/Old/MovesAstray.php'), Buffer.from(astray));
+      await vscode.workspace.fs.writeFile(fileUri('src/Moves/Old/MovesInPlace.php'), Buffer.from(inPlace));
       // Moved as the Explorer moves it; the files follow once the move is done.
       const edit = new vscode.WorkspaceEdit();
+      edit.renameFile(fileUri('src/Moves/Old/MovesAstray.php'), fileUri('src/Moves/New/MovesAstray.php'));
+      edit.renameFile(fileUri('src/Moves/Old/MovesInPlace.php'), fileUri('src/Moves/Old/MovesStayed.php'));
       edit.renameFile(moving, moved);
       assert.ok(await vscode.workspace.applyEdit(edit));
       await until(async () => ((await read(moved)).includes('namespace App\\Moves\\New;') || undefined), 'the moved file takes its namespace');
+      assert.equal(await read(fileUri('src/Moves/New/MovesAstray.php')), astray);
+      assert.equal(await read(fileUri('src/Moves/Old/MovesStayed.php')), inPlace);
       assert.equal(await read(moved), '<?php\nnamespace App\\Moves\\New;\n\nuse App\\Moves\\Old\\Size;\n\nclass Moving\n{\n    public function size(): Size { return new Size(); }\n}\n');
       assert.equal(await read(user), '<?php\nnamespace App\\Moves;\n\nuse App\\Moves\\New\\Moving;\n\nfunction moving(): Moving { return new Moving(); }\n');
       assert.equal(await read(neighbour), '<?php\nnamespace App\\Moves\\Old;\n\nuse App\\Moves\\New\\Moving;\n\nclass Neighbour\n{\n    public Moving $moving;\n}\n');
@@ -1718,8 +1745,121 @@ scope('');
       await until(async () => ((await read(inFolder)).includes('namespace App\\Moves\\Renamed;') || undefined), 'a folder renamed takes its files');
       assert.match(await read(user), /use App\\Moves\\Renamed\\Moving;/);
       assert.match(await read(neighbour), /use App\\Moves\\Renamed\\Moving;/);
+      // The one that was astray went with the folder and still keeps its namespace.
+      assert.equal(await read(vscode.Uri.joinPath(renamed, 'MovesAstray.php')), astray);
+      await vscode.workspace.saveAll(false);
+      // A folder moved into another takes them too.
+      const below = fileUri('src/Moves/Deep/Renamed');
+      await vscode.workspace.fs.createDirectory(fileUri('src/Moves/Deep'));
+      const belowEdit = new vscode.WorkspaceEdit();
+      belowEdit.renameFile(renamed, below);
+      assert.ok(await vscode.workspace.applyEdit(belowEdit));
+      await until(async () => ((await read(vscode.Uri.joinPath(below, 'Moving.php'))).includes('namespace App\\Moves\\Deep\\Renamed;') || undefined), 'a folder moved takes its files');
+      assert.match(await read(user), /use App\\Moves\\Deep\\Renamed\\Moving;/);
     } finally {
       await files.update('updateNamespaces', undefined, vscode.ConfigurationTarget.Workspace);
+      await revertAll();
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(folder, { recursive: true });
+    }
+  });
+
+  test('a file renamed gives its name to the class it was named after, and the files that name it follow', async () => {
+    const folder = fileUri('src/Renames');
+    const before = fileUri('src/Renames/RenamesBefore.php');
+    const after = fileUri('src/Renames/RenamesAfter.php');
+    const user = fileUri('src/Renames/usesRenames.php');
+    // One that was not named after its class keeps the class as it is.
+    const other = '<?php\nnamespace App\\Renames;\n\nclass RenamesUnrelated\n{\n}\n';
+    await vscode.workspace.fs.writeFile(before, Buffer.from('<?php\nnamespace App\\Renames;\n\nclass RenamesBefore\n{\n    public static function make(): self { return new RenamesBefore(); }\n}\n'));
+    await vscode.workspace.fs.writeFile(user, Buffer.from('<?php\nnamespace App\\Renames;\n\nfunction usesRenames(): RenamesBefore { return RenamesBefore::make(); }\n'));
+    await vscode.workspace.fs.writeFile(fileUri('src/Renames/RenamesOther.php'), Buffer.from(other));
+    const files = vscode.workspace.getConfiguration('openphp.files');
+    await files.update('renameClass', 'always', vscode.ConfigurationTarget.Workspace);
+    const read = async (uri: vscode.Uri): Promise<string> => (await vscode.workspace.openTextDocument(uri)).getText();
+    try {
+      for (const uri of [before, user]) {
+        await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', uri);
+      }
+      for (const name of ['RenamesBefore', 'usesRenames']) {
+        await until(async () => (await vscode.commands.executeCommand<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', name))
+          .some((symbol) => symbol.name === name) || undefined, `${name} is indexed`);
+      }
+      const edit = new vscode.WorkspaceEdit();
+      edit.renameFile(fileUri('src/Renames/RenamesOther.php'), fileUri('src/Renames/RenamesElse.php'));
+      edit.renameFile(before, after);
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      await until(async () => ((await read(after)).includes('class RenamesAfter') || undefined), 'the class takes its file\'s name');
+      assert.equal(await read(after), '<?php\nnamespace App\\Renames;\n\nclass RenamesAfter\n{\n    public static function make(): self { return new RenamesAfter(); }\n}\n');
+      assert.equal(await read(user), '<?php\nnamespace App\\Renames;\n\nfunction usesRenames(): RenamesAfter { return RenamesAfter::make(); }\n');
+      assert.equal(await read(fileUri('src/Renames/RenamesElse.php')), other);
+      await vscode.workspace.saveAll(false);
+      // Renaming the class takes the file with it, and that rename of the file asks for nothing more.
+      await files.update('renameClass', undefined, vscode.ConfigurationTarget.Workspace);
+      const document = await vscode.workspace.openTextDocument(after);
+      const byClass = await vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', after, at(document, 'class RenamesAfter', 'class '.length), 'RenamesLast');
+      assert.ok(await vscode.workspace.applyEdit(byClass));
+      assert.match(await read(fileUri('src/Renames/RenamesLast.php')), /class RenamesLast/);
+      assert.match(await read(user), /RenamesLast::make/);
+    } finally {
+      await files.update('renameClass', undefined, vscode.ConfigurationTarget.Workspace);
+      await revertAll();
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(folder, { recursive: true });
+    }
+  });
+
+  test('a namespace renamed on its line takes those below it, the files that name its classes, and its folder', async () => {
+    const folder = fileUri('src/Spaces');
+    const user = fileUri('src/Spaces/usesSpaces.php');
+    await vscode.workspace.fs.writeFile(fileUri('src/Spaces/Was/SpacesOne.php'), Buffer.from('<?php\nnamespace App\\Spaces\\Was;\n\nclass SpacesOne\n{\n    public function two(): Deep\\SpacesTwo { return new Deep\\SpacesTwo(); }\n}\n'));
+    await vscode.workspace.fs.writeFile(fileUri('src/Spaces/Was/Deep/SpacesTwo.php'), Buffer.from('<?php\nnamespace App\\Spaces\\Was\\Deep;\n\nuse App\\Spaces\\Was\\SpacesOne;\n\nclass SpacesTwo extends SpacesOne\n{\n}\n'));
+    await vscode.workspace.fs.writeFile(user, Buffer.from('<?php\nnamespace App\\Spaces;\n\nuse App\\Spaces\\Was\\SpacesOne;\n\nfunction usesSpaces(SpacesOne $one): \\App\\Spaces\\Was\\Deep\\SpacesTwo { return $one->two(); }\n'));
+    const files = vscode.workspace.getConfiguration('openphp.files');
+    const read = async (path: string): Promise<string> => (await vscode.workspace.openTextDocument(fileUri(path))).getText();
+    // Indexed from their text: the watcher can take longer than the wait to see files in a new folder.
+    const indexed = async (...paths: string[]): Promise<void> => {
+      for (const path of paths) {
+        await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', fileUri(path));
+      }
+    };
+    const rename = async (path: string, from: string, to: string): Promise<void> => {
+      const document = await vscode.workspace.openTextDocument(fileUri(path));
+      const edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', document.uri, at(document, `namespace ${from}`, 'namespace '.length + 1), to);
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      await vscode.workspace.saveAll(false);
+    };
+    const names = async (path: string): Promise<string[]> => (await vscode.workspace.fs.readDirectory(fileUri(path))).map(([name]) => name).sort();
+    try {
+      await indexed('src/Spaces/Was/SpacesOne.php', 'src/Spaces/Was/Deep/SpacesTwo.php', 'src/Spaces/usesSpaces.php');
+      // A folder not there yet takes the old one whole.
+      await files.update('moveWithNamespace', 'always', vscode.ConfigurationTarget.Workspace);
+      await rename('src/Spaces/Was/SpacesOne.php', 'App\\Spaces\\Was', 'App\\Spaces\\Now');
+      assert.deepEqual(await names('src/Spaces'), ['Now', 'usesSpaces.php']);
+      assert.equal(await read('src/Spaces/Now/SpacesOne.php'), '<?php\nnamespace App\\Spaces\\Now;\n\nclass SpacesOne\n{\n    public function two(): Deep\\SpacesTwo { return new Deep\\SpacesTwo(); }\n}\n');
+      assert.equal(await read('src/Spaces/Now/Deep/SpacesTwo.php'), '<?php\nnamespace App\\Spaces\\Now\\Deep;\n\nuse App\\Spaces\\Now\\SpacesOne;\n\nclass SpacesTwo extends SpacesOne\n{\n}\n');
+      assert.equal(await read('src/Spaces/usesSpaces.php'), '<?php\nnamespace App\\Spaces;\n\nuse App\\Spaces\\Now\\SpacesOne;\n\nfunction usesSpaces(SpacesOne $one): \\App\\Spaces\\Now\\Deep\\SpacesTwo { return $one->two(); }\n');
+      // One that is there takes the files one by one.
+      await indexed('src/Spaces/Now/SpacesOne.php', 'src/Spaces/Now/Deep/SpacesTwo.php');
+      await rename('src/Spaces/Now/Deep/SpacesTwo.php', 'App\\Spaces\\Now\\Deep', 'App\\Spaces\\Now');
+      assert.deepEqual(await names('src/Spaces/Now'), ['Deep', 'SpacesOne.php', 'SpacesTwo.php']);
+      assert.equal(await read('src/Spaces/Now/SpacesTwo.php'), '<?php\nnamespace App\\Spaces\\Now;\n\nuse App\\Spaces\\Now\\SpacesOne;\n\nclass SpacesTwo extends SpacesOne\n{\n}\n');
+      assert.match(await read('src/Spaces/Now/SpacesOne.php'), /two\(\): \\App\\Spaces\\Now\\SpacesTwo \{/);
+      assert.match(await read('src/Spaces/usesSpaces.php'), /: \\App\\Spaces\\Now\\SpacesTwo \{/);
+      // Told not to move, it renames and leaves the files where they are.
+      await indexed('src/Spaces/Now/SpacesTwo.php');
+      await files.update('moveWithNamespace', 'never', vscode.ConfigurationTarget.Workspace);
+      await rename('src/Spaces/Now/SpacesOne.php', 'App\\Spaces\\Now', 'App\\Spaces\\Later');
+      assert.deepEqual(await names('src/Spaces'), ['Now', 'usesSpaces.php']);
+      assert.match(await read('src/Spaces/Now/SpacesTwo.php'), /^namespace App\\Spaces\\Later;$/m);
+      assert.match(await read('src/Spaces/usesSpaces.php'), /^use App\\Spaces\\Later\\SpacesOne;$/m);
+      // A function in the namespace is not a class to move: nothing is renamed, and it says which file.
+      await vscode.workspace.fs.writeFile(fileUri('src/Spaces/Now/spacesHelpers.php'), Buffer.from('<?php\nnamespace App\\Spaces\\Later;\n\nfunction spacesHelper(): void {}\n'));
+      await indexed('src/Spaces/Now/spacesHelpers.php');
+      await assert.rejects(rename('src/Spaces/Now/SpacesOne.php', 'App\\Spaces\\Later', 'App\\Spaces\\Last'), /spacesHelpers\.php declares more than classes/);
+      await assert.rejects(rename('src/Spaces/Now/SpacesOne.php', 'App\\Spaces\\Later', 'App\\Spaces\\9'), /not a valid PHP namespace/);
+    } finally {
+      await files.update('moveWithNamespace', undefined, vscode.ConfigurationTarget.Workspace);
       await revertAll();
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(folder, { recursive: true });
