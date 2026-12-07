@@ -154,7 +154,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   /** Where a hook or route is used, all of it or only where it is defined. */
   const keyLocations = async (key: KeyUse, defined: boolean): Promise<vscode.Location[]> => {
     const uses = index.keys(key.kind, key.name).filter(({ use }) => !defined || use.declares);
-    const docs = new Map(await Promise.all([...new Set(uses.map(({ uri }) => uri))].map(async (uri) => [uri, await workspace.docAt(uri)] as const)));
+    const docs = new Map(await Promise.all([...new Set(uses.map(({ uri }) => uri))].map(async (uri) => [uri, await workspace.textAt(uri)] as const)));
     return uses.flatMap(({ uri, use }) => {
       const doc = docs.get(uri);
       return doc ? [new vscode.Location(vscode.Uri.parse(uri), rangeOf(doc, use))] : [];
@@ -195,7 +195,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   };
 
   const locationOf = async (sym: Sym): Promise<vscode.Location | undefined> => {
-    const doc = await workspace.docAt(sym.uri);
+    const doc = await workspace.textAt(sym.uri);
     return doc && new vscode.Location(vscode.Uri.parse(sym.uri), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
   };
 
@@ -270,7 +270,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
 
   /** A class as the type hierarchy shows it. Its detail is the full name, which is how the class is found again. */
   const hierarchyItem = async (sym: Sym): Promise<vscode.TypeHierarchyItem | undefined> => {
-    const doc = await workspace.docAt(sym.uri);
+    const doc = await workspace.textAt(sym.uri);
     return doc && new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
   };
   const related = async (item: vscode.TypeHierarchyItem, of: (sym: Sym) => Sym[]): Promise<vscode.TypeHierarchyItem[]> => {
