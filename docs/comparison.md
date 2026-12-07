@@ -1,23 +1,25 @@
 # OpenPHP vs. Intelephense
 
+> **Release note (v1.0.2):** When cutting the `v1.0.2` release, re-run the VS Code editor speed benchmark harness against OpenPHP `1.0.2` and refresh this document with the newly measured numbers (replacing the *pending re-run* entries below).
+
 A side-by-side comparison of **OpenPHP** (current `main`, post-1.0.1) and **Intelephense** (1.18.5), covering both measured editor latency and built-in capabilities.
 
 ## Editor speed
 
-Measured inside VS Code as median milliseconds across three runs (range shown). The 1.0.1 and Intelephense 1.18.5 columns are measured runs; the `main` column notes the hot-path changes landed since 1.0.1 (PR #20 and PR #23) and is marked for re-measurement on the same harness.
+Measured inside VS Code as median milliseconds across three runs (range shown). The 1.0.1 and Intelephense 1.18.5 columns are measured runs; the `main` column notes the hot-path changes landed since 1.0.1 (PR #20, PR #23, and PR #25) and is marked for re-measurement on the same harness for `v1.0.2`.
 
-| Request (median ms, range over three runs) | n | OpenPHP 1.0.1 | OpenPHP (`main`) | Intelephense 1.18.5 |
+| Request (median ms, range over three runs) | n | OpenPHP 1.0.1 | OpenPHP (`main` / `v1.0.2`) | Intelephense 1.18.5 |
 | --- | ---: | ---: | --- | ---: |
-| First open to 40 cross-file symbols found | 1 | 1,280 to 1,400 | *pending re-run* (prebuilt `out/stubs.json`, no stub word filters, worker pool) | 1,900 to 2,100 |
-| Hover | 417 | 1.1 to 1.2 | *pending re-run* (pure-PHP fast path skips HTML lexer) | 3.4 to 3.7 |
+| First open to 40 cross-file symbols found | 1 | 1,280 to 1,400 | *pending re-run* (prebuilt `out/stubs.json`, no stub word filters, worker pool, persistent workspace index cache) | 1,900 to 2,100 |
+| Hover | 417 | 1.1 to 1.2 | *pending re-run* (pure-PHP fast path skips HTML lexer, memoized `describe(sym)`) | 3.4 to 3.7 |
 | Go to Definition | 417 | 4.8 to 5.4 | *pending re-run* (PR #20 skipped parsing; PR #23 resolves from indexed line starts with zero disk I/O) | 0.9 |
-| Completion of a function name | 417 | 3.0 to 3.4 | *pending re-run* (pure-PHP fast path + hoisted per-request document queries) | 3.8 to 4.3 |
-| Completion after `$this->` | 94 | 1.3 to 1.6 | *pending re-run* (pure-PHP fast path + hoisted per-request document queries) | 1.2 |
-| Find All References | 113 | 112 to 129 | *pending re-run* (skips stubs, precomputed word hashes, whole-word regex, reuses `FileInfo`) | 184 to 218 |
+| Completion of a function name | 417 | 3.0 to 3.4 | *pending re-run* (pure-PHP fast path, hoisted document queries, initial-letter buckets, memoized `describe(sym)`) | 3.8 to 4.3 |
+| Completion after `$this->` | 94 | 1.3 to 1.6 | *pending re-run* (pure-PHP fast path, hoisted document queries, memoized `describe(sym)`) | 1.2 |
+| Find All References | 113 | 112 to 129 | *pending re-run* (skips stubs, 3-probe Bloom filter, whole-word regex, reuses `FileInfo`, closed-file parse LRU) | 184 to 218 |
 | Workspace symbol, three letters | 20 | 3.6 to 4.2 | *pending re-run* (cached lower-cased search index + early tier exit) | 9.9 to 10.8 |
 | Workspace symbol, full name | 20 | 2.4 to 2.7 | *pending re-run* (cached lower-cased search index + length/first-char pre-filter + early exit) | 1.4 to 1.7 |
 | Document symbols | 60 | 0.4 to 0.5 | *pending re-run* | 0.5 |
-| Type a line, then completion | 40 | 34 to 47 | *pending re-run* (preserves `Index` caches on body-only edits + pure-PHP fast path + hoisted completion context) | 35 to 40 |
+| Type a line, then completion | 40 | 34 to 47 | *pending re-run* (preserves `Index` caches on body-only edits, scoped typing diagnostics, pure-PHP fast path, initial-letter buckets) | 35 to 40 |
 
 ## Features and licensing
 
