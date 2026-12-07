@@ -100,7 +100,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     fixtures/profile   a profile Xdebug 3.5 wrote of fixtures/workspace/public/debug.php
     fixtures/phar      an archive PHP wrote (scripts/phar-fixture.php), one file plain and one gzip
     docs/              records of work on the engine: corpus-runs.md (detailed runs over Laravel, Symfony,
-                       WordPress, Magento 2, Drupal core, MediaWiki, Nextcloud Server and Moodle),
+                       WordPress, Magento 2, Drupal core, MediaWiki, Nextcloud Server, Moodle and Shopware 6),
                        corpus-summary.md (overview table and status), and comparison.md (editor speed
                        and feature comparison)
 

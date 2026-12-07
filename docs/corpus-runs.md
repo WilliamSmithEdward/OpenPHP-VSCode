@@ -465,3 +465,38 @@ No file made the engine throw, and no file had a syntax error.
   Qualified completion previously scanned all 50,000+ classes. Added lazy
   `Index.eachRoot()` buckets by top-level namespace, dropping completion p99
   across 85,734 requests on Moodle from **3.89 ms to 0.83 ms** (4.7x faster).
+
+## Seventh run: Shopware 6
+
+On 2026-12-07 the harness was run over `shopware/shopware` at commit
+`ec5e0f18`: 12,986 PHP files, 57.7 MB, without `vendor`. On Windows the clone
+needs `git config core.longpaths true`.
+
+No file made the engine throw, and no file had a syntax error.
+
+### Speed and memory
+
+| Measure                  | Shopware 6 |
+| ------------------------ | ---------: |
+| Index every file         |     6.60 s |
+| of which parsing         |     2.21 s |
+| Heap after indexing      |     197 MB |
+| Parse one file, p99      |    1.13 ms |
+| Check every file         |     8.92 s |
+| Check one file, p99      |    5.60 ms |
+| Hover, p99               |    0.03 ms |
+| Completion, p95          |    1.15 ms |
+| Completion, p99          |    1.97 ms |
+| Completion, slowest      |   16.12 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors, 0 compile errors** across 12,986 modern PHP 8
+  files.
+- **7,386 undefined classes:** 7,332 from uninstalled `vendor/doctrine/dbal`
+  (Shopware ships two `Doctrine\DBAL\Schema` patch files in `src/`), 45 from
+  `Composer\*`, and 9 test-only classes.
+- **Other reports:** 8 unused private members (in PHPStan rule test fixtures),
+  4 unused imports, 2 too-few-arguments (in `.phpstorm.meta.php` placeholder
+  calls), 2 unused variables (in test fixtures), 1 undefined method (in a test
+  fixture), and 2,482 deprecated hints.

@@ -1,6 +1,6 @@
 # Open-source corpus review summary
 
-OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **eight major open-source PHP codebases** totaling **122,788 PHP files (652.3 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
+OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **nine major open-source PHP codebases** totaling **135,774 PHP files (710.0 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
 
 ## Projects reviewed
 
@@ -14,9 +14,10 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
 | **MediaWiki** | `wikimedia/mediawiki` (`5c9ad4e`) | 5,727 | 37.0 MB | 3.21 s | 123 MB | 2.13 ms | 8.13 ms | 0.03 ms | 1.07 ms | 0 / 0 | Complete (PR #32) |
 | **Nextcloud Server** | `nextcloud/server` (`79791b6`) | 6,050 | 28.1 MB | 3.27 s | 115 MB | 1.54 ms | 8.38 ms | 0.04 ms | 1.00 ms | 0 / 0 | Complete (PR #35) |
 | **Moodle** | `moodle/moodle` (`5e5637930`) | 56,354 | 321.5 MB | 26.46 s | 952 MB | 1.63 ms | 4.61 ms | 0.02 ms | 0.83 ms | 0 / 0 | Complete (PR #36) |
-| **Total** | **8 projects** | **122,788** | **652.3 MB** | — | — | **0.8–3.3 ms** | **3.9–10.5 ms** | **0.02–0.05 ms** | **0.7–6.3 ms** | **0 / 0** | **All complete** |
+| **Shopware 6** | `shopware/shopware` (`ec5e0f18`) | 12,986 | 57.7 MB | 6.60 s | 197 MB | 1.13 ms | 5.60 ms | 0.03 ms | 1.97 ms | 0 / 0 | Complete (PR #37) |
+| **Total** | **9 projects** | **135,774** | **710.0 MB** | — | — | **0.8–3.3 ms** | **3.9–10.5 ms** | **0.02–0.05 ms** | **0.7–6.3 ms** | **0 / 0** | **All complete** |
 
-*Note: All runs were performed on shallow clones without `vendor/` installed. Drupal core, MediaWiki, Nextcloud Server, and Moodle were run after the hot-path engine optimizations in PR #23 and PR #25.*
+*Note: All runs were performed on shallow clones without `vendor/` installed. Drupal core, MediaWiki, Nextcloud Server, Moodle, and Shopware 6 were run after the hot-path engine optimizations in PR #23 and PR #25.*
 
 ## Key improvements driven by these runs
 
@@ -38,3 +39,5 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
 - **Moodle (PR #36):**
   - Stress-tested at 56,354 PHP files (321.5 MB) with 0 crashes and 0 syntax errors.
   - Added top-level namespace buckets (`Index.eachRoot`) for qualified completion and switched `@throws` completion to `Index.descendants('Throwable')`, cutting completion p99 on Moodle from **3.89 ms to 0.83 ms** (4.7x faster).
+- **Shopware 6 (PR #37):**
+  - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 12,986 modern PHP 8 files (57.7 MB), with 1.97 ms p99 completion and 0.03 ms p99 hover.
