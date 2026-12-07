@@ -11,8 +11,8 @@ import { mayMention, wordFilter } from './core/words';
 import { archives, PHAR, pharUri } from './phar';
 
 const BATCH = 24;
-/** How long creation must be quiet before new folders are searched, so a copy or an install is searched once, whole. */
-const NEW_FOLDER_SETTLE_MS = 1000;
+/** How long the file system must be quiet before new and deleted folders are dealt with, so a copy or an install is handled once, whole. */
+const FOLDER_SETTLE_MS = 1000;
 const decoder = new TextDecoder();
 const lineStarts = new WeakMap<Doc, number[]>();
 
@@ -77,23 +77,34 @@ export class Workspace implements vscode.Disposable {
         void this.indexArchive(archive, this.maxFileSize(archive)).catch(() => undefined).then(() => this.changed.fire());
       }
     };
-    // On Linux the watcher can miss a file written into a folder made a moment before, so a new folder is
-    // searched for what it holds once creation has settled. A file found both ways is read twice, to no harm.
+    // On Linux the watcher can leave a folder made a moment before unwatched, missing the files written into it
+    // and their deletion. So once the file system has been quiet for a moment, a deleted folder takes what was
+    // indexed under it, and a new folder is searched for what it holds. A file found both ways is read twice,
+    // to no harm.
     const created = new Set<string>();
+    const deleted = new Set<string>();
     let settle: ReturnType<typeof setTimeout> | undefined;
-    const searchNewFolders = async (): Promise<void> => {
+    /** Whether a folder in the set holds the URI. */
+    const within = (folders: Set<string>, uri: string): boolean => {
+      for (let slash = uri.lastIndexOf('/'); slash > 0; slash = uri.lastIndexOf('/', slash - 1)) {
+        if (folders.has(uri.slice(0, slash))) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const settled = async (): Promise<void> => {
+      const gone = new Set(deleted);
+      deleted.clear();
+      for (const key of [...this.index.files.keys()]) {
+        if (within(gone, key) && !this.open.has(key)) {
+          this.forget(key);
+        }
+      }
       const uris = new Set(created);
       created.clear();
       // A folder inside another new one is searched with it.
-      const within = (uri: string): boolean => {
-        for (let slash = uri.lastIndexOf('/'); slash > 0; slash = uri.lastIndexOf('/', slash - 1)) {
-          if (uris.has(uri.slice(0, slash))) {
-            return true;
-          }
-        }
-        return false;
-      };
-      for (const uri of [...uris].filter((text) => !within(text)).map((text) => vscode.Uri.parse(text))) {
+      for (const uri of [...uris].filter((text) => !within(uris, text)).map((text) => vscode.Uri.parse(text))) {
         const stat = await Promise.resolve(vscode.workspace.fs.stat(uri)).catch(() => undefined);
         if (stat && stat.type & vscode.FileType.Directory) {
           const maxSize = this.maxFileSize(uri);
@@ -108,14 +119,24 @@ export class Workspace implements vscode.Disposable {
       }
       this.changed.fire();
     };
-    const anyWatcher = vscode.workspace.createFileSystemWatcher('**', false, true, true);
+    const later = (): void => {
+      clearTimeout(settle);
+      settle = setTimeout(() => void settled().catch((error) => this.log.debug(`Folders not updated: ${String(error)}`)), FOLDER_SETTLE_MS);
+    };
+    const anyWatcher = vscode.workspace.createFileSystemWatcher('**', false, true, false);
     this.disposables.push(
       anyWatcher,
       anyWatcher.onDidCreate((uri) => {
         if (!/\.(php|phar)$/i.test(uri.path) && !this.excluded(uri)) {
           created.add(uri.toString());
-          clearTimeout(settle);
-          settle = setTimeout(() => void searchNewFolders().catch((error) => this.log.debug(`New folders not searched: ${String(error)}`)), NEW_FOLDER_SETTLE_MS);
+          later();
+        }
+      }),
+      anyWatcher.onDidDelete((uri) => {
+        if (!/\.(php|phar)$/i.test(uri.path)) {
+          // Files inside an archive are keyed by the archive's path under the phar: scheme.
+          deleted.add(uri.toString()).add(vscode.Uri.from({ scheme: PHAR, path: uri.path }).toString());
+          later();
         }
       }),
       { dispose: () => clearTimeout(settle) },

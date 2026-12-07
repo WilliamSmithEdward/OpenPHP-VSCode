@@ -1170,10 +1170,12 @@ class Area
         return found.length ? found : undefined;
       }, 'the class is indexed', WATCHER_MS), [':badge-count int = 0'], 'the label is already written');
     } finally {
-      // An editor left open on a deleted file keeps its class in the index, which later tests would see.
+      // An editor left open on a deleted file keeps its class in the index, which later tests would see. The folder
+      // made for the class goes, not the class alone: the watcher may not watch a folder made a moment before,
+      // but its parent tells of its deletion.
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(view);
-      await vscode.workspace.fs.delete(component);
+      await vscode.workspace.fs.delete(fileUri('app'), { recursive: true });
       // The index hears of the deletion from the file watcher, which may take a while; the next test lists components.
       await until(async () => ((await vscode.commands.executeCommand<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', 'Badge'))
         .some((symbol) => symbol.location.uri.path.toLowerCase() === component.path.toLowerCase()) ? undefined : true), 'the deleted component leaves the index', 30000);
@@ -1471,8 +1473,8 @@ scope('');
     } finally {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(page);
-      await vscode.workspace.fs.delete(live);
-      await vscode.workspace.fs.delete(component);
+      await vscode.workspace.fs.delete(fileUri('src/Livewire'), { recursive: true });
+      await vscode.workspace.fs.delete(fileUri('src/View'), { recursive: true });
     }
   });
 
@@ -1501,7 +1503,7 @@ scope('');
     } finally {
       await vscode.workspace.fs.delete(page);
       await vscode.workspace.fs.delete(view);
-      await vscode.workspace.fs.delete(component);
+      await vscode.workspace.fs.delete(fileUri('app'), { recursive: true });
     }
   });
 
