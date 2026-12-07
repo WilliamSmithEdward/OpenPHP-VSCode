@@ -290,8 +290,18 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     return found;
   };
 
-  /** The declarations completion items stand for, so an item's documentation is worked out only when it is shown. */
-  const offered = new WeakMap<vscode.CompletionItem, Sym>();
+  /** What fills in the rest of a completion item, its documentation or a variable's type, worked out only when the item is shown. */
+  const chosen = new WeakMap<vscode.CompletionItem, () => void>();
+
+  /** A hook, route, gate or binding as its hover and its completion describe it: what it is, and where it is declared and used. */
+  const keyText = (kind: KeyKind, name: string): vscode.MarkdownString => {
+    const uses = index.keys(kind, name);
+    const defined = uses.filter(({ use }) => use.declares);
+    const detail = keyDetail(defined);
+    return new vscode.MarkdownString()
+      .appendMarkdown(`${keyTitle(kind)} \`${name}\`${detail ? ` \`${detail}\`` : ''}\n\n`)
+      .appendMarkdown(keyCounts(kind, defined.length, uses.length - defined.length));
+  };
 
   /** A function or method as the call hierarchy shows it. The editor hands the item back, and the map says what it stands for. */
   const callables = new WeakMap<vscode.CallHierarchyItem, Sym>();
@@ -315,8 +325,21 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const completionItem = (document: vscode.TextDocument, position: vscode.Position, completion: Completion): vscode.CompletionItem => {
     const item = new vscode.CompletionItem(completion.label, KINDS[completion.kind][1]);
     item.detail = completion.detail;
-    if (completion.sym) {
-      offered.set(item, completion.sym);
+    const { sym, detailOf } = completion;
+    if (sym) {
+      chosen.set(item, () => {
+        const docs = documentation(service.docsOf(sym));
+        // PHP's own names are explained in its manual, as their hovers say.
+        const page = workspace.isStub(sym.uri) ? manualPage(sym) : undefined;
+        if (page) {
+          docs.appendMarkdown(`${docs.value ? '\n\n' : ''}[${vscode.l10n.t('PHP manual')}](${page})`);
+        }
+        item.documentation = docs.value ? docs : undefined;
+      });
+    } else if (detailOf) {
+      chosen.set(item, () => {
+        item.detail = detailOf();
+      });
     }
     item.range = document.getWordRangeAtPosition(position, /\$?[\w\\]+/);
     item.tags = completion.deprecated ? [vscode.CompletionItemTag.Deprecated] : undefined;
@@ -641,6 +664,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             item.detail = key.kind === 'hook' ? vscode.l10n.t('hook')
               : keyDetail(index.keys(key.kind, name).filter(({ use }) => use.declares))
                 ?? (key.kind === 'route' ? vscode.l10n.t('route') : key.kind === 'gate' ? vscode.l10n.t('gate') : vscode.l10n.t('binding'));
+            chosen.set(item, () => {
+              item.documentation = keyText(key.kind, name);
+            });
             return item;
           });
         }
@@ -650,11 +676,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       },
       // The documentation of the item chosen in the list, worked out for that one item.
       resolveCompletionItem(item) {
-        const sym = offered.get(item);
-        if (sym) {
-          const docs = documentation(service.docsOf(sym));
-          item.documentation = docs.value ? docs : undefined;
-        }
+        chosen.get(item)?.();
         return item;
       },
     }, '>', ':', '$', '\\', '\'', '"'),
@@ -725,13 +747,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           return undefined;
         }
         if (key) {
-          const uses = index.keys(key.kind, key.name);
-          const defined = uses.filter(({ use }) => use.declares);
-          const detail = keyDetail(defined);
-          return new vscode.Hover(new vscode.MarkdownString()
-            .appendMarkdown(`${keyTitle(key.kind)} \`${key.name}\`${detail ? ` \`${detail}\`` : ''}\n\n`)
-            .appendMarkdown(keyCounts(key.kind, defined.length, uses.length - defined.length)),
-          rangeOf(doc, key));
+          return new vscode.Hover(keyText(key.kind, key.name), rangeOf(doc, key));
         }
         const hover = service.hover(doc, offset);
         if (!hover) {

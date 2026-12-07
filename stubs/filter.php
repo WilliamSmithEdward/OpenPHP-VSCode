@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -187,6 +188,9 @@ namespace
      * If sanitizing a string results in an empty string, convert the value to null
      */
     const FILTER_FLAG_EMPTY_STRING_NULL = 256;
+    /**
+     * Allows a decimal point in the number. For FILTER_SANITIZE_NUMBER_FLOAT.
+     */
     const FILTER_FLAG_ALLOW_FRACTION = 4096;
     /**
      * Accept commas (,) character, which usually represents the thousand separator.

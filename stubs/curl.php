@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -409,6 +410,9 @@ namespace
      * Value for CURLOPT_FOLLOWLOCATION that enables following redirects but uses a custom request method set with CURLOPT_CUSTOMREQUEST for the first request only; subsequent requests follow the method dictated by the redirect response code. Available as of PHP 8.5.0 and cURL 8.13.0.
      */
     const CURLFOLLOW_FIRSTONLY = 3;
+    /**
+     * Informational text, as the kind of data a CURLOPT_DEBUGFUNCTION callback is given.
+     */
     const CURLINFO_TEXT = 0;
     /**
      * Header (or header-like) data received from the peer.
@@ -434,6 +438,9 @@ namespace
      * Aborted by callback. A callback returned "abort" to libcurl.
      */
     const CURLE_ABORTED_BY_CALLBACK = 42;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_BAD_CALLING_ORDER = 44;
     /**
      * Unrecognized transfer encoding.
@@ -447,6 +454,9 @@ namespace
      * A function was called with a bad parameter.
      */
     const CURLE_BAD_FUNCTION_ARGUMENT = 43;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_BAD_PASSWORD_ENTERED = 46;
     /**
      * Failed to connect to host or proxy.
@@ -468,31 +478,61 @@ namespace
      * A file given with FILE:// could not be opened. Most likely because the file path does not identify an existing file or due to the lack of appropriate file permissions.
      */
     const CURLE_FILE_COULDNT_READ_FILE = 37;
+    /**
+     * Access to the remote resource was denied. The older name of CURLE_REMOTE_ACCESS_DENIED.
+     */
     const CURLE_FTP_ACCESS_DENIED = 9;
+    /**
+     * The download could not be resumed. The older name of CURLE_BAD_DOWNLOAD_RESUME.
+     */
     const CURLE_FTP_BAD_DOWNLOAD_RESUME = 36;
     /**
      * An internal failure to lookup the host used for the new connection.
      */
     const CURLE_FTP_CANT_GET_HOST = 15;
+    /**
+     * An older FTP error that libcurl no longer returns. Its number now means a problem in the HTTP/2 framing layer.
+     */
     const CURLE_FTP_CANT_RECONNECT = 16;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_FTP_COULDNT_GET_SIZE = 32;
     /**
      * This was either a unexpected reply to a 'RETR' command or a zero byte transfer complete.
      */
     const CURLE_FTP_COULDNT_RETR_FILE = 19;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_FTP_COULDNT_SET_ASCII = 29;
+    /**
+     * The transfer type could not be set. The older name of CURLE_FTP_COULDNT_SET_TYPE.
+     */
     const CURLE_FTP_COULDNT_SET_BINARY = 17;
+    /**
+     * The upload could not be started or was refused. The older name of CURLE_UPLOAD_FAILED.
+     */
     const CURLE_FTP_COULDNT_STOR_FILE = 25;
     /**
      * The FTP REST command returned error. This should never happen if the server is sane.
      */
     const CURLE_FTP_COULDNT_USE_REST = 31;
+    /**
+     * Only part of the file was transferred. The older name of CURLE_PARTIAL_FILE.
+     */
     const CURLE_FTP_PARTIAL_FILE = 18;
     /**
      * The FTP PORT command returned error. This mostly happens when a good enough address has not been specified for libcurl to use. See CURLOPT_FTPPORT.
      */
     const CURLE_FTP_PORT_FAILED = 30;
+    /**
+     * A command sent with CURLOPT_QUOTE got an error in reply. The older name of CURLE_QUOTE_ERROR.
+     */
     const CURLE_FTP_QUOTE_ERROR = 21;
+    /**
+     * An older FTP error that libcurl no longer returns. Its number now means the server did not connect back for an active FTP transfer.
+     */
     const CURLE_FTP_USER_PASSWORD_INCORRECT = 10;
     /**
      * FTP servers return a 227-line as a response to a PASV command. If libcurl fails to parse that line, this return code is passed back.
@@ -510,7 +550,13 @@ namespace
      * The server sent data libcurl could not parse. This error code is known as CURLE_WEIRD_SERVER_REPLY as of cURL 7.51.0.
      */
     const CURLE_FTP_WEIRD_SERVER_REPLY = 8;
+    /**
+     * An older FTP error that libcurl no longer returns. Its number now means a timeout while waiting for the server to connect back.
+     */
     const CURLE_FTP_WEIRD_USER_REPLY = 12;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_FTP_WRITE_ERROR = 20;
     /**
      * Function not found. A required zlib function was not found.
@@ -520,12 +566,21 @@ namespace
      * Nothing was returned from the server, and under the circumstances, getting nothing is considered an error.
      */
     const CURLE_GOT_NOTHING = 52;
+    /**
+     * The server returned an HTTP status of 400 or above while CURLOPT_FAILONERROR was set. The older name of CURLE_HTTP_RETURNED_ERROR.
+     */
     const CURLE_HTTP_NOT_FOUND = 22;
+    /**
+     * The outgoing interface or address could not be used. The older name of CURLE_INTERFACE_FAILED.
+     */
     const CURLE_HTTP_PORT_FAILED = 45;
     /**
      * This is an odd error that mainly occurs due to internal confusion.
      */
     const CURLE_HTTP_POST_ERROR = 34;
+    /**
+     * The server does not support or accept range requests. The older name of CURLE_RANGE_ERROR.
+     */
     const CURLE_HTTP_RANGE_ERROR = 33;
     /**
      * This is returned if CURLOPT_FAILONERROR is set true and the HTTP server returns an error code that is greater than or equal to 400.
@@ -539,8 +594,17 @@ namespace
      * LDAP search failed.
      */
     const CURLE_LDAP_SEARCH_FAILED = 39;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_LIBRARY_NOT_FOUND = 40;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_MALFORMAT_USER = 24;
+    /**
+     * An error number libcurl no longer uses.
+     */
     const CURLE_OBSOLETE = 50;
     /**
      * All fine. Proceed as usual.
@@ -550,6 +614,9 @@ namespace
      * Operation timeout. The specified time-out period was reached according to the conditions.
      */
     const CURLE_OPERATION_TIMEDOUT = 28;
+    /**
+     * The operation timed out. The older name of CURLE_OPERATION_TIMEDOUT.
+     */
     const CURLE_OPERATION_TIMEOUTED = 28;
     /**
      * A memory allocation request failed.
@@ -571,7 +638,13 @@ namespace
      * Failed sending network data.
      */
     const CURLE_SEND_ERROR = 55;
+    /**
+     * Obsolete: libcurl no longer returns this error.
+     */
     const CURLE_SHARE_IN_USE = 57;
+    /**
+     * The certificate of the peer could not be verified against the known CA certificates.
+     */
     const CURLE_SSL_CACERT = 60;
     /**
      * Problem with the local client certificate.
@@ -593,16 +666,25 @@ namespace
      * Failed setting the selected SSL crypto engine as default.
      */
     const CURLE_SSL_ENGINE_SETFAILED = 54;
+    /**
+     * The certificate of the peer did not pass verification.
+     */
     const CURLE_SSL_PEER_CERTIFICATE = 60;
     /**
      * Failed to match the pinned key specified with CURLOPT_PINNEDPUBLICKEY.
      */
     const CURLE_SSL_PINNEDPUBKEYNOTMATCH = 90;
+    /**
+     * An option string was badly formed.
+     */
     const CURLE_TELNET_OPTION_SYNTAX = 49;
     /**
      * Too many redirects. When following redirects, libcurl hit the maximum amount. The limit can be set with CURLOPT_MAXREDIRS.
      */
     const CURLE_TOO_MANY_REDIRECTS = 47;
+    /**
+     * An option passed to libcurl was not recognised. The older name of CURLE_UNKNOWN_OPTION.
+     */
     const CURLE_UNKNOWN_TELNET_OPTION = 48;
     /**
      * The URL passed to libcurl used a protocol that libcurl does not support. The issue might be a compile-time option that was not used, a misspelled protocol string or just a protocol libcurl has no code for.
@@ -612,6 +694,9 @@ namespace
      * The URL was not properly formatted.
      */
     const CURLE_URL_MALFORMAT = 3;
+    /**
+     * An older error that libcurl no longer returns. Its number now means a feature libcurl was built without.
+     */
     const CURLE_URL_MALFORMAT_USER = 4;
     /**
      * An error occurred when writing received data to a local file, or an error was returned to libcurl from a write callback.
@@ -729,7 +814,13 @@ namespace
      * Bitmask indicating the proxy authentication method(s) actually used in the previous request. Available as of PHP 8.5.0 and cURL 8.12.0.
      */
     const CURLINFO_PROXYAUTH_USED = 2097222;
+    /**
+     * The message curl_multi_info_read() gives for a transfer that has finished.
+     */
     const CURLMSG_DONE = 1;
+    /**
+     * The version of the information curl_version() returns, as libcurl numbers it.
+     */
     const CURLVERSION_NOW = 11;
     /**
      * An easy handle was not good/valid. It could mean that it is not an easy handle at all, or possibly that the handle already is in use by this or another multi handle. Available as of cURL 7.9.6.
@@ -783,8 +874,17 @@ namespace
      * Specifies a type of data that will be no longer shared. Available as of cURL 7.10.3.
      */
     const CURLSHOPT_UNSHARE = 2;
+    /**
+     * Uses HTTP/1.0. For CURLOPT_HTTP_VERSION.
+     */
     const CURL_HTTP_VERSION_1_0 = 1;
+    /**
+     * Uses HTTP/1.1. For CURLOPT_HTTP_VERSION.
+     */
     const CURL_HTTP_VERSION_1_1 = 2;
+    /**
+     * Lets libcurl choose the HTTP version. For CURLOPT_HTTP_VERSION.
+     */
     const CURL_HTTP_VERSION_NONE = 0;
     /**
      * Shares/unshares cookie data. Available as of cURL 7.10.3.
@@ -798,16 +898,49 @@ namespace
      * Shares/unshares SSL session IDs, reducing the time spent on the SSL handshake when reconnecting to the same server. Note that SSL session IDs are reused within the same handle by default. Available as of cURL 7.10.3.
      */
     const CURL_LOCK_DATA_SSL_SESSION = 4;
+    /**
+     * Ignores the .netrc file and uses only what the URL gives. For CURLOPT_NETRC.
+     */
     const CURL_NETRC_IGNORED = 0;
+    /**
+     * Uses the .netrc file unless the URL gives a user name and password. For CURLOPT_NETRC.
+     */
     const CURL_NETRC_OPTIONAL = 1;
+    /**
+     * Uses the .netrc file and ignores a user name and password in the URL. For CURLOPT_NETRC.
+     */
     const CURL_NETRC_REQUIRED = 2;
+    /**
+     * Lets libcurl choose the TLS version. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_DEFAULT = 0;
+    /**
+     * SSL 2, which is insecure and which libcurl no longer supports. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_SSLv2 = 2;
+    /**
+     * SSL 3, which is insecure and which libcurl no longer supports. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_SSLv3 = 3;
+    /**
+     * TLS 1.0 or later. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_TLSv1 = 1;
+    /**
+     * Fetches the document only if it was modified after the time in CURLOPT_TIMEVALUE. For CURLOPT_TIMECONDITION.
+     */
     const CURL_TIMECOND_IFMODSINCE = 1;
+    /**
+     * Fetches the document only if it was not modified after the time in CURLOPT_TIMEVALUE. For CURLOPT_TIMECONDITION.
+     */
     const CURL_TIMECOND_IFUNMODSINCE = 2;
+    /**
+     * A condition on the last modification time of the document, of little use: prefer CURL_TIMECOND_IFMODSINCE. For CURLOPT_TIMECONDITION.
+     */
     const CURL_TIMECOND_LASTMOD = 3;
+    /**
+     * No time condition. For CURLOPT_TIMECONDITION.
+     */
     const CURL_TIMECOND_NONE = 0;
     /**
      * Asynchronous DNS resolves. Available as of PHP 7.3.0 and cURL 7.10.7
@@ -865,15 +998,33 @@ namespace
      * A bitmask of HTTP authentication method(s) to use. The options are:
      */
     const CURLOPT_HTTPAUTH = 107;
+    /**
+     * Any authentication method the server offers: libcurl picks the most secure. For CURLOPT_HTTPAUTH and CURLOPT_PROXYAUTH.
+     */
     const CURLAUTH_ANY = -17;
+    /**
+     * Any authentication method the server offers but Basic. For CURLOPT_HTTPAUTH and CURLOPT_PROXYAUTH.
+     */
     const CURLAUTH_ANYSAFE = -18;
+    /**
+     * HTTP Basic authentication, which sends the password unencrypted. For CURLOPT_HTTPAUTH and CURLOPT_PROXYAUTH.
+     */
     const CURLAUTH_BASIC = 1;
+    /**
+     * HTTP Digest authentication. For CURLOPT_HTTPAUTH and CURLOPT_PROXYAUTH.
+     */
     const CURLAUTH_DIGEST = 2;
+    /**
+     * HTTP Negotiate (SPNEGO) authentication. The older name of CURLAUTH_NEGOTIATE.
+     */
     const CURLAUTH_GSSNEGOTIATE = 4;
     /**
      * Available as of cURL 7.10.6.
      */
     const CURLAUTH_NONE = 0;
+    /**
+     * HTTP NTLM authentication. For CURLOPT_HTTPAUTH and CURLOPT_PROXYAUTH.
+     */
     const CURLAUTH_NTLM = 8;
     /**
      * The CONNECT response code
@@ -891,6 +1042,9 @@ namespace
      * Maximum file size exceeded.
      */
     const CURLE_FILESIZE_EXCEEDED = 63;
+    /**
+     * The LDAP URL was not valid.
+     */
     const CURLE_LDAP_INVALID_URL = 62;
     /**
      * Bitmask indicating the authentication method(s) available according to the previous response
@@ -932,10 +1086,25 @@ namespace
      * Use addresses of all IP versions allowed by the system. Available as of cURL 7.10.8.
      */
     const CURL_IPRESOLVE_WHATEVER = 0;
+    /**
+     * The server refused the SSL or TLS that the transfer required. The older name of CURLE_USE_SSL_FAILED.
+     */
     const CURLE_FTP_SSL_FAILED = 64;
+    /**
+     * Requires SSL or TLS for all communication, and fails without it. For CURLOPT_USE_SSL.
+     */
     const CURLFTPSSL_ALL = 3;
+    /**
+     * Requires SSL or TLS for the control connection, and fails without it. For CURLOPT_USE_SSL.
+     */
     const CURLFTPSSL_CONTROL = 2;
+    /**
+     * Does not use SSL or TLS. For CURLOPT_USE_SSL.
+     */
     const CURLFTPSSL_NONE = 0;
+    /**
+     * Uses SSL or TLS if the server offers it, and goes on without it otherwise. For CURLOPT_USE_SSL.
+     */
     const CURLFTPSSL_TRY = 1;
     /**
      * Available as of cURL 7.11.0 and deprecated as of cURL 7.16.4.
@@ -953,8 +1122,17 @@ namespace
      * true to disable TCP's Nagle algorithm, which tries to minimize the number of small packets on the network. Defaults to true. Available as of cURL 7.11.2.
      */
     const CURLOPT_TCP_NODELAY = 121;
+    /**
+     * Lets libcurl decide how to ask the FTP server for a secure connection. For CURLOPT_FTPSSLAUTH.
+     */
     const CURLFTPAUTH_DEFAULT = 0;
+    /**
+     * Tries AUTH SSL first, then AUTH TLS. For CURLOPT_FTPSSLAUTH.
+     */
     const CURLFTPAUTH_SSL = 1;
+    /**
+     * Tries AUTH TLS first, then AUTH SSL. For CURLOPT_FTPSSLAUTH.
+     */
     const CURLFTPAUTH_TLS = 2;
     /**
      * Set the FTP over SSL authentication method (if activated) to any of the CURLFTPAUTH_* constants. Defaults to CURLFTPAUTH_DEFAULT. Available as of cURL 7.12.2.
@@ -1220,12 +1398,33 @@ namespace
      * Set to a string with the password required to use the CURLOPT_SSLKEY or CURLOPT_SSH_PRIVATE_KEYFILE private key. Setting this option to null disables using a password for these options. Available as of cURL 7.17.0.
      */
     const CURLOPT_KEYPASSWD = 10026;
+    /**
+     * Any SSH authentication method. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_ANY = -1;
+    /**
+     * The default: any SSH authentication method. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_DEFAULT = -1;
+    /**
+     * SSH host-based authentication. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_HOST = 4;
+    /**
+     * SSH keyboard-interactive authentication. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_KEYBOARD = 8;
+    /**
+     * No SSH authentication method. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_NONE = 0;
+    /**
+     * SSH password authentication. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_PASSWORD = 2;
+    /**
+     * SSH public key authentication. For CURLOPT_SSH_AUTH_TYPES.
+     */
     const CURLSSH_AUTH_PUBLICKEY = 1;
     /**
      * TLS certificate chain
@@ -1723,8 +1922,17 @@ namespace
      * Can be used to set protocol specific login options, such as the preferred authentication mechanism via AUTH=NTLM or AUTH=*, and should be used in conjunction with the CURLOPT_USERNAME option. Available as of PHP 7.0.7 and cURL 7.34.0.
      */
     const CURLOPT_LOGIN_OPTIONS = 10224;
+    /**
+     * TLS 1.0 or later. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_TLSv1_0 = 4;
+    /**
+     * TLS 1.1 or later. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_TLSv1_1 = 5;
+    /**
+     * TLS 1.2 or later. For CURLOPT_SSLVERSION.
+     */
     const CURL_SSLVERSION_TLSv1_2 = 6;
     /**
      * The timeout for Expect: 100-continue responses in milliseconds. Defaults to 1000 milliseconds. This option accepts any value that can be cast to a valid int. Available as of PHP 7.0.7 and cURL 7.36.0.
@@ -2833,6 +3041,9 @@ namespace
      */
     final class CurlSharePersistentHandle
     {
+        /**
+         * The CURL_LOCK_DATA_* caches shared between requests using this handle.
+         */
         public readonly array $options;
     }
     /**
@@ -2840,8 +3051,17 @@ namespace
      */
     class CURLFile
     {
+        /**
+         * Name of the file to be uploaded.
+         */
         public string $name;
+        /**
+         * MIME type of the file (default is application/octet-stream).
+         */
         public string $mime;
+        /**
+         * The name of the file in the upload data (defaults to the name property).
+         */
         public string $postname;
         /**
          * Create a CURLFile object
@@ -2887,8 +3107,17 @@ namespace
      */
     class CURLStringFile
     {
+        /**
+         * The contents to be uploaded.
+         */
         public string $data;
+        /**
+         * The name of the file to be used in the upload data.
+         */
         public string $postname;
+        /**
+         * MIME type of the file (default is application/octet-stream).
+         */
         public string $mime;
         /**
          * Create a CURLStringFile object

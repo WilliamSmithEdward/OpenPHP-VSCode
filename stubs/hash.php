@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -11,67 +12,191 @@ namespace
      * Optional flag for hash_init(). Indicates that the HMAC digest-keying algorithm should be applied to the current hashing context.
      */
     const HASH_HMAC = 1;
-    /** @deprecated */
+    /**
+     * The CRC32 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_CRC32 = 0;
-    /** @deprecated */
+    /**
+     * The MD5 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_MD5 = 1;
-    /** @deprecated */
+    /**
+     * The SHA-1 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_SHA1 = 2;
-    /** @deprecated */
+    /**
+     * The HAVAL algorithm with a 256-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_HAVAL256 = 3;
-    /** @deprecated */
+    /**
+     * The RIPEMD-160 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_RIPEMD160 = 5;
-    /** @deprecated */
+    /**
+     * The Tiger algorithm with a 192-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_TIGER = 7;
-    /** @deprecated */
+    /**
+     * The GOST algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_GOST = 8;
-    /** @deprecated */
+    /**
+     * The CRC32B algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_CRC32B = 9;
-    /** @deprecated */
+    /**
+     * The HAVAL algorithm with a 224-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_HAVAL224 = 10;
-    /** @deprecated */
+    /**
+     * The HAVAL algorithm with a 192-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_HAVAL192 = 11;
-    /** @deprecated */
+    /**
+     * The HAVAL algorithm with a 160-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_HAVAL160 = 12;
-    /** @deprecated */
+    /**
+     * The HAVAL algorithm with a 128-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_HAVAL128 = 13;
-    /** @deprecated */
+    /**
+     * The Tiger algorithm with a 128-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_TIGER128 = 14;
-    /** @deprecated */
+    /**
+     * The Tiger algorithm with a 160-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_TIGER160 = 15;
-    /** @deprecated */
+    /**
+     * The MD4 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_MD4 = 16;
-    /** @deprecated */
+    /**
+     * The SHA-256 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_SHA256 = 17;
-    /** @deprecated */
+    /**
+     * The Adler-32 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_ADLER32 = 18;
-    /** @deprecated */
+    /**
+     * The SHA-224 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_SHA224 = 19;
-    /** @deprecated */
+    /**
+     * The SHA-512 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_SHA512 = 20;
-    /** @deprecated */
+    /**
+     * The SHA-384 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_SHA384 = 21;
-    /** @deprecated */
+    /**
+     * The Whirlpool algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_WHIRLPOOL = 22;
-    /** @deprecated */
+    /**
+     * The RIPEMD-128 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_RIPEMD128 = 23;
-    /** @deprecated */
+    /**
+     * The RIPEMD-256 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_RIPEMD256 = 24;
-    /** @deprecated */
+    /**
+     * The RIPEMD-320 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_RIPEMD320 = 25;
-    /** @deprecated */
+    /**
+     * The Snefru algorithm with a 256-bit result, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_SNEFRU256 = 27;
-    /** @deprecated */
+    /**
+     * The MD2 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_MD2 = 28;
-    /** @deprecated */
+    /**
+     * The 32-bit FNV-1 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_FNV132 = 29;
-    /** @deprecated */
+    /**
+     * The 32-bit FNV-1a algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_FNV1A32 = 30;
-    /** @deprecated */
+    /**
+     * The 64-bit FNV-1 algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_FNV164 = 31;
-    /** @deprecated */
+    /**
+     * The 64-bit FNV-1a algorithm, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_FNV1A64 = 32;
-    /** @deprecated */
+    /**
+     * The one-at-a-time algorithm of Bob Jenkins, for the deprecated mhash functions.
+     *
+     * @deprecated
+     */
     const MHASH_JOAAT = 33;
     /**
      * Available as of PHP 7.4.0.
@@ -300,6 +425,9 @@ namespace
      * @deprecated
      */
     function mhash(int $algo, string $data, ?string $key = null): string|false {}
+    /**
+     * The state of a hash that is computed in steps, as hash_init() returns it.
+     */
     final class HashContext
     {
         /**

@@ -4,6 +4,7 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
@@ -1047,10 +1048,23 @@ namespace
          * @return array Returns the array of timezone identifiers. Only non-outdated items are returned. To get all, including outdated timezone identifiers, use the DateTimeZone::ALL_WITH_BC as value for $timezoneGroup.
          */
         public static function listIdentifiers(int $timezoneGroup = \DateTimeZone::ALL, ?string $countryCode = null): array {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
-        /** @deprecated */
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __wakeup(). If present, this function can reconstruct any resources that the object may have.
+         *
+         * @deprecated
+         */
         public function __wakeup(): void {}
+        /**
+         * This static method is called for classes exported by var_export().
+         */
         public static function __set_state(array $array): \DateTimeZone {}
     }
     /**
@@ -1058,6 +1072,50 @@ namespace
      */
     class DateInterval
     {
+        /**
+         * Number of years.
+         */
+        public int $y;
+        /**
+         * Number of months.
+         */
+        public int $m;
+        /**
+         * Number of days.
+         */
+        public int $d;
+        /**
+         * Number of hours.
+         */
+        public int $h;
+        /**
+         * Number of minutes.
+         */
+        public int $i;
+        /**
+         * Number of seconds.
+         */
+        public int $s;
+        /**
+         * Number of microseconds, as a fraction of a second.
+         */
+        public float $f;
+        /**
+         * Is 1 if the interval represents a negative time period and 0 otherwise. See DateInterval::format().
+         */
+        public int $invert;
+        /**
+         * If the DateInterval object was created by DateTimeImmutable::diff() or DateTime::diff(), then this is the total number of full days between the start and end dates. Otherwise, days will be false.
+         */
+        public mixed $days;
+        /**
+         * If the DateInterval object was created by DateInterval::createFromDateString(), then this property's value will be true, and the date_string property will be populated. Otherwise, the value will be false, and the y to f, invert, and days properties will be populated.
+         */
+        public bool $from_string;
+        /**
+         * The string used as argument to DateInterval::createFromDateString().
+         */
+        public string $date_string;
         /**
          * Creates a new DateInterval object
          *
@@ -1077,10 +1135,23 @@ namespace
          * @return string Returns the formatted interval.
          */
         public function format(string $format): string {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
-        /** @deprecated */
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __wakeup(). If present, this function can reconstruct any resources that the object may have.
+         *
+         * @deprecated
+         */
         public function __wakeup(): void {}
+        /**
+         * This static method is called for classes exported by var_export().
+         */
         public static function __set_state(array $array): \DateInterval {}
     }
     /**
@@ -1096,12 +1167,33 @@ namespace
          * Include end date, used in DatePeriod::__construct().
          */
         public const int INCLUDE_END_DATE = 2;
+        /**
+         * The start date of the period.
+         */
         public ?\DateTimeInterface $start;
+        /**
+         * During iteration this will contain the current date within the period.
+         */
         public ?\DateTimeInterface $current;
+        /**
+         * The end date of the period.
+         */
         public ?\DateTimeInterface $end;
+        /**
+         * An ISO 8601 repeating interval specification.
+         */
         public ?\DateInterval $interval;
+        /**
+         * The minimum amount of instances as returned by the iterator.
+         */
         public int $recurrences;
+        /**
+         * Whether to include the start date in the set of recurring dates or not.
+         */
         public bool $include_start_date;
+        /**
+         * Whether to include the end date in the set of recurring dates or not.
+         */
         public bool $include_end_date;
         /**
          * Creates a new DatePeriod object from an ISO8601 string
@@ -1144,11 +1236,27 @@ namespace
          * @return ?int The number of recurrences as set by explicitly passing the $recurrences to the constructor of the DatePeriod class, or null otherwise.
          */
         public function getRecurrences(): ?int {}
+        /**
+         * serialize() checks if the class has a function with the magic name __serialize(). If so, that function is executed prior to any serialization. It must construct and return an associative array of key/value pairs that represent the serialized form of the object. If no array is returned a TypeError will be thrown.
+         */
         public function __serialize(): array {}
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __unserialize(). If present, this function will be passed the restored array that was returned from __serialize(). It may then restore the properties of the object from that array as appropriate.
+         */
         public function __unserialize(array $data): void {}
-        /** @deprecated */
+        /**
+         * Conversely, unserialize() checks for the presence of a function with the magic name __wakeup(). If present, this function can reconstruct any resources that the object may have.
+         *
+         * @deprecated
+         */
         public function __wakeup(): void {}
+        /**
+         * This static method is called for classes exported by var_export().
+         */
         public static function __set_state(array $array): \DatePeriod {}
+        /**
+         * Returns an iterator over the dates of the period.
+         */
         public function getIterator(): \Iterator {}
     }
     /**

@@ -152,7 +152,7 @@ class Area
      */
     public function measure(float $scale): float { return $scale; }
 
-    public function use(): void { $this->measure(2); $this->me }
+    public function use(): void { $area = new Area(); $ar; strle; $this->measure(2); $this->me }
 }
 `));
     try {
@@ -172,6 +172,12 @@ class Area
       const item = list.items.find((candidate) => candidate.label === 'measure');
       assert.match((item?.documentation as vscode.MarkdownString | undefined)?.value ?? '', /Returns: {2}\nThe area\./, 'the chosen item shows the documentation');
       assert.equal(item?.detail, 'float Area::measure(float $scale)', 'the item\'s detail is the Quick Info line');
+      // A variable's detail is its hover's line, and one of PHP's own names links to its page in the manual.
+      const complete = async (text: string, label: string): Promise<vscode.CompletionItem | undefined> => (await vscode.commands.executeCommand<vscode.CompletionList>(
+        'vscode.executeCompletionItemProvider', document.uri, at(document, text, text.length - 1), undefined, 300)).items.find((candidate) => candidate.label === label);
+      assert.equal((await complete('$ar;', '$area'))?.detail, '(local variable) Area $area');
+      assert.match(((await complete('strle;', 'strlen'))?.documentation as vscode.MarkdownString | undefined)?.value ?? '',
+        /Get string length[^]*\[PHP manual\]\(https:\/\/www\.php\.net\/manual-lookup\.php\?pattern=strlen&scope=quickref\)/);
       // Where an argument starts, the parameter can be passed by name.
       const named = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, at(document, 'measure(2', 'measure('.length));
       assert.equal(named.items.find((candidate) => candidate.label === 'scale:')?.insertText, 'scale: ', 'the parameter is offered by name');
@@ -223,6 +229,10 @@ class Area
     const items = (await complete(document, empty)).items.filter((item) => item.kind === vscode.CompletionItemKind.Event);
     assert.deepEqual(items.map(labelOf).sort(), ['openphp/title', 'openphp_loaded']);
     assert.ok((items[0].range as vscode.Range).isEmpty, 'an empty name is replaced from the caret');
+    // The hook chosen in the list is described as its hover describes it.
+    const described = (await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, empty, undefined, 50))
+      .items.find((item) => labelOf(item) === 'openphp/title');
+    assert.match((described?.documentation as vscode.MarkdownString | undefined)?.value ?? '', /Hook `openphp\/title`\n\nFired in 1 place; listened to in 1 place\./);
   });
 
   test('follows a Symfony route from where it is used to its #[Route], under the class\'s name prefix', async () => {

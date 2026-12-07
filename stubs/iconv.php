@@ -4,12 +4,25 @@
 // Do not edit: run `npm run generate:stubs`. The bodies are empty; this file is never run.
 // The doc comments are from the PHP Manual, (c) the PHP Documentation Group, used under the Creative Commons
 // Attribution 3.0 License (https://creativecommons.org/licenses/by/3.0/), each cut to its first paragraph.
+// Where the manual describes a name nowhere, the words are OpenPHP's own, from scripts/descriptions.php.
 
 namespace
 {
+    /**
+     * The implementation name
+     */
     const ICONV_IMPL = 'glibc';
+    /**
+     * The implementation version
+     */
     const ICONV_VERSION = '2.41';
+    /**
+     * A bitmask used for iconv_mime_decode()
+     */
     const ICONV_MIME_DECODE_STRICT = 1;
+    /**
+     * A bitmask used for iconv_mime_decode()
+     */
     const ICONV_MIME_DECODE_CONTINUE_ON_ERROR = 2;
     /**
      * Returns the character count of string

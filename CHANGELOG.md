@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- More of PHP's own constants show the manual's description in hover and in
+  completion: those of the core, such as `PHP_EOL` and `PHP_INT_MAX`, and
+  those the manual lists in a table, such as the `PREG_` flags and PDO's
+  fetch modes.
+- The properties and enum cases of PHP's own classes show the manual's
+  description too, such as `$node->nodeName` and `RoundingMode::HalfEven`.
+- More of PHP's own methods are described: those of `PharData`, which the
+  manual describes on `Phar`, an enum's `cases()`, `from()` and `tryFrom()`,
+  and many of the newer `Dom\` classes, which take the summary of the older
+  class the manual names as their equivalent. A magic method of one of
+  PHP's classes, such as `__serialize()` or `__debugInfo()`, says what the
+  manual says of that method. A `T_` token constant shows the syntax it
+  stands for, and a constant the manual describes only among the values a
+  parameter takes shows those words.
+- Every function, class, method, property, constant and enum case of PHP
+  now has a description. Where the manual has none, as for the `SODIUM_`
+  lengths, the older `CURLE_` names, `SEEK_SET`, `LOCK_EX` and `ENT_QUOTES`,
+  the words are OpenPHP's own, written by hand in `scripts/descriptions.php`.
+- `$interval->` on a `DateInterval` offers `y`, `m`, `d`, `days` and its
+  other properties, which PHP keeps from reflection and the manual declares.
+- A variable in the completion list shows what its hover shows, such as
+  `(local variable) User $user`, and the description of one of PHP's own
+  names in the list links to its page in the manual. A WordPress hook, a
+  Symfony route, a gate or a binding in the list is described as its hover
+  describes it: what it is, and in how many places it is declared and used.
 - A project opened before its dependencies are installed is no longer full
   of "Undefined class": a namespace counts as known by its vendor and
   package, so `Symfony\Component\Console` in the project says nothing about
