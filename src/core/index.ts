@@ -6,6 +6,8 @@ import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbol
 
 const NONE: Sym[] = [];
 const NONE_GIVEN: ExtensionAttribute[] = [];
+/** Two-segment vendor prefixes whose Composer packages live at the third segment (e.g. `Symfony\Component\HttpFoundation`). */
+const THREE_PART_ROOTS = new Set(['symfony\\component', 'symfony\\bridge', 'symfony\\bundle', 'symfony\\contracts', 'google\\cloud']);
 const memberKey =(sym: Sym): string => (sym.kind === 'method' ? `m:${sym.name.toLowerCase()}` : sym.kind === 'property' ? `p:${sym.name}` : `c:${sym.name}`);
 
 /** What a class inherits from: its direct parents, and what is true of everything above it. */
@@ -357,10 +359,12 @@ export class Index {
 
   /**
    * Whether the index holds a class or function of the project's under the vendor and package that start `fqn`:
-   * its first two names, as Composer's packages are named, or its first when it has only two. A missing name there
-   * is really missing; a name under a prefix the index has never seen belongs to code that is simply not indexed,
-   * as a project's dependencies are before they are installed. `builtin` says which files are PHP's own: a
-   * namespace only they declare, `Pdo` or `Dom`, also holds the classes of extensions that have no stubs here.
+   * its first two names, as Composer's packages are named, or its first when it has only two. For ecosystems whose
+   * packages live one level deeper (`Symfony\Component\*`, `Symfony\Bridge\*`, `Symfony\Bundle\*`,
+   * `Symfony\Contracts\*`, `Google\Cloud\*`), the first three names are the package, so a stub under
+   * `Symfony\Component\ExpressionLanguage` says nothing about `Symfony\Component\HttpFoundation`.
+   * `builtin` says which files are PHP's own: a namespace only they declare, `Pdo` or `Dom`, also holds the classes
+   * of extensions that have no stubs here.
    */
   declaresNamespace(fqn: string, builtin?: (uri: string) => boolean): boolean {
     if (!this.roots) {
@@ -372,15 +376,34 @@ export class Index {
             const next = key.indexOf('\\', cut + 1);
             this.roots.add(key.slice(0, cut));
             if (next > 0) {
-              this.roots.add(key.slice(0, next));
+              const two = key.slice(0, next);
+              if (THREE_PART_ROOTS.has(two)) {
+                const third = key.indexOf('\\', next + 1);
+                if (third > 0) {
+                  this.roots.add(key.slice(0, third));
+                }
+              } else {
+                this.roots.add(two);
+              }
             }
           }
         }
       }
     }
     const cut = fqn.indexOf('\\');
-    const next = cut < 0 ? -1 : fqn.indexOf('\\', cut + 1);
-    return cut > 0 && this.roots.has(fqn.slice(0, next > 0 ? next : cut).toLowerCase());
+    if (cut <= 0) {
+      return false;
+    }
+    const next = fqn.indexOf('\\', cut + 1);
+    if (next < 0) {
+      return this.roots.has(fqn.slice(0, cut).toLowerCase());
+    }
+    const two = fqn.slice(0, next).toLowerCase();
+    if (THREE_PART_ROOTS.has(two)) {
+      const third = fqn.indexOf('\\', next + 1);
+      return third > 0 && this.roots.has(fqn.slice(0, third).toLowerCase());
+    }
+    return this.roots.has(two);
   }
 
   /** The classes that extend, implement or use `fqn` directly. */

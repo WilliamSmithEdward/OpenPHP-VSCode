@@ -129,13 +129,15 @@ new User; new Gone; new Client; new Model\\Missing;
 
   test('a missing name is reported only under a vendor and package the project has code for', () => {
     // Before `composer install` a project's dependencies are not indexed: one package of a vendor is no word on another.
-    const own = 'namespace Laravel\\Octane; class Server {} namespace App\\Models; class User {}';
+    const own = 'namespace Laravel\\Octane; class Server {} namespace App\\Models; class User {} namespace Symfony\\Component\\ExpressionLanguage; class Expression {}';
     expect(problems(own, `namespace App\\Http;
 new \\Laravel\\Prompts\\TextPrompt; \\Laravel\\Prompts\\text(); new \\Laravel\\Octane\\Gone; new \\App\\Models\\Gone; new \\App\\Gone; new \\Pdo\\Mysql; \\Pdo\\Sqlite::class;
+new \\Symfony\\Component\\HttpFoundation\\Request; \\Symfony\\Component\\String\\u('x'); new \\Symfony\\Component\\ExpressionLanguage\\Gone;
 `)).toEqual([
       'undefined-class Undefined class Laravel\\Octane\\Gone',
       'undefined-class Undefined class App\\Models\\Gone',
       'undefined-class Undefined class App\\Gone',
+      'undefined-class Undefined class Symfony\\Component\\ExpressionLanguage\\Gone',
     ]);
   });
 

@@ -32,6 +32,11 @@
   package, so `Symfony\Component\Console` in the project says nothing about
   `Symfony\Component\Yaml`. A class under a namespace that composer.json's
   PSR-4 map keeps in the project is still reported wherever it is missing.
+- Fixed 3-segment package roots (`Symfony\Component\*`, `Symfony\Bridge\*`,
+  `Symfony\Bundle\*`, `Symfony\Contracts\*`, `Google\Cloud\*`) in
+  `Index.declaresNamespace()`, found by running the corpus harness over Drupal
+  core (eliminating 6,387 false `undefined-class` and 7 `undefined-function`
+  reports caused by a single `Symfony\Component\ExpressionLanguage` test stub).
 - Fewer false reports, found by running the checks over Laravel, Symfony and
   WordPress (docs/corpus-runs.md): a Blade template that ends in a directive,
   CSS at-rules such as `@media` in a template's `<style>`, an abstract method
