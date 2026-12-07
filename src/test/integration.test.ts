@@ -1603,6 +1603,10 @@ scope('');
     await files.update('updateNamespaces', 'always', vscode.ConfigurationTarget.Workspace);
     const read = async (uri: vscode.Uri): Promise<string> => (await vscode.workspace.openTextDocument(uri)).getText();
     try {
+      // Indexed from their text: on Linux the watcher can take longer than the wait to see files in a new folder.
+      for (const uri of [moving, user, neighbour]) {
+        await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', uri);
+      }
       for (const name of ['Moving', 'Neighbour', 'moving']) {
         await until(async () => (await vscode.commands.executeCommand<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', name))
           .some((symbol) => symbol.name === name) || undefined, `${name} is indexed`);
