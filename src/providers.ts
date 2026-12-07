@@ -14,6 +14,7 @@ import { prose } from './core/phpdoc';
 import { classSource } from './core/psr4';
 import { autoloadsOf, classFileOf, namespaceOf, phpVersionOf } from './launchpad';
 import type { Tools } from './tools';
+import { followed, namespaceAt, namespaceFix, namespaceRenamed } from './move';
 import { rangeOf, type Workspace } from './workspace';
 
 const SELECTOR: vscode.DocumentSelector = { language: 'php' };
@@ -382,6 +383,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const versions = new Map<string, string | undefined>();
   // The text that puts a problem right, for the quick fix the light bulb shows on it.
   const replacements = new WeakMap<vscode.Diagnostic, string>();
+  // The name a file should have, for the quick fix that renames it.
+  const fileNames = new WeakMap<vscode.Diagnostic, string>();
+  // A fix whose edit takes a search of the project, worked out when it is chosen.
+  const resolving = new WeakMap<vscode.CodeAction, () => Promise<vscode.WorkspaceEdit>>();
   /** Reads the namespace and PHP version of a file's folder once; settles when they are known. */
   const readFolder = (uri: vscode.Uri): Promise<unknown> => {
     const folder = vscode.Uri.joinPath(uri, '..').toString();
@@ -470,6 +475,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           problem.code, problem.tag && TAGS[problem.tag]);
         if ('replacement' in problem && problem.replacement !== undefined) {
           replacements.set(made, problem.replacement);
+        }
+        if ('fileName' in problem && problem.fileName !== undefined) {
+          fileNames.set(made, problem.fileName);
         }
         return made;
       }),
@@ -586,12 +594,23 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         // A problem that says what it should read gets a fix that writes that.
         const replacing = context.diagnostics.flatMap((diagnostic) => {
           const text = replacements.get(diagnostic);
-          if (text === undefined) {
+          const fileName = fileNames.get(diagnostic);
+          if (text === undefined && fileName === undefined) {
             return [];
           }
-          const made = new vscode.CodeAction(`Change to ${text}`, vscode.CodeActionKind.QuickFix);
-          made.edit = new vscode.WorkspaceEdit();
-          made.edit.replace(document.uri, diagnostic.range, text);
+          const made = new vscode.CodeAction(text === undefined ? `Rename the file to ${fileName}` : `Change to ${text}`, vscode.CodeActionKind.QuickFix);
+          const edit = new vscode.WorkspaceEdit();
+          if (text === undefined) {
+            edit.renameFile(document.uri, vscode.Uri.joinPath(document.uri, '..', fileName!), { overwrite: false });
+          } else {
+            edit.replace(document.uri, diagnostic.range, text);
+          }
+          if (text !== undefined && diagnostic.code === 'psr4') {
+            // A namespace put right takes the files that name the class with it, where they can follow.
+            resolving.set(made, async () => (await namespaceFix(workspace, document.uri, text)) ?? edit);
+          } else {
+            made.edit = edit;
+          }
           made.diagnostics = [diagnostic];
           made.isPreferred = true;
           return [made];
@@ -641,6 +660,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           made.diagnostics = context.diagnostics.filter((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
           return made;
         }), ...silencing];
+      },
+      async resolveCodeAction(action) {
+        action.edit ??= await resolving.get(action)?.();
+        return action;
       },
     }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix, vscode.CodeActionKind.RefactorRewrite, vscode.CodeActionKind.RefactorExtract, vscode.CodeActionKind.RefactorInline, REMOVE_UNUSED, vscode.CodeActionKind.SourceOrganizeImports, FIX_ALL] }),
 
@@ -1198,14 +1221,20 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     vscode.languages.registerRenameProvider(SELECTOR, {
       prepareRename(document, position) {
         const [doc, offset] = offsetOf(document, position);
-        const target = service.resolveAt(doc, offset);
+        // On a `namespace` line the whole name is renamed, in every file that declares it or one below it.
+        const namespace = namespaceAt(doc, offset);
+        const target = namespace ? undefined : service.resolveAt(doc, offset);
         // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
-        if (!target || target.syms.some((sym) => workspace.isFixed(sym.uri) || sym.generated)) {
+        if (!namespace && (!target || target.syms.some((sym) => workspace.isFixed(sym.uri) || sym.generated))) {
           throw new Error(vscode.l10n.t('This cannot be renamed.'));
         }
-        return rangeOf(doc, target);
+        return rangeOf(doc, namespace ?? target!);
       },
       async provideRenameEdits(document, position, newName, token) {
+        const namespace = namespaceAt(...offsetOf(document, position));
+        if (namespace) {
+          return namespaceRenamed(workspace, document.uri, namespace.name, newName);
+        }
         const name = newName.replace(/^\$/, '');
         if (!/^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*$/.test(name)) {
           throw new Error(vscode.l10n.t("'{0}' is not a valid PHP name.", newName));
@@ -1221,6 +1250,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         const to = from && renamed.members && !renamed.container && target!.syms.length === 1 && declared?.length === 1
           && from.path.endsWith(`/${renamed.name}.php`) && name !== renamed.name ? vscode.Uri.joinPath(from, '..', `${name}.php`) : undefined;
         if (from && to) {
+          followed.add(to.toString());
           edit.renameFile(from, to, { overwrite: false });
         }
         // A file inside a PHAR cannot be changed, so its uses keep the old name.

@@ -31,7 +31,7 @@ const lower = (name: string): string => name.toLowerCase();
 const namespaceOf = (fqn: string): string => fqn.slice(0, Math.max(0, fqn.lastIndexOf('\\')));
 
 /** The namespace a file declares, when it holds classes and nothing else under one `namespace` line. */
-function movable(doc: Doc): string | undefined {
+export function movable(doc: Doc): string | undefined {
   const spaces = doc.program.body.filter((stmt) => stmt.kind === 'Namespace');
   const declaresOther = doc.info.symbols.some((sym) => !sym.container && !sym.members);
   if (spaces.length !== 1 || spaces[0].kind !== 'Namespace' || !spaces[0].name || declaresOther) {
@@ -118,32 +118,33 @@ export function moveEdits(moves: readonly Moved[], docs: readonly Doc[], declare
       if (node.as === 'namespace') {
         return true;
       }
-      if (node.as !== 'class') {
-        // An unqualified function or constant falls back to the global one when the namespace's own is missing:
-        // in a moved file, one its old namespace declares would no longer be found.
-        const unqualified = !node.name.includes('\\') && !context.uses[node.as].has(keyOf(node.as, node.name));
-        return !(newNamespace && unqualified && declared(node.as, `${context.namespace}\\${node.name}`));
-      }
-      if (node.name.startsWith('\\') || /^namespace\\/i.test(node.name) || NOT_CLASSES.has(lower(node.name))) {
-        const fqn = renamed.get(lower(resolveName(context, node.name, 'class')));
+      const [first, ...rest] = node.name.split('\\');
+      const imported = context.uses.class.has(keyOf('class', first));
+      const old = resolveName(context, node.name, node.as);
+      // Only a class moves: a function may share a moved class's name.
+      const fqn = node.as === 'class' ? renamed.get(lower(old)) : undefined;
+      if (node.name.startsWith('\\') || (node.as === 'class' && NOT_CLASSES.has(lower(node.name)))) {
         if (fqn) {
           edits.push({ uri: file.uri, start: node.start, end: node.end, text: `\\${fqn}` });
         }
-        // `namespace\X` in a moved file names the new namespace.
-        return !(newNamespace && /^namespace\\/i.test(node.name) && !fqn);
+        return true;
       }
-      const [first, ...rest] = node.name.split('\\');
-      const imported = context.uses.class.has(keyOf('class', first));
-      const old = resolveName(context, node.name, 'class');
-      const fqn = renamed.get(lower(old));
       if (rest.length > 0) {
-        if (fqn) {
+        // Moved along with what it names, `Sub\X` or `namespace\X` reads the same from the new namespace.
+        const follows = newNamespace && !imported && lower(fqn ?? '') === lower(`${newNamespace}\\${node.name.replace(/^namespace\\/i, '')}`);
+        if (fqn && !follows) {
           edits.push({ uri: file.uri, start: node.start, end: node.end, text: `\\${fqn}` });
-        } else if (newNamespace && !imported) {
-          // `Sub\X` read from the old namespace: written in full, it keeps its meaning.
+        } else if (!fqn && newNamespace && !imported) {
+          // `Sub\X`, `Sub\f()` or `namespace\X` read from the old namespace: written in full, it keeps its meaning.
           edits.push({ uri: file.uri, start: node.start, end: node.end, text: `\\${old}` });
         }
         return true;
+      }
+      if (node.as !== 'class') {
+        // An unqualified function or constant falls back to the global one when the namespace's own is missing:
+        // in a moved file, one its old namespace declares would no longer be found.
+        const unqualified = !context.uses[node.as].has(keyOf(node.as, node.name));
+        return !(newNamespace && unqualified && declared(node.as, `${context.namespace}\\${node.name}`));
       }
       if (imported) {
         // The `use` line carries it.

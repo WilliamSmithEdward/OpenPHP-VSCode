@@ -83,7 +83,8 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     src/idejson.ts     the ide.json files of a workspace folder, read once and watched
     src/codegen.ts     New from Package Template: asks, then writes the files as one edit
     src/paste.ts       paste with imports, through VS Code's paste API where it has one
-    src/move.ts        file and folder moves in the Explorer: namespaces from composer.json, asks, edits
+    src/move.ts        what PSR-4 ties together: a file or folder moved or renamed in the Explorer takes the
+                       namespace or the class with it, a namespace renamed takes its folder; asks, edits
     assets/blade/      Blade's grammar and language configuration, written for this project
     src/test/          the integration suite (needs the VS Code host)
     stubs/             PHP declarations for built-ins, parsed like any file, with the

@@ -273,6 +273,13 @@ export async function namespaceOf(folder: vscode.Uri): Promise<string | undefine
   return manifest && namespaceFor(folder.path.slice(manifest.at.path.length), manifest.json);
 }
 
+/** The folder the PSR-4 map of the nearest composer.json at or above `folder` gives a namespace: where its classes' files go. */
+export async function folderOf(folder: vscode.Uri, namespace: string): Promise<vscode.Uri | undefined> {
+  const manifest = await composerOf(folder);
+  const relative = manifest && fileFor(`${namespace}\\X`, manifest.json);
+  return relative ? vscode.Uri.joinPath(manifest.at, relative, '..') : undefined;
+}
+
 /** Whether the PSR-4 map of the nearest composer.json keeps a name in the project's own folders. */
 export async function autoloadsOf(folder: vscode.Uri): Promise<((fqn: string) => boolean) | undefined> {
   const manifest = await composerOf(folder);

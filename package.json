@@ -1136,6 +1136,40 @@
             ],
             "default": "prompt",
             "markdownDescription": "%configuration.Formatting.files.updateNamespaces.markdownDescription%"
+          },
+          "openphp.files.renameClass": {
+            "type": "string",
+            "order": 11,
+            "scope": "resource",
+            "enum": [
+              "prompt",
+              "always",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.Formatting.files.renameClass.enumDescriptions.0%",
+              "%configuration.Formatting.files.renameClass.enumDescriptions.1%",
+              "%configuration.Formatting.files.renameClass.enumDescriptions.2%"
+            ],
+            "default": "prompt",
+            "markdownDescription": "%configuration.Formatting.files.renameClass.markdownDescription%"
+          },
+          "openphp.files.moveWithNamespace": {
+            "type": "string",
+            "order": 12,
+            "scope": "resource",
+            "enum": [
+              "prompt",
+              "always",
+              "never"
+            ],
+            "enumDescriptions": [
+              "%configuration.Formatting.files.moveWithNamespace.enumDescriptions.0%",
+              "%configuration.Formatting.files.moveWithNamespace.enumDescriptions.1%",
+              "%configuration.Formatting.files.moveWithNamespace.enumDescriptions.2%"
+            ],
+            "default": "prompt",
+            "markdownDescription": "%configuration.Formatting.files.moveWithNamespace.markdownDescription%"
           }
         }
       },
