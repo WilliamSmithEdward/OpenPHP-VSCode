@@ -601,3 +601,45 @@ No file made the engine throw, and no file had a syntax error or compile error.
   1 unused import, and 784 deprecated hints — with 0 `undefined-method`,
   0 `undefined-property`, 0 `undefined-function`, 0 `undefined-variable`, and
   0 `too-few-arguments` across all 8,169 files.
+
+## Tenth run: Joomla! CMS
+
+On 2026-12-07 the harness was run over `joomla/joomla-cms` at commit `ec85369`:
+3,313 PHP files, 16.1 MB, without `vendor`.
+
+No file made the engine throw, and no file had a syntax error.
+
+### Speed and memory
+
+| Measure                  | Joomla! CMS |
+| ------------------------ | ----------: |
+| Index every file         |      1.73 s |
+| Heap after indexing      |       58 MB |
+| Parse one file, p99      |     1.21 ms |
+| Parse one file, slowest  |     9.36 ms |
+| Check every file         |      1.88 s |
+| Check one file, p99      |     4.48 ms |
+| Hover, p99               |     0.04 ms |
+| Completion, p95          |     0.22 ms |
+| Completion, p99          |     0.37 ms |
+| Completion, slowest      |     2.29 ms |
+
+### Findings
+
+- **0 crashes, 0 syntax errors** across 3,313 PHP files; every single parse
+  (9.36 ms max) and every single sampled completion (2.29 ms max across 4,772
+  queries) finished well under 16 ms.
+- **1 compile error (genuine PHP 8.3+ fatal error):**
+  `build/psr12/phpcs.joomla.report.php:185` declares `static $replace = null;`
+  a second time in the same method (first declared on line 122).
+- **1 return-type error (genuine):**
+  `tests/Unit/Plugin/Authentication/Ldap/LdapPluginTest.php:378` returns `null`
+  from `getIterator(): \Traversable`.
+- **4 duplicate array keys (genuine):**
+  `tests/Unit/Libraries/Cms/Html/HtmlStringTest.php` lines 150 and 190
+  overwrite earlier data-provider entries (acknowledged by `@todo` comments).
+- **315 undefined classes & 185 undefined methods:** all in `Joomla\Filesystem\*`
+  because Joomla ships legacy wrapper subclasses in-repo while the
+  `joomla/filesystem` Composer package lives in uninstalled `vendor/`.
+- **Other reports:** 8 unused variables, 2 unused private methods, and 2,649
+  deprecated hints.

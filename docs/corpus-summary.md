@@ -1,6 +1,6 @@
 # Open-source corpus review summary
 
-OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **eleven major open-source PHP codebases** totaling **151,241 PHP files (782.3 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
+OpenPHP's parser, analyzer, type inference, checks, hover, and completion have been run across **twelve major open-source PHP codebases** totaling **154,554 PHP files (798.4 MB)** with **0 crashes** and **0 syntax errors**. Full per-run details, command lines, and sampled reports live in [corpus-runs.md](corpus-runs.md).
 
 ## Projects reviewed
 
@@ -16,8 +16,9 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
 | **Moodle** | `moodle/moodle` (`5e5637930`) | 56,354 | 321.5 MB | 26.46 s | 952 MB | 1.63 ms | 4.61 ms | 0.02 ms | 0.83 ms | 0 / 0 | Complete (PR #36) |
 | **Shopware 6** | `shopware/shopware` (`ec5e0f18`) | 12,986 | 57.7 MB | 6.60 s | 197 MB | 1.13 ms | 5.60 ms | 0.03 ms | 1.97 ms | 0 / 0 | Complete (PR #37) |
 | **TYPO3 CMS** | `TYPO3/typo3` (`1bb24e34`) | 7,298 | 43.2 MB | 3.77 s | 130 MB | 1.28 ms | 6.07 ms | 0.03 ms | 0.87 ms | 0 / 0 | Complete (PR #39) |
-| **PrestaShop** | `PrestaShop/PrestaShop` (`29e9d56d`) | 8,169 | 29.1 MB | 4.29 s | 114 MB | 1.40 ms | 5.77 ms | 0.04 ms | 1.00 ms | 0 / 0 | Complete |
-| **Total** | **11 projects** | **151,241** | **782.3 MB** | — | — | **0.8–3.3 ms** | **3.9–10.5 ms** | **0.02–0.05 ms** | **0.7–6.3 ms** | **0 / 0** | **All complete** |
+| **PrestaShop** | `PrestaShop/PrestaShop` (`29e9d56d`) | 8,169 | 29.1 MB | 4.29 s | 114 MB | 1.40 ms | 5.77 ms | 0.04 ms | 1.00 ms | 0 / 0 | Complete (PR #40) |
+| **Joomla! CMS** | `joomla/joomla-cms` (`ec85369`) | 3,313 | 16.1 MB | 1.73 s | 58 MB | 1.21 ms | 4.48 ms | 0.04 ms | 0.37 ms | 0 / 0 | Complete |
+| **Total** | **12 projects** | **154,554** | **798.4 MB** | — | — | **0.8–3.3 ms** | **3.9–10.5 ms** | **0.02–0.05 ms** | **0.37–6.3 ms** | **0 / 0** | **All complete** |
 
 *Note: All runs were performed on shallow clones without `vendor/` installed. Drupal core, MediaWiki, Nextcloud Server, Moodle, and Shopware 6 were run after the hot-path engine optimizations in PR #23 and PR #25.*
 
@@ -48,5 +49,7 @@ OpenPHP's parser, analyzer, type inference, checks, hover, and completion have b
   - Cut cold workspace indexing on **Shopware 6** (12,986 files) from **6.60 s to 1.31 s** (5.0x faster; 197 MB -> 193 MB heap) and on **Moodle** (56,356 files) from **26.46 s to 5.78 s** (4.6x faster; 952 MB -> 926 MB heap).
 - **TYPO3 CMS (PR #39):**
   - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 7,298 PHP 8 files (43.2 MB), with 0.87 ms p99 completion (7.71 ms max across 10,467 queries) and 0.03 ms p99 hover. Every non-fixture warning inspected (`unused-private` in `FlexSectionContainer`, `unused-variable` in `Parser` and `TreeController`, `unreachable` in `updateIsoDatabase`) was genuine.
-- **PrestaShop:**
+- **PrestaShop (PR #40):**
   - Verified 0 crashes, 0 syntax errors, and 0 compile errors across 8,169 PHP files (29.1 MB) spanning legacy global `*Core` classes and modern Symfony CQRS/DDD, with 1.00 ms p99 completion (9.74 ms max across 9,358 queries) and 0.04 ms p99 hover. Zero false positives; 211 of 218 `undefined-class` warnings are PrestaShop's runtime-aliased `PrestaShop\PrestaShop\Adapter\Entity\*` proxy namespace.
+- **Joomla! CMS:**
+  - Verified 0 crashes and 0 syntax errors across 3,313 PHP files (16.1 MB), with 0.37 ms p99 completion (2.29 ms max across 4,772 queries) and 0.04 ms p99 hover. Caught real issues in Joomla's source: a PHP 8.3+ duplicate `static $replace` compile error in `build/psr12/phpcs.joomla.report.php`, a `return null` from a `: \Traversable` mock in `LdapPluginTest.php`, and 4 duplicate test-case array keys in `HtmlStringTest.php`.
