@@ -408,23 +408,37 @@ export function callable(sym: Sym): string {
  * property, a constant and a variable named for what they are, `(property) int User::$age`. A type is its kind and
  * its full name, `class App\Model\User`, and a case of an enum its value, `Status::Active = 'a'`.
  */
+const descriptions = new WeakMap<Sym, string>();
+
+/** A declaration as hover and completion show it, memoized per symbol. */
 export function describe(sym: Sym): string {
+  const cached = descriptions.get(sym);
+  if (cached !== undefined) {
+    return cached;
+  }
   const type = sym.type ? `${brief(sym.type)} ` : '';
+  let text: string;
   switch (sym.kind) {
     case 'function': case 'method':
-      return `${callable(sym)}(${(sym.params ?? []).map(paramLabel).join(', ')})`;
+      text = `${callable(sym)}(${(sym.params ?? []).map(paramLabel).join(', ')})`;
+      break;
     case 'property':
-      return `(property) ${sym.modifiers.includes('readonly') ? 'readonly ' : ''}${sym.modifiers.includes('static') ? 'static ' : ''}${type}${owner(sym)}$${sym.name}`;
+      text = `(property) ${sym.modifiers.includes('readonly') ? 'readonly ' : ''}${sym.modifiers.includes('static') ? 'static ' : ''}${type}${owner(sym)}$${sym.name}`;
+      break;
     case 'case':
-      return `${owner(sym)}${sym.name}${sym.value ? ` = ${sym.value}` : ''}`;
+      text = `${owner(sym)}${sym.name}${sym.value ? ` = ${sym.value}` : ''}`;
+      break;
     case 'const': case 'classConst': {
       // A constant with no type declared has its value's, where the value is a literal.
       const valued = sym.type || !sym.value ? type : `${foldText(sym.value)?.type ?? ''} `.trimStart();
-      return `(constant) ${valued}${sym.kind === 'const' ? shown(sym.fqn) : owner(sym) + sym.name}${sym.value ? ` = ${sym.value}` : ''}`;
+      text = `(constant) ${valued}${sym.kind === 'const' ? shown(sym.fqn) : owner(sym) + sym.name}${sym.value ? ` = ${sym.value}` : ''}`;
+      break;
     }
     default:
-      return `${sym.modifiers.filter((modifier) => modifier === 'abstract' || modifier === 'final' || modifier === 'readonly').map((modifier) => `${modifier} `).join('')}${sym.kind} ${shown(sym.fqn)}`;
+      text = `${sym.modifiers.filter((modifier) => modifier === 'abstract' || modifier === 'final' || modifier === 'readonly').map((modifier) => `${modifier} `).join('')}${sym.kind} ${shown(sym.fqn)}`;
   }
+  descriptions.set(sym, text);
+  return text;
 }
 
 /** What each type a literal can have holds, said once, as Visual Studio says it of `System.Int32`. */
@@ -451,7 +465,10 @@ const MAGIC_CONSTANTS: Record<string, string> = {
 
 /** Whether `needle` appears in `name` in order, starting at the first letter: `strrep` finds `str_replace`. */
 function fuzzy(name: string, needle: string): boolean {
-  // Most names fail on the first letter, so that is tested before anything is allocated.
+  // Most names fail on the first letter or length, so those are tested before anything is allocated.
+  if (name.length < needle.length) {
+    return false;
+  }
   const first = name.charCodeAt(0);
   if ((first >= 65 && first <= 90 ? first + 32 : first) !== needle.charCodeAt(0)) {
     return false;
@@ -1915,13 +1932,18 @@ export class Service {
     const out: Completion[] = qualified ? [] : parameters.filter((parameter) => fuzzy(parameter.label, needle));
     const collect = (table: NameKind, make: (sym: Sym) => Completion): void => {
       let count = 0;
-      this.index.each(table, (sym) => {
+      const visit = (sym: Sym): boolean => {
         if (qualified ? sym.fqn.toLowerCase().startsWith(needle) : fuzzy(sym.name, needle)) {
           out.push(qualified ? item(sym, { label: sym.fqn, insert: (word.startsWith('\\') ? '\\' : '') + sym.fqn }) : make(sym));
           count++;
         }
         return count < MAX_ITEMS;
-      });
+      };
+      if (!qualified && needle.length > 0) {
+        this.index.eachInitial(table, needle.charCodeAt(0), visit);
+      } else {
+        this.index.each(table, visit);
+      }
     };
     const listed = (sym: Sym): Completion => {
       if (resolveName(context, sym.name, 'class').toLowerCase() === sym.fqn.toLowerCase()) {
@@ -1953,9 +1975,8 @@ export class Service {
         // The word's last letter falls in `Factory`, or the class's own name would have matched. The first letter
         // is tested here, before a name is put together, as `fuzzy` tests it.
         const initial = needle.charCodeAt(0);
-        this.index.each('class', (sym) => {
-          const first = sym.name.charCodeAt(0);
-          if ((first >= 65 && first <= 90 ? first + 32 : first) === initial && !fuzzy(sym.name, needle) && fuzzy(`${sym.name}Factory`, needle)) {
+        this.index.eachInitial('class', initial, (sym) => {
+          if (!fuzzy(sym.name, needle) && fuzzy(`${sym.name}Factory`, needle)) {
             offer(sym);
           }
           return count < MAX_ITEMS;
@@ -2011,13 +2032,18 @@ export class Service {
   private throwables(scope: Scope, word: string, item: (sym: Sym, extra?: Partial<Completion>) => Completion): Completion[] {
     const needle = word.replace(/^\\/, '').toLowerCase();
     const out: Completion[] = [];
-    this.index.each('class', (sym) => {
+    const visit = (sym: Sym): boolean => {
       if (fuzzy(sym.name, needle) && this.index.hierarchy(sym.fqn).some((above) => above.fqn.toLowerCase() === 'throwable')) {
         const here = resolveName(scope.context, sym.name, 'class').toLowerCase() === sym.fqn.toLowerCase();
         out.push(item(sym, { detail: sym.fqn, ...(here ? {} : this.importable(scope.context, sym) ? { importEdit: importEdit(scope.context, sym.fqn) } : { insert: `\\${sym.fqn}` }) }));
       }
       return out.length < MAX_ITEMS;
-    });
+    };
+    if (needle.length > 0) {
+      this.index.eachInitial('class', needle.charCodeAt(0), visit);
+    } else {
+      this.index.each('class', visit);
+    }
     return out;
   }
 

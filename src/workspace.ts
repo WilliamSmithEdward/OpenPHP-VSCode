@@ -2,17 +2,60 @@
  * Keeps the index in step with the workspace: a scan at start, a watcher for
  * files changing on disk, and the open documents, whose unsaved text wins.
  */
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { ColumnEvent } from './core/eloquent';
 import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
-import { magentoXml } from './core/magento';
+import type { KeyUse } from './core/keys';
+import { magentoXml, type ExtensionAttribute } from './core/magento';
 import { openDoc, Service, type Doc, type Span } from './core/service';
-import type { FileInfo, Sym } from './core/symbols';
+import type { FileInfo, NameContext, Sym } from './core/symbols';
 import { mayMentionHash, wordFilter, wordHashes } from './core/words';
 import { archives, PHAR, pharUri } from './phar';
 
 const CONCURRENCY = 24;
+/** Maximum number of parsed closed-file ASTs kept in memory for repeated reference/call queries. */
+const CLOSED_DOC_CACHE = 64;
+const CACHE_SCHEMA = 'v2';
+
+interface CachedContext {
+  start: number;
+  namespace: string;
+  insertAt: number;
+  hasUses: boolean;
+  uses: { class: [string, string][]; function: [string, string][]; const: [string, string][] };
+}
+
+interface CachedFileEntry {
+  mtimeMs: number;
+  size: number;
+  length: number;
+  lines: number[];
+  words: string;
+  symbols: Sym[];
+  contexts: CachedContext[];
+  keys: KeyUse[];
+  columns?: ColumnEvent[];
+  extensions?: ExtensionAttribute[];
+}
+
+interface WorkspaceCacheFile {
+  version: string;
+  files: Record<string, CachedFileEntry>;
+}
+
+function recordByStart(syms: Sym[], byStart: Map<number, Sym>): void {
+  for (const sym of syms) {
+    if (!byStart.has(sym.nameStart)) {
+      byStart.set(sym.nameStart, sym);
+    }
+    if (sym.members) {
+      recordByStart(sym.members, byStart);
+    }
+  }
+}
 /** Runs `fn` over `items` with at most `limit` in flight, without batch barriers. */
 async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>, stop?: () => boolean): Promise<void> {
   let next = 0;
@@ -87,14 +130,29 @@ export class Workspace implements vscode.Disposable {
   private readonly words = new Map<string, Uint32Array>();
   /** Line-start offsets for every indexed file so pointing into a closed file needs no disk read. */
   private readonly lines = new Map<string, Int32Array>();
+  /** Bounded LRU cache of parsed closed-file Docs for repeated reference and call-hierarchy lookups. */
+  private readonly closedDocs = new Map<string, Doc>();
+  /** Last indexed mtime/size for local files, used to persist and validate the workspace index cache. */
+  private readonly fileStats = new Map<string, { mtimeMs: number; size: number }>();
   /** How many times each file was read or forgotten: a read lands only if nothing came after it. */
   private readonly reads = new Map<string, number>();
   private readonly excludes = new Map<string, RegExp[]>();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
-  private readonly disposables: vscode.Disposable[] = [this.changed];
+  private readonly declarationsChanged = new vscode.EventEmitter<string>();
+  /** Fires with a document's URI when an edit changes its declarations, keys, columns, or extensions. */
+  readonly onDidChangeDeclarations = this.declarationsChanged.event;
+  private readonly disposables: vscode.Disposable[] = [this.changed, this.declarationsChanged];
+  private readonly cacheKey: string;
 
-  constructor(private readonly stubsFolder: vscode.Uri, private readonly log: vscode.LogOutputChannel, private readonly stubsCache?: vscode.Uri) {
+  constructor(
+    private readonly stubsFolder: vscode.Uri,
+    private readonly log: vscode.LogOutputChannel,
+    private readonly stubsCache?: vscode.Uri,
+    private readonly storageDir?: vscode.Uri,
+    extensionVersion = '0',
+  ) {
+    this.cacheKey = `${extensionVersion}:${CACHE_SCHEMA}`;
     const watcher = vscode.workspace.createFileSystemWatcher(INDEXED);
     const fromDisk = (uri: vscode.Uri): void => {
       // An open document is indexed from its text, which may be ahead of the disk.
@@ -260,11 +318,12 @@ export class Workspace implements vscode.Disposable {
     }
     const doc = openDoc(key, document.getText());
     this.open.set(key, { version: document.version, doc });
+    this.closedDocs.delete(key);
     const starts = lineStartsOf(doc.src);
     lineStarts.set(doc, starts);
     this.lines.set(key, starts);
-    if (this.indexable(document.uri)) {
-      this.index.set(doc.info);
+    if (this.indexable(document.uri) && this.index.set(doc.info)) {
+      this.declarationsChanged.fire(key);
     }
     return doc;
   }
@@ -287,10 +346,48 @@ export class Workspace implements vscode.Disposable {
     await runPool(files, CONCURRENCY, ({ uri }) => (this.open.has(uri.toString()) ? Promise.resolve() : this.indexFile(uri)));
   }
 
+  /** Returns a cached closed-file parse (touching LRU order), or undefined. */
+  private cachedClosedDoc(uri: string): Doc | undefined {
+    const cached = this.closedDocs.get(uri);
+    if (cached) {
+      this.closedDocs.delete(uri);
+      this.closedDocs.set(uri, cached);
+    }
+    return cached;
+  }
+
+  /** Stores a closed-file parse in the bounded LRU cache. */
+  private rememberClosedDoc(uri: string, doc: Doc): void {
+    this.closedDocs.delete(uri);
+    this.closedDocs.set(uri, doc);
+    if (this.closedDocs.size > CLOSED_DOC_CACHE) {
+      const oldest = this.closedDocs.keys().next().value;
+      if (oldest !== undefined) {
+        this.closedDocs.delete(oldest);
+      }
+    }
+  }
+
   /** A parse of any indexed file, for answers that need the tree of a file that is not open. */
   async docAt(uri: string): Promise<Doc | undefined> {
+    const open = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uri);
+    if (open && !isMagentoXml(uri)) {
+      return this.doc(open);
+    }
+    const cached = this.cachedClosedDoc(uri);
+    if (cached) {
+      return cached;
+    }
     const text = await this.textAt(uri);
-    return text && ('program' in text ? text : openDoc(uri, text.src));
+    if (!text) {
+      return undefined;
+    }
+    if ('program' in text) {
+      return text;
+    }
+    const parsed = openDoc(uri, text.src, this.index.files.get(uri));
+    this.rememberClosedDoc(uri, parsed);
+    return parsed;
   }
 
   /**
@@ -349,9 +446,24 @@ export class Workspace implements vscode.Disposable {
     await runPool(uris, CONCURRENCY, async (uri) => {
       const document = open.get(uri);
       try {
+        if (!document) {
+          const cached = this.cachedClosedDoc(uri);
+          if (cached) {
+            if (mentions(cached.src)) {
+              visit(cached);
+            }
+            return;
+          }
+        }
         const src = document ? document.getText() : decoder.decode(await this.bytes(vscode.Uri.parse(uri)));
         if (mentions(src)) {
-          visit(document && !document.isClosed ? this.doc(document) : openDoc(uri, src, this.index.files.get(uri)));
+          if (document && !document.isClosed) {
+            visit(this.doc(document));
+          } else {
+            const parsed = openDoc(uri, src, this.index.files.get(uri));
+            this.rememberClosedDoc(uri, parsed);
+            visit(parsed);
+          }
         }
       } catch (error) {
         this.log.debug(`Not searched: ${uri}: ${String(error)}`);
@@ -364,6 +476,8 @@ export class Workspace implements vscode.Disposable {
     this.index.delete(key);
     this.words.delete(key);
     this.lines.delete(key);
+    this.closedDocs.delete(key);
+    this.fileStats.delete(key);
   }
 
   private async indexFile(uri: vscode.Uri, maxSize = Infinity): Promise<void> {
@@ -372,6 +486,13 @@ export class Workspace implements vscode.Disposable {
     const read = (this.reads.get(key) ?? 0) + 1;
     this.reads.set(key, read);
     try {
+      const fileStat = uri.scheme === 'file' && !this.stubs.has(key) ? await stat(uri.fsPath).catch(() => undefined) : undefined;
+      if (fileStat && fileStat.size > maxSize) {
+        if (this.reads.get(key) === read) {
+          this.forget(key);
+        }
+        return;
+      }
       const bytes = await this.bytes(uri);
       if (this.reads.get(key) !== read) {
         return;
@@ -385,11 +506,113 @@ export class Workspace implements vscode.Disposable {
       this.index.set(xml ?? openDoc(key, src).info);
       this.words.set(key, xml || this.stubs.has(key) ? NO_WORDS : wordFilter(src));
       this.lines.set(key, lineStartsOf(src));
+      this.closedDocs.delete(key);
+      if (fileStat) {
+        this.fileStats.set(key, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+      }
     } catch (error) {
       if (this.reads.get(key) === read) {
         this.forget(key);
       }
       this.log.debug(`Not indexed: ${key}: ${String(error)}`);
+    }
+  }
+
+  /** Loads persisted workspace FileInfo/words/lines from storageDir when the schema version matches. */
+  private async loadWorkspaceCache(): Promise<Record<string, CachedFileEntry> | undefined> {
+    if (this.storageDir?.scheme !== 'file') {
+      return undefined;
+    }
+    try {
+      const raw = await readFile(path.join(this.storageDir.fsPath, 'index-cache.json'), 'utf8');
+      const parsed = JSON.parse(raw) as WorkspaceCacheFile;
+      return parsed.version === this.cacheKey && parsed.files ? parsed.files : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Restores one local workspace file from the persisted cache if its mtime and size are unchanged. */
+  private async restoreCachedFile(uri: vscode.Uri, entry: CachedFileEntry, maxSize: number): Promise<boolean> {
+    if (uri.scheme !== 'file' || entry.size > maxSize) {
+      return false;
+    }
+    const key = uri.toString();
+    const st = await stat(uri.fsPath).catch(() => undefined);
+    if (!st || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
+      return false;
+    }
+    const byStart = new Map<number, Sym>();
+    recordByStart(entry.symbols, byStart);
+    const contexts: NameContext[] = entry.contexts.map((ctx) => ({
+      start: ctx.start,
+      namespace: ctx.namespace,
+      insertAt: ctx.insertAt,
+      hasUses: ctx.hasUses,
+      uses: { class: new Map(ctx.uses.class), function: new Map(ctx.uses.function), const: new Map(ctx.uses.const) },
+    }));
+    const info: FileInfo = {
+      uri: key,
+      length: entry.length,
+      symbols: entry.symbols,
+      contexts,
+      byStart,
+      keys: entry.keys,
+      ...(entry.columns ? { columns: entry.columns } : {}),
+      ...(entry.extensions ? { extensions: entry.extensions } : {}),
+    };
+    const buf = Buffer.from(entry.words, 'base64');
+    const words = new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength >>> 2);
+    this.index.set(info);
+    this.words.set(key, new Uint32Array(words));
+    this.lines.set(key, Int32Array.from(entry.lines));
+    this.fileStats.set(key, { mtimeMs: st.mtimeMs, size: st.size });
+    return true;
+  }
+
+  /** Persists the current local workspace index to storageDir for faster subsequent startups. */
+  private async saveWorkspaceCache(): Promise<void> {
+    if (this.storageDir?.scheme !== 'file') {
+      return;
+    }
+    try {
+      const files: Record<string, CachedFileEntry> = {};
+      for (const [key, st] of this.fileStats) {
+        if (this.stubs.has(key) || this.open.has(key)) {
+          continue;
+        }
+        const info = this.index.files.get(key);
+        const words = this.words.get(key);
+        const lines = this.lines.get(key);
+        if (!info || !words || !lines) {
+          continue;
+        }
+        files[key] = {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          length: info.length ?? 0,
+          lines: Array.from(lines),
+          words: Buffer.from(words.buffer, words.byteOffset, words.byteLength).toString('base64'),
+          symbols: info.symbols,
+          contexts: info.contexts.map((ctx) => ({
+            start: ctx.start,
+            namespace: ctx.namespace,
+            insertAt: ctx.insertAt,
+            hasUses: ctx.hasUses,
+            uses: { class: [...ctx.uses.class], function: [...ctx.uses.function], const: [...ctx.uses.const] },
+          })),
+          keys: info.keys,
+          ...(info.columns ? { columns: info.columns } : {}),
+          ...(info.extensions ? { extensions: info.extensions } : {}),
+        };
+      }
+      await mkdir(this.storageDir.fsPath, { recursive: true });
+      const target = path.join(this.storageDir.fsPath, 'index-cache.json');
+      const temp = path.join(this.storageDir.fsPath, `index-cache.${process.pid}.tmp`);
+      await writeFile(temp, JSON.stringify({ version: this.cacheKey, files } satisfies WorkspaceCacheFile));
+      await rename(temp, target);
+    } catch (error) {
+      this.log.debug(`Workspace cache not saved: ${String(error)}`);
     }
   }
 
@@ -439,16 +662,23 @@ export class Workspace implements vscode.Disposable {
         }
       }
       const filesPromise = vscode.workspace.findFiles(INDEXED, this.excludeGlob());
-      const stubsLoaded = await this.loadStubsCache();
+      const [stubsLoaded, cachedWorkspace] = await Promise.all([this.loadStubsCache(), this.loadWorkspaceCache()]);
       const files = (await filesPromise).filter((uri) => !this.open.has(uri.toString()));
       const maxSize = this.maxFileSize();
+      const indexOrRestore = async (uri: vscode.Uri): Promise<void> => {
+        const cached = cachedWorkspace?.[uri.toString()];
+        if (cached && await this.restoreCachedFile(uri, cached, maxSize)) {
+          return;
+        }
+        await this.indexFile(uri, maxSize);
+      };
       // Workspace files go first when stubs must be parsed from PHP so cross-file project symbols arrive sooner.
       if (stubsLoaded) {
-        await runPool(files, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+        await runPool(files, CONCURRENCY, indexOrRestore);
       } else {
         const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
         stubs.forEach((uri) => this.stubs.add(uri.toString()));
-        await runPool([...files, ...stubs], CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+        await runPool([...files, ...stubs], CONCURRENCY, (uri) => (this.stubs.has(uri.toString()) ? this.indexFile(uri, maxSize) : indexOrRestore(uri)));
       }
       // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
       for (const archive of await vscode.workspace.findFiles('**/*.phar', this.excludeGlob())) {
@@ -458,6 +688,7 @@ export class Workspace implements vscode.Disposable {
       this.indexed = true;
       this.log.info(`Indexed ${this.index.files.size} files, ${this.index.symbolCount} symbols, in ${Date.now() - started} ms.`);
       this.changed.fire();
+      void this.saveWorkspaceCache();
     });
     return this.ready;
   }

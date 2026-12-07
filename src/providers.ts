@@ -594,7 +594,15 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     lensesChanged,
     workspace.onDidChange(() => lensesChanged.fire()),
     vscode.workspace.onDidOpenTextDocument(check),
-    vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? checkAll() : undefined)),
+    vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? check(event.document) : undefined)),
+    // Other open documents are re-checked only when declarations in an edited file actually changed.
+    workspace.onDidChangeDeclarations((changedUri) => {
+      for (const document of vscode.workspace.textDocuments) {
+        if (document.uri.toString() !== changedUri) {
+          check(document);
+        }
+      }
+    }),
     // A closed file keeps its problems only when the whole workspace is checked, from what is on disk.
     vscode.workspace.onDidCloseTextDocument((document) => {
       diagnostics.delete(document.uri);

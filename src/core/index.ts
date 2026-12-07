@@ -40,6 +40,8 @@ export class Index {
   private generatedClasses = new Map<string, Sym[]>();
   /** Flattened per-file symbols with lower-cased names for workspace symbol search; rebuilt on demand after a change. */
   private searchIndex?: { uri: string; items: { sym: Sym; name: string; fqn: string }[] }[];
+  /** First declarations bucketed by lower-case initial character code, for fast unqualified completion. */
+  private byInitial: Partial<Record<NameKind, Map<number, Sym[]>>> = {};
   /** The extension attributes Magento's extension_attributes.xml files give an interface, by its lower-case name. */
   private readonly extensionTable = new Map<string, ExtensionAttribute[]>();
   /** Every use of a hook or a route, by its kind and name, with the file it is in. */
@@ -66,12 +68,12 @@ export class Index {
     });
   }
 
-  /** Adds a file, or replaces what the index held for it. */
-  set(info: FileInfo): void {
+  /** Adds a file, or replaces what the index held for it. Returns true when declarations changed, false on a body-only edit. */
+  set(info: FileInfo): boolean {
     const previous = this.files.get(info.uri);
     if (previous && sameFileDeclarations(previous, info)) {
       // Only offsets and/or body statements changed: update offsets on the existing Sym objects so every
-      // cross-file cache (memberCache, lineages, children, methodsByName, searchIndex) stays valid.
+      // cross-file cache (memberCache, lineages, children, methodsByName, searchIndex, byInitial) stays valid.
       syncOffsets(previous.symbols, info.symbols);
       const byStart = new Map<number, Sym>();
       const record = (syms: Sym[]): void => {
@@ -88,7 +90,7 @@ export class Index {
       info.symbols = previous.symbols;
       info.byStart = byStart;
       this.files.set(info.uri, info);
-      return;
+      return false;
     }
     this.delete(info.uri);
     this.memberCache.clear();
@@ -99,6 +101,7 @@ export class Index {
     this.children = undefined;
     this.methodsByName = undefined;
     this.searchIndex = undefined;
+    this.byInitial = {};
     this.files.set(info.uri, info);
     for (const use of info.keys) {
       const key = `${use.kind}:${use.name}`;
@@ -131,6 +134,7 @@ export class Index {
         table.set(key, [sym]);
       }
     }
+    return true;
   }
 
   delete(uri: string): void {
@@ -147,6 +151,7 @@ export class Index {
     this.children = undefined;
     this.methodsByName = undefined;
     this.searchIndex = undefined;
+    this.byInitial = {};
     for (const key of new Set(info.keys.map((use) => `${use.kind}:${use.name}`))) {
       const rest = this.keyTable.get(key)?.filter((other) => other.uri !== uri);
       if (rest?.length) {
@@ -208,6 +213,31 @@ export class Index {
   each(table: NameKind, each: (sym: Sym) => boolean | void): void {
     for (const syms of this.tables[table].values()) {
       if (each(syms[0]) === false) {
+        return;
+      }
+    }
+  }
+
+  /** Calls `each` with the first declaration of every name in `table` whose short name starts with lower-case char code `initial`. */
+  eachInitial(table: NameKind, initial: number, each: (sym: Sym) => boolean | void): void {
+    let buckets = this.byInitial[table];
+    if (!buckets) {
+      buckets = new Map();
+      for (const syms of this.tables[table].values()) {
+        const sym = syms[0];
+        const code = sym.name.charCodeAt(0);
+        const key = code >= 65 && code <= 90 ? code + 32 : code;
+        const list = buckets.get(key);
+        if (list) {
+          list.push(sym);
+        } else {
+          buckets.set(key, [sym]);
+        }
+      }
+      this.byInitial[table] = buckets;
+    }
+    for (const sym of buckets.get(initial) ?? NONE) {
+      if (each(sym) === false) {
         return;
       }
     }
