@@ -430,4 +430,43 @@ class Hooked extends Base { public $plain { get => parent::$plain::get(); } }
       'undefined-property Access to undeclared static property Base::$nope',
     ]);
   });
+
+  test('non-exhaustive match on a known enum reports missing cases', () => {
+    expect(problems(`
+enum Status {
+    case Open; case Pending; case Closed;
+    public function selfMatch(): int {
+        return match ($this) { self::Open => 1, self::Pending => 2, self::Closed => 3 };
+    }
+}
+function label(Status $s): string {
+    return match ($s) {
+        Status::Open => 'open',
+    };
+}
+function ok(Status $s): string {
+    return match ($s) {
+        Status::Open => 'open',
+        default => 'other',
+    };
+}
+function all(Status $s): string {
+    return match ($s) {
+        Status::Open => 'a',
+        Status::Pending, Status::Closed => 'b',
+    };
+}
+`)).toEqual([
+      'match-enum Non-exhaustive match on Status: missing Pending, Closed',
+    ]);
+  });
+
+  test('.phpstorm.meta.php override() placeholder calls are not flagged as too-few-arguments', () => {
+    const index = new Index();
+    const target = openDoc('file:///Container.php', '<?php class Container { public function get(string $id, bool $strict): mixed { return null; } }');
+    const meta = openDoc('file:///.phpstorm.meta.php', "<?php namespace PHPSTORM_META; override(\\Container::get(0), map(['' => '@']));");
+    index.set(target.info);
+    index.set(meta.info);
+    expect(check(new Service(index), meta, { undefinedNames: false })).toEqual([]);
+  });
 });

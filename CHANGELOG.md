@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Ergonomic editing, modern PHP 8 intelligence, and `.phpstorm.meta.php` support:
+  - **`.` → `->` smart object completion & postfix completions:** typing `.`
+    after an object expression offers its members (replacing `.` with `->` on
+    accept), plus postfix templates (`if`, `ifn`, `null`, `notnull`, `foreach`,
+    `return`, `throw`, `isset`, `empty`, `count`, `var`) that expand in place.
+  - **Control-flow exit highlighting:** placing the cursor on `function`/`fn`,
+    `return`, `throw`, `yield`, `switch`, `for`, `foreach`, `while`, `do`,
+    `break`, or `continue` highlights all matching exits of that function or
+    loop (respecting `break N;` / `continue N;`).
+  - **Enum `match` exhaustiveness & quick fix:** warns when a `match` on a
+    known `enum` without a `default` arm misses cases (`match-enum`), and offers
+    an **Add missing enum cases** quick fix.
+  - **Bulk constructor property promotion:** placing the cursor on
+    `__construct` (or any eligible parameter) offers **Promote N constructor
+    properties** to convert all eligible property assignments at once while
+    preserving property declaration order.
+  - **`.phpstorm.meta.php` return-type overrides (`src/core/meta.ts`):** reads
+    `override(..., map(...))`, `type(N)`, and `elementType(N)` so container
+    locators and factories resolve to exact types, and silences placeholder-call
+    argument warnings inside `.phpstorm.meta.php` directives.
 - Faster cold workspace indexing and lower index memory:
   - **Outline parse mode (`indexDoc`):** skips balanced `{ ... }` function,
     method, and property-hook bodies during background indexing unless a file

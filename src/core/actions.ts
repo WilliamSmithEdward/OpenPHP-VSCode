@@ -1,6 +1,6 @@
 /** Quick fixes and refactorings: the edits that settle a problem the checks report, or rewrite code on request. Offsets in, edits out. */
 import { pathAt, walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Match, type Node, type Property, type Switch, type Ternary, type Use } from './ast';
-import { unimplemented, unusedImports, type Import, type ProblemCode } from './checks';
+import { missingEnumCases, unimplemented, unusedImports, type Import, type ProblemCode } from './checks';
 import { lex } from './lexer';
 import { openDoc, paramsEnd, paramType, stored, type Doc, type Service, type Span } from './service';
 import { contextAt, importEdit, resolveName, resolveType, type NameContext, type Sym } from './symbols';
@@ -350,44 +350,69 @@ function generate(doc: Doc, path: Node[], touches: (span: Span) => boolean): Act
  */
 function promote(doc: Doc, cls: ClassDecl, touches: (span: Span) => boolean): Action[] {
   const ctor = cls.members.find((member): member is FunctionDecl => member.kind === 'Function' && member.name?.name.toLowerCase() === '__construct');
-  const param = ctor?.params.find((candidate) => touches(candidate.name));
-  if (!ctor?.body || cls.classKind === 'interface' || !param || param.modifiers.length > 0 || param.variadic || param.byRef || param.attrs?.length) {
+  if (!ctor?.body || cls.classKind === 'interface') {
     return [];
   }
-  const property = cls.members.find((member): member is Property => member.kind === 'Property' && member.items.some((item) => item.name.name === param.name.name));
-  if (!property || property.items.length !== 1 || property.items[0].default || property.hooks || property.attrs?.length
-    || property.modifiers.some((modifier) => /^(static|var|abstract)$/i.test(modifier))
-    || (param.type && (property.type?.text ?? '') !== param.type.text)) {
+  const param = ctor.params.find((candidate) => touches(candidate.name));
+  const onCtor = ctor.name !== undefined && touches(ctor.name);
+  if (!param && !onCtor) {
     return [];
   }
   // PHP keeps properties in the order they are declared, a constructor's promoted ones where the constructor is, and
   // `var_dump`, `json_encode` and `(array)` show that order: it must not change.
   type Param = FunctionDecl['params'][number];
-  const order = (promoted: (candidate: Param) => boolean, skip?: Property): string[] => cls.members.flatMap((member) =>
+  const order = (promoted: (candidate: Param) => boolean, skip: Set<Property>): string[] => cls.members.flatMap((member) =>
     member === ctor ? ctor.params.filter(promoted).map((each) => each.name.name)
-      : member.kind === 'Property' && member !== skip ? member.items.map((item) => item.name.name) : []);
-  const before = order((each) => each.modifiers.length > 0);
-  const after = order((each) => each.modifiers.length > 0 || each === param, property);
-  if (before.join(' ') !== after.join(' ')) {
-    return [];
-  }
-  const name = param.name.name.slice(1);
+      : member.kind === 'Property' && !skip.has(member) ? member.items.map((item) => item.name.name) : []);
   // Only `$this->a = $a;` statements may come before the one that is folded in, so nothing reads the property first.
   const assigns = (stmt: Node): string | undefined => {
     const expr = stmt.kind === 'Simple' && stmt.keyword === 'expr' ? stmt.exprs[0] : undefined;
     return expr?.kind === 'Assign' && expr.op === '=' && expr.target.kind === 'Member' && expr.target.object.kind === 'Variable' && expr.target.object.name === '$this'
       && expr.target.name.kind === 'Ident' && expr.value.kind === 'Variable' && `$${expr.target.name.name}` === expr.value.name ? expr.target.name.name : undefined;
   };
-  const at = ctor.body.findIndex((stmt) => assigns(stmt) === name);
-  if (at < 0 || ctor.body.slice(0, at).some((stmt) => !assigns(stmt))) {
-    return [];
+  const matchOf = (candidate: Param): { param: Param; property: Property; at: number } | undefined => {
+    if (candidate.modifiers.length > 0 || candidate.variadic || candidate.byRef || candidate.attrs?.length) {
+      return undefined;
+    }
+    const property = cls.members.find((member): member is Property => member.kind === 'Property' && member.items.some((item) => item.name.name === candidate.name.name));
+    if (!property || property.items.length !== 1 || property.items[0].default || property.hooks || property.attrs?.length
+      || property.modifiers.some((modifier) => /^(static|var|abstract)$/i.test(modifier))
+      || (candidate.type && (property.type?.text ?? '') !== candidate.type.text)) {
+      return undefined;
+    }
+    const at = ctor.body!.findIndex((stmt) => assigns(stmt) === candidate.name.name.slice(1));
+    if (at < 0 || ctor.body!.slice(0, at).some((stmt) => !assigns(stmt))) {
+      return undefined;
+    }
+    return { param: candidate, property, at };
+  };
+  const before = order((each) => each.modifiers.length > 0, new Set());
+  const out: Action[] = [];
+  if (param) {
+    const one = matchOf(param);
+    if (one && before.join(' ') === order((each) => each.modifiers.length > 0 || each === one.param, new Set([one.property])).join(' ')) {
+      const type = one.param.type || !one.property.type ? '' : `${one.property.type.text} `;
+      out.push({
+        title: `Promote ${one.param.name.name} to a constructor property`,
+        edits: [{ start: one.param.start, end: one.param.start, text: `${one.property.modifiers.join(' ')} ${type}` }, cut(doc.src, one.property), cut(doc.src, ctor.body[one.at])],
+        refactor: 'rewrite',
+      });
+    }
   }
-  const type = param.type || !property.type ? '' : `${property.type.text} `;
-  return [{
-    title: `Promote $${name} to a constructor property`,
-    edits: [{ start: param.start, end: param.start, text: `${property.modifiers.join(' ')} ${type}` }, cut(doc.src, property), cut(doc.src, ctor.body[at])],
-    refactor: 'rewrite',
-  }];
+  const all = ctor.params.map(matchOf).filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
+  if (all.length >= 2) {
+    const promotedSet = new Set(all.map((entry) => entry.param));
+    const skippedProps = new Set(all.map((entry) => entry.property));
+    if (before.join(' ') === order((each) => each.modifiers.length > 0 || promotedSet.has(each), skippedProps).join(' ')) {
+      const edits: Edit[] = [];
+      for (const entry of all) {
+        const type = entry.param.type || !entry.property.type ? '' : `${entry.property.type.text} `;
+        edits.push({ start: entry.param.start, end: entry.param.start, text: `${entry.property.modifiers.join(' ')} ${type}` }, cut(doc.src, entry.property), cut(doc.src, ctor.body[entry.at]));
+      }
+      out.push({ title: `Promote ${all.length} constructor properties`, edits, refactor: 'rewrite' });
+    }
+  }
+  return out;
 }
 
 /** A method for each one a class inherits from a parent class and may override, calling the parent's. */
@@ -1523,6 +1548,34 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
     }
     if (cls) {
       out.push(...promote(doc, cls, touches));
+    }
+    const matchNode = path.findLast((node): node is Extract<Node, { kind: 'Match' }> => node.kind === 'Match');
+    if (matchNode) {
+      const gap = missingEnumCases(service, doc, matchNode);
+      if (gap) {
+        const ctx = contextAt(doc.info, matchNode.start);
+        const existingStatic = matchNode.arms.flatMap((arm) => arm.conds)
+          .find((cond): cond is Extract<Node, { kind: 'Static' }> => cond.kind === 'Static' && cond.class.kind === 'Name');
+        const enumName = existingStatic ? (existingStatic.class as Extract<Node, { kind: 'Name' }>).name
+          : resolveName(ctx, gap.enumSym.name, 'class').toLowerCase() === gap.enumSym.fqn.toLowerCase() ? gap.enumSym.name : `\\${gap.enumSym.fqn}`;
+        const closeBrace = doc.src.lastIndexOf('}', matchNode.end);
+        if (closeBrace > matchNode.start) {
+          const lineStartOffset = doc.src.lastIndexOf('\n', matchNode.start) + 1;
+          const matchIndent = doc.src.slice(lineStartOffset, matchNode.start).match(/^[ \t]*/)?.[0] ?? '';
+          const armIndent = `${matchIndent}    `;
+          const lastArm = matchNode.arms[matchNode.arms.length - 1];
+          const needsComma = lastArm !== undefined && !doc.src.slice(lastArm.end, closeBrace).trimStart().startsWith(',');
+          const added = gap.missing.map((item) => `${armIndent}${enumName}::${item.name} => null,`).join('\n');
+          const edits: Edit[] = [];
+          if (needsComma) {
+            edits.push({ start: lastArm.end, end: lastArm.end, text: ',' });
+          }
+          const insertAt = doc.src.lastIndexOf('\n', closeBrace);
+          const beforeClose = insertAt >= matchNode.start ? insertAt + 1 : closeBrace;
+          edits.push({ start: beforeClose, end: beforeClose, text: insertAt >= matchNode.start ? `${added}\n` : `\n${added}\n${matchIndent}` });
+          out.push({ title: `Add missing enum ${gap.missing.length === 1 ? 'case' : 'cases'}`, edits, fixes: 'match-enum' });
+        }
+      }
     }
     out.push(...rewrites(service, doc, span, path));
   }

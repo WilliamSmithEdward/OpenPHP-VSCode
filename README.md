@@ -57,7 +57,7 @@ the same steps.
 
 | Feature | Notes |
 | --- | --- |
-| Completion | Members after `->` and `::`, inherited, from traits and from `@property`, `@method` and `@mixin`; variables in scope; classes, functions, constants and keywords. A class from another namespace adds its `use` line. Where an argument starts, the parameters the call has yet to be given, as `name:`, for PHP 8.0 and later. Inside `$row['']`, the keys of an array shape. After `function` in a class, the methods it may override, written out with a body that calls the parent. In a doc comment, its tags; `/**` above a declaration writes one. |
+| Completion | Members after `->` and `::` (and `.` on an object, replacing `.` with `->`), inherited, from traits and from `@property`, `@method` and `@mixin`; postfix templates (`$items.foreach`, `$user.if`, `$expr.return`, etc.); variables in scope; classes, functions, constants and keywords. A class from another namespace adds its `use` line. Where an argument starts, the parameters the call has yet to be given, as `name:`, for PHP 8.0 and later. Inside `$row['']`, the keys of an array shape. After `function` in a class, the methods it may override, written out with a body that calls the parent. In a doc comment, its tags; `/**` above a declaration writes one. |
 | Hover | One line in the layout of Visual Studio's Quick Info, `string User::getName()`, then the doc comment's summary, `Parameters:`, `Returns:` and `Exceptions:`. A method without a doc comment shows the one it overrides. PHP's own functions, methods, classes and constants show the PHP manual's description of them, and link to their page there, and so do the constructs written like functions: `array(`, `isset(`, `echo`, `require`. A doc comment's Markdown is kept, tables and lists and code; a rule of `=====` or `-----` makes no heading, a banner or a heading is bold at the size of the words around it, and `<b>`, `<code>`, `<pre>`, `{@see}` and `{@link}` are shown as what they mean. A literal shows its value as `var_dump` prints it, and so do `Name::class` and the magic constants the file settles, such as `__CLASS__` and `__METHOD__`; `__FILE__`, `__DIR__` and `static::class` show no value, since the file does not hold it. |
 | Signature help | The parameters of a function, method or constructor, with the one being typed marked and its `@param` text; for PHP's own, what the manual says of the parameter. |
 | Inlay hints | Parameter names before literal arguments, or before all; double-click makes a named argument. Optionally, inferred variable types, closure parameter types and return types; double-click writes a return type PHP can enforce. |
@@ -74,7 +74,7 @@ the same steps.
 | Go to Definition | Classes, functions, constants, methods, properties, class constants, enum cases and local variables. |
 | Go to Declaration, Type Definition | From a method to the one it overrides or implements; from a variable, property or call to its type's class. |
 | Go to Implementation, Type Hierarchy | The classes below a class or interface and their versions of a method. |
-| Find All References, Highlight | Across the workspace for declarations, within the function for variables. Highlights mark writes apart from reads. |
+| Find All References, Highlight | Across the workspace for declarations, within the function for variables. Highlights mark writes apart from reads, and placing the cursor on `function`, `return`, `throw`, `yield`, `switch`, loops, `break` or `continue` highlights all matching exits. |
 | Call Hierarchy | Callers and callees of a function or method; on a class name, of its constructor. |
 | Show Dependencies, Show Dependants | What the class or function at the cursor names, and what names it. |
 | Outline, Go to Symbol | The file's declarations, and workspace symbol search. `GrSe` finds `GreeterService`; `User::sa` finds `App\User::save`. |
@@ -90,7 +90,7 @@ the same steps.
 | Feature | Notes |
 | --- | --- |
 | Syntax errors | Reported as you type, for PHP 8.x, with what PHP's compiler refuses in code that parses, and syntax newer than the project's PHP version. |
-| Problems | Unused imports and variables, undefined classes, functions, methods and constants, wrong argument counts and literal types, unimplemented methods, PSR-4 mismatches and more. Dead code and unused private members are dimmed. See [Problems](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#problems). |
+| Problems | Unused imports and variables, undefined classes, functions, methods and constants, wrong argument counts and literal types, unimplemented methods, non-exhaustive `match` on enums, PSR-4 mismatches and more. Dead code and unused private members are dimmed. See [Problems](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#problems). |
 | Project analyzers | The project's PHPStan, Psalm and PHP_CodeSniffer run on save, and their problems are listed beside OpenPHP's. **Analyse Workspace** runs them over the whole project. |
 | Quick fixes | Import a class, remove unused imports, fix a namespace for PSR-4, correct a misspelt name, implement missing methods, create a missing method or function, create a missing class, interface or trait in the file composer.json's PSR-4 map gives it, and ignore a problem on its line. Fix All removes unused imports. |
 | Rename | Every reference across files, including method names in callable arrays, `'Class::method'` strings and the attributes of PHPUnit and Symfony. Renaming a class renames its file when the file is named after it. |
@@ -116,7 +116,7 @@ the same steps.
 | --- | --- |
 | Blade | Coloring, directive completion, components and their attributes, Livewire properties and actions, view, config, translation and route links, and PHP features inside echoes and directives. See [Frameworks](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#frameworks-in-detail). |
 | Laravel | Eloquent columns from migrations, facades, container bindings, gates and policies. |
-| ide.json | Completion in strings that a project's or package's `ide.json` describes, and its code templates through **New from Package Template...**. |
+| ide.json & `.phpstorm.meta.php` | Completion in strings that a project's or package's `ide.json` describes, its code templates through **New from Package Template...**, and `.phpstorm.meta.php` `override()` return-type rules (`map()`, `type()`, `elementType()`). |
 | WordPress, Symfony | Hook names and route names are completed and linked to where they are declared. |
 | CodeIgniter 3 | Models and libraries loaded with `$this->load` are properties of the class. |
 | Magento 2 | Generated factories, proxies and interceptors, and the virtual types of `di.xml`, are classes with types. |

@@ -10,6 +10,7 @@ import { argument, keyAt } from './keys';
 import { dumped, foldLiteral, foldText } from './fold';
 import { lex } from './lexer';
 import { MAGENTO_GENERATOR } from './magento';
+import { isMetaFile } from './meta';
 import { parse } from './parser';
 import { parseDoc, splitTop, type DocNotes } from './phpdoc';
 import { versionNumber } from './versions';
@@ -44,7 +45,7 @@ function populateByStart(syms: Sym[], byStart: Map<number, Sym>): void {
 export function indexDoc(uri: string, src: string): FileInfo {
   const blade = /\.blade\.php$/i.test(uri);
   const code = blade ? bladeCode(src) : src;
-  const { program } = parse(code, blade, !NEEDS_BODIES.test(code));
+  const { program } = parse(code, blade, !isMetaFile(uri) && !NEEDS_BODIES.test(code));
   return analyze(uri, program, code, true);
 }
 
@@ -98,6 +99,10 @@ export interface Completion {
   deprecated?: boolean;
   /** A `use` line to add with the completion. */
   importEdit?: { offset: number; text: string };
+  /** Extra edits to apply alongside the completion (e.g. replacing `.` with `->` or removing a postfix target). */
+  edits?: { start: number; end: number; text: string }[];
+  /** A VS Code snippet string to insert directly instead of plain text. */
+  snippet?: string;
   /** A method declared by the completion: the statement its body starts with, empty for none. The editor adds the braces. */
   body?: string;
 }
@@ -908,8 +913,63 @@ export class Service {
    * a `Foo::class` argument names, and `T[]` or `iterable<T>` an element's type.
    */
   private returned(doc: Doc, call: Call, sym: Sym, depth: number, bound = new Map<string, string>(), outer: readonly string[] = []): string | undefined {
+    const metaType = this.metaReturnType(doc, call, sym, depth);
+    if (metaType) {
+      return metaType;
+    }
     this.bindArgs(doc, call, sym, depth, bound);
     return bind(sym.type, bound, [...(sym.templates ?? []), ...outer]);
+  }
+
+  /** Evaluates `.phpstorm.meta.php` `override(...)` rules for a function or method call. */
+  private metaReturnType(doc: Doc, call: Call, sym: Sym, depth: number): string | undefined {
+    const keys: string[] = [];
+    if (sym.container) {
+      keys.push(`${sym.container}::${sym.name}`);
+      for (const ancestor of this.index.hierarchy(sym.container)) {
+        if (ancestor.fqn.toLowerCase() !== sym.container.toLowerCase()) {
+          keys.push(`${ancestor.fqn}::${sym.name}`);
+        }
+      }
+    } else {
+      keys.push(sym.fqn);
+    }
+    for (const key of keys) {
+      for (const rule of this.index.metaOverrides(key)) {
+        const arg = call.args[rule.arg]?.value;
+        if (!arg) {
+          continue;
+        }
+        if (rule.kind === 'type') {
+          const t = this.typeOf(doc, arg, depth + 1);
+          if (t) {
+            return t;
+          }
+        } else if (rule.kind === 'elementType') {
+          const elem = elementOf(this.typeOf(doc, arg, depth + 1));
+          if (elem) {
+            return elem;
+          }
+        } else if (rule.kind === 'map' && rule.map) {
+          if (arg.kind === 'Static' && arg.member.kind === 'Ident' && arg.member.name.toLowerCase() === 'class') {
+            const clsType = this.classType(doc, this.scopeAt(doc, arg.start), arg.class, depth + 1);
+            const pattern = rule.map[''];
+            if (clsType && pattern) {
+              return pattern.includes('@') ? pattern.replace('@', clsType) : pattern;
+            }
+          } else if (arg.kind === 'Literal' && arg.type === 'string' && !arg.parts) {
+            const folded = foldLiteral('string', doc.src.slice(arg.start, arg.end))?.value;
+            if (typeof folded === 'string') {
+              const mapped = rule.map[folded];
+              if (mapped && !mapped.includes('@')) {
+                return mapped.startsWith('\\') ? mapped : `\\${mapped}`;
+              }
+            }
+          }
+        }
+      }
+    }
+    return undefined;
   }
 
   /** Binds the callee's own templates from the arguments of a call to it, into `bound`; see `returned`. */
@@ -1962,6 +2022,19 @@ export class Service {
         (candidate.kind === 'Member' || candidate.kind === 'Static') && candidate.opEnd === opEnd);
       return node ? this.memberCompletions(doc, scope, node, item) : [];
     }
+    // `.` after an expression (not `..`, `...`, float, string or comment): offer object members replacing `.` with `->`, plus postfix templates.
+    const dot = /(?<![.\d])\.\s*([A-Za-z_]\w*)?$/.exec(before);
+    if (dot) {
+      const dotOffset = offset - dot[0].length;
+      const commentStart = doc.src.lastIndexOf('/**', dotOffset);
+      const inComment = commentStart >= 0 && doc.src.lastIndexOf('*/', dotOffset) < commentStart;
+      if (!inComment) {
+        const dotResults = this.dotCompletions(doc, scope, dotOffset, dot[1] ?? '', item);
+        if (dotResults.length > 0) {
+          return dotResults;
+        }
+      }
+    }
     if (/\$\w*$/.test(before)) {
       const names = this.eventsOf(scope).filter((event) => event.at <= offset).map((event) => event.name);
       // A variable of the function says what it is as its hover does; a superglobal is not one.
@@ -2209,14 +2282,208 @@ export class Service {
     return sym.fqn.includes('\\') && !taken && context.insertAt >= context.start;
   }
 
-  private memberCompletions(doc: Doc, scope: Scope, node: Member | Static, item: (sym: Sym, extra?: Partial<Completion>) => Completion): Completion[] {
-    const isStatic = node.kind === 'Static';
-    const type = isStatic ? this.classType(doc, scope, node.class) : this.typeOf(doc, node.object);
-    // `parent::`, `self::` and `static::` reach instance methods as well as static members.
-    const viaKeyword = isStatic && node.class.kind === 'Name' && /^(parent|self|static)$/i.test(node.class.name);
+  /**
+   * Highlights matching control-flow exits when the caret is on `function`/`fn`,
+   * `return`, `throw`, `yield`, `switch`, `for`, `foreach`, `while`, `do`,
+   * `break`, or `continue`.
+   */
+  controlFlowHighlights(doc: Doc, offset: number): Span[] {
+    const path = pathAt(doc.program, offset);
+    const keywordSpan = (start: number, expected: RegExp): Span | undefined => {
+      const match = expected.exec(doc.src.slice(start, start + 16));
+      return match ? { start, end: start + match[0].length } : undefined;
+    };
+    const inSpan = (span: Span | undefined): boolean => span !== undefined && offset >= span.start && offset <= span.end;
+
+    // Function exit highlighting: function/fn <-> return / throw / yield
+    let onFnExit = false;
+    let enclosingFn: FunctionDecl | undefined;
+    for (let i = path.length - 1; i >= 0; i--) {
+      const node = path[i];
+      if (!onFnExit) {
+        if (node.kind === 'Simple' && node.keyword === 'return' && inSpan(keywordSpan(node.start, /^return\b/i))) {
+          onFnExit = true;
+        } else if (node.kind === 'Unary' && (node.op === 'throw' || node.op === 'yield' || node.op === 'yield from')
+          && inSpan(keywordSpan(node.start, /^(throw|yield(?:\s+from)?)\b/i))) {
+          onFnExit = true;
+        } else if (node.kind === 'Function' && inSpan(keywordSpan(node.start, /^(?:(?:public|protected|private|static|abstract|final)\s+)*(function|fn)\b/i))) {
+          const fnWord = /\b(function|fn)\b/i.exec(doc.src.slice(node.start, Math.min(node.end, node.start + 64)));
+          if (fnWord && offset >= node.start + fnWord.index && offset <= node.start + fnWord.index + fnWord[0].length) {
+            onFnExit = true;
+          }
+        }
+      }
+      if (node.kind === 'Function') {
+        enclosingFn = node;
+        break;
+      }
+    }
+    if (onFnExit && enclosingFn) {
+      const spans: Span[] = [];
+      const fnWord = /\b(function|fn)\b/i.exec(doc.src.slice(enclosingFn.start, Math.min(enclosingFn.end, enclosingFn.start + 64)));
+      if (fnWord) {
+        spans.push({ start: enclosingFn.start + fnWord.index, end: enclosingFn.start + fnWord.index + fnWord[0].length });
+      }
+      for (const stmt of enclosingFn.body ?? (enclosingFn.expr ? [enclosingFn.expr] : [])) {
+        walk(stmt, (inner) => {
+          if (inner.kind === 'Function' || inner.kind === 'Class') {
+            return false;
+          }
+          if (inner.kind === 'Simple' && inner.keyword === 'return') {
+            const sp = keywordSpan(inner.start, /^return\b/i);
+            if (sp) {
+              spans.push(sp);
+            }
+          } else if (inner.kind === 'Unary' && (inner.op === 'throw' || inner.op === 'yield' || inner.op === 'yield from')) {
+            const sp = keywordSpan(inner.start, /^(throw|yield(?:\s+from)?)\b/i);
+            if (sp) {
+              spans.push(sp);
+            }
+          }
+          return true;
+        });
+      }
+      return spans.length > 1 ? spans : [];
+    }
+
+    // Loop / switch exit highlighting: for/foreach/while/do/switch <-> break / continue
+    const isBreakable = (node: Node): boolean => node.kind === 'Loop' || node.kind === 'Foreach' || node.kind === 'Switch';
+    const breakLevel = (node: Node): number => {
+      if (node.kind === 'Simple' && (node.keyword === 'break' || node.keyword === 'continue')) {
+        const arg = node.exprs[0];
+        if (arg?.kind === 'Literal' && arg.type === 'int') {
+          const parsed = Number.parseInt(doc.src.slice(arg.start, arg.end), 10);
+          if (parsed >= 1) {
+            return parsed;
+          }
+        }
+      }
+      return 1;
+    };
+    let targetLoop: Node | undefined;
+    const innermost = path[path.length - 1];
+    if (innermost?.kind === 'Simple' && (innermost.keyword === 'break' || innermost.keyword === 'continue')
+      && inSpan(keywordSpan(innermost.start, /^(break|continue)\b/i))) {
+      let levels = breakLevel(innermost);
+      for (let i = path.length - 2; i >= 0; i--) {
+        if (path[i].kind === 'Function' || path[i].kind === 'Class') {
+          break;
+        }
+        if (isBreakable(path[i]) && --levels === 0) {
+          targetLoop = path[i];
+          break;
+        }
+      }
+    } else {
+      for (let i = path.length - 1; i >= 0; i--) {
+        const node = path[i];
+        if (isBreakable(node) && inSpan(keywordSpan(node.start, /^(for|foreach|while|do|switch)\b/i))) {
+          targetLoop = node;
+          break;
+        }
+      }
+    }
+    if (!targetLoop) {
+      return [];
+    }
+    const spans: Span[] = [];
+    const head = keywordSpan(targetLoop.start, /^(for|foreach|while|do|switch)\b/i);
+    if (head) {
+      spans.push(head);
+    }
+    const visitLoop = (root: Node, depth: number): void => {
+      walk(root, (inner) => {
+        if (inner.kind === 'Function' || inner.kind === 'Class') {
+          return false;
+        }
+        if (inner !== root && isBreakable(inner)) {
+          visitLoop(inner, depth + 1);
+          return false;
+        }
+        if (inner.kind === 'Simple' && (inner.keyword === 'break' || inner.keyword === 'continue') && breakLevel(inner) === depth) {
+          const sp = keywordSpan(inner.start, /^(break|continue)\b/i);
+          if (sp) {
+            spans.push(sp);
+          }
+        }
+        return true;
+      });
+    };
+    // Walk children of targetLoop at depth 1 (avoiding re-matching targetLoop itself as a nested loop).
+    const bodies: Node[] = targetLoop.kind === 'Switch' ? targetLoop.cases
+      : targetLoop.kind === 'Loop' || targetLoop.kind === 'Foreach' ? [targetLoop.body] : [];
+    for (const body of bodies) {
+      visitLoop(body, 1);
+    }
+    return spans.length > 1 ? spans : [];
+  }
+
+  /** Smart `.` -> `->` object member completions plus postfix templates (`$x.foreach`, `$x.if`, `$x.return`, etc.). */
+  private dotCompletions(
+    doc: Doc,
+    scope: Scope,
+    dotOffset: number,
+    prefix: string,
+    item: (sym: Sym, extra?: Partial<Completion>) => Completion,
+  ): Completion[] {
+    const path = pathAt(doc.program, dotOffset);
+    // Find the Binary `.` node or the expression ending right at `dotOffset`.
+    const bin = path.findLast((node) => node.kind === 'Binary' && node.op === '.' && node.left.end <= dotOffset && dotOffset <= node.end);
+    const expr = bin?.kind === 'Binary' ? bin.left : path.findLast((node) => node.end === dotOffset && node.kind !== 'Program' && node.kind !== 'Block' && node.kind !== 'Simple');
+    if (!expr || expr.kind === 'Missing' || (expr.kind === 'Literal' && expr.type === 'string')) {
+      return [];
+    }
+    const out: Completion[] = [];
+    const needle = prefix.toLowerCase();
+    // 1. Object members: replace `.` with `->` on accept.
+    const type = this.typeOf(doc, expr);
+    const classes = classParts(type);
+    if (classes.length > 0) {
+      const replaceDot = [{ start: dotOffset, end: dotOffset + 1, text: '->' }];
+      for (const member of this.collectMembers(scope, classes, false, false, item, { edits: replaceDot })) {
+        if (!needle || fuzzy(member.label, needle)) {
+          out.push(member);
+        }
+      }
+    }
+    // 2. Postfix templates: remove `<expr>.` and insert the expanded template.
+    const rawExpr = doc.src.slice(expr.start, expr.end).trim();
+    if (rawExpr && !rawExpr.includes('\n')) {
+      const esc = rawExpr.replace(/[$}\\]/g, '\\$&');
+      const deleteTarget = [{ start: expr.start, end: dotOffset + 1, text: '' }];
+      const templates: [string, string, string][] = [
+        ['if', `if (${rawExpr})`, `if (${esc}) {\n\t$0\n}`],
+        ['ifn', `if (!${rawExpr})`, `if (!${esc}) {\n\t$0\n}`],
+        ['null', `if (${rawExpr} === null)`, `if (${esc} === null) {\n\t$0\n}`],
+        ['notnull', `if (${rawExpr} !== null)`, `if (${esc} !== null) {\n\t$0\n}`],
+        ['foreach', `foreach (${rawExpr} as $item)`, `foreach (${esc} as \\\$\${1:item}) {\n\t$0\n}`],
+        ['return', `return ${rawExpr};`, `return ${esc};$0`],
+        ['throw', `throw ${rawExpr};`, `throw ${esc};$0`],
+        ['isset', `isset(${rawExpr})`, `isset(${esc})$0`],
+        ['empty', `empty(${rawExpr})`, `empty(${esc})$0`],
+        ['count', `count(${rawExpr})`, `count(${esc})$0`],
+        ['var', `$var = ${rawExpr};`, `\\\$\${1:var} = ${esc};$0`],
+      ];
+      for (const [label, detail, snippet] of templates) {
+        if (!needle || label.startsWith(needle)) {
+          out.push({ label, kind: 'keyword', detail, snippet, edits: deleteTarget });
+        }
+      }
+    }
+    return out;
+  }
+
+  private collectMembers(
+    scope: Scope,
+    classes: string[],
+    isStatic: boolean,
+    viaKeyword: boolean,
+    item: (sym: Sym, extra?: Partial<Completion>) => Completion,
+    extra: Partial<Completion> = {},
+  ): Completion[] {
     const inside = new Set(scope.classFqn ? this.index.hierarchy(scope.classFqn).map((cls) => cls.fqn) : []);
     const out: Completion[] = isStatic ? [{ label: 'class', kind: 'keyword' }] : [];
-    for (const fqn of classParts(type)) {
+    for (const fqn of classes) {
       for (const sym of this.index.members(fqn)) {
         const visible = sym.modifiers.includes('private') ? sym.container === scope.classFqn
           : sym.modifiers.includes('protected') ? inside.has(sym.container!)
@@ -2226,10 +2493,18 @@ export class Service {
         // Magic methods such as __construct are called by PHP, or through `parent::`, never through an object.
         const magic = sym.kind === 'method' && sym.name.startsWith('__') && !viaKeyword;
         if (visible && offered && !magic) {
-          out.push(item(sym, isStatic && sym.kind === 'property' ? { label: `$${sym.name}` } : {}));
+          out.push(item(sym, { ...extra, ...(isStatic && sym.kind === 'property' ? { label: `$${sym.name}` } : {}) }));
         }
       }
     }
     return out;
+  }
+
+  private memberCompletions(doc: Doc, scope: Scope, node: Member | Static, item: (sym: Sym, extra?: Partial<Completion>) => Completion): Completion[] {
+    const isStatic = node.kind === 'Static';
+    const type = isStatic ? this.classType(doc, scope, node.class) : this.typeOf(doc, node.object);
+    // `parent::`, `self::` and `static::` reach instance methods as well as static members.
+    const viaKeyword = isStatic && node.class.kind === 'Name' && /^(parent|self|static)$/i.test(node.class.name);
+    return this.collectMembers(scope, classParts(type), isStatic, viaKeyword, item);
   }
 }

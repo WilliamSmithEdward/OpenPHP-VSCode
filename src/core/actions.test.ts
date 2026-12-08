@@ -707,4 +707,48 @@ class B${at('class')}ox
     expect((await fixesAt('<?php\n/** Runs. */\nfunction r|un() {}\n')).titles).toEqual([]);
     expect((await fixesAt('<?php\nfunction r|un(): void {}\n')).apply('Add doc comment')).toBe('<?php\n/**\n *\n */\nfunction run(): void {}\n');
   });
+
+  test('adds missing enum cases to a non-exhaustive match', async () => {
+    const src = `<?php
+enum Color { case Red; case Green; case Blue; }
+function label(Color $c): string {
+    return match ($|c) {
+        Color::Red => 'r'
+    };
+}
+`;
+    const fixes = await fixesAt(src);
+    expect(fixes.titles).toContain('Add missing enum cases');
+    expect(fixes.apply('Add missing enum cases')).toBe(`<?php
+enum Color { case Red; case Green; case Blue; }
+function label(Color $c): string {
+    return match ($c) {
+        Color::Red => 'r',
+        Color::Green => null,
+        Color::Blue => null,
+    };
+}
+`);
+  });
+
+  test('promotes all eligible constructor properties in one refactoring', async () => {
+    const src = `<?php
+class Point {
+    private int $x;
+    private int $y;
+    public function __con|struct(int $x, int $y) {
+        $this->x = $x;
+        $this->y = $y;
+    }
+}
+`;
+    const fixes = await fixesAt(src);
+    expect(fixes.titles).toContain('Promote 2 constructor properties');
+    expect(fixes.apply('Promote 2 constructor properties')).toBe(`<?php
+class Point {
+    public function __construct(private int $x, private int $y) {
+    }
+}
+`);
+  });
 });

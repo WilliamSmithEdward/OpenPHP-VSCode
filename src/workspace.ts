@@ -13,6 +13,7 @@ import { globToRegExp, matchesAny } from './core/glob';
 import { Index } from './core/index';
 import type { KeyUse } from './core/keys';
 import { magentoXml, type ExtensionAttribute, type MagentoPlugin, type MagentoPreference } from './core/magento';
+import type { MetaOverride } from './core/meta';
 import { indexDoc, openDoc, Service, type Doc, type Span } from './core/service';
 import type { FileInfo, NameContext, Sym } from './core/symbols';
 import { mayMentionHash, wordFilter, wordFilterAndLines, wordHashes } from './core/words';
@@ -42,6 +43,7 @@ interface CachedFileEntry {
   extensions?: ExtensionAttribute[];
   preferences?: MagentoPreference[];
   plugins?: MagentoPlugin[];
+  meta?: MetaOverride[];
 }
 
 const yieldTick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -727,6 +729,7 @@ export class Workspace implements vscode.Disposable {
       ...(entry.extensions ? { extensions: entry.extensions } : {}),
       ...(entry.preferences ? { preferences: entry.preferences } : {}),
       ...(entry.plugins ? { plugins: entry.plugins } : {}),
+      ...(entry.meta ? { meta: entry.meta } : {}),
     };
     this.index.set(info);
     this.words.set(key, entry.words);
@@ -765,6 +768,7 @@ export class Workspace implements vscode.Disposable {
           ...(info.extensions ? { extensions: info.extensions } : {}),
           ...(info.preferences ? { preferences: info.preferences } : {}),
           ...(info.plugins ? { plugins: info.plugins } : {}),
+          ...(info.meta ? { meta: info.meta } : {}),
         }]);
       }
       await mkdir(this.storageDir.fsPath, { recursive: true });

@@ -2,6 +2,7 @@
 import { castType, MODEL, modelTable, type ColumnEvent } from './eloquent';
 import { hookPatternMatch, type KeyKind, type KeyUse } from './keys';
 import { generatedClass, MAGENTO_GENERATOR, type ExtensionAttribute, type MagentoPlugin, type MagentoPreference } from './magento';
+import type { MetaOverride } from './meta';
 import { keyOf, tableOf, type FileInfo, type NameKind, type Sym } from './symbols';
 
 const NONE: Sym[] = [];
@@ -59,6 +60,14 @@ export class Index {
   private readonly hookPatterns = new Map<string, { uri: string; use: KeyUse }[]>();
   /** What every migration adds to a table and drops from it, by the table's name, with the file it is in. */
   private readonly columnTable = new Map<string, { uri: string; event: ColumnEvent }[]>();
+  /** Return-type overrides from `.phpstorm.meta.php` files, keyed by lowercase `class::method` or `function`. */
+  private readonly metaTable = new Map<string, { uri: string; rule: MetaOverride }[]>();
+
+  /** `.phpstorm.meta.php` return-type overrides matching `callee` (`class::method` or `function`, any case). */
+  metaOverrides(callee: string): readonly MetaOverride[] {
+    const entries = this.metaTable.get(callee.toLowerCase());
+    return entries ? entries.map((entry) => entry.rule) : [];
+  }
 
   /** Magento DI preferences bound to `fqn`. */
   preferences(fqn: string): readonly MagentoPreference[] {
@@ -224,6 +233,14 @@ export class Index {
         this.pluginsByClass.set(classKey, [plugin]);
       }
     }
+    for (const rule of info.meta ?? []) {
+      const list = this.metaTable.get(rule.callee);
+      if (list) {
+        list.push({ uri: info.uri, rule });
+      } else {
+        this.metaTable.set(rule.callee, [{ uri: info.uri, rule }]);
+      }
+    }
     for (const sym of info.symbols) {
       const table = this.tables[tableOf(sym.kind)];
       const key = keyOf(tableOf(sym.kind), sym.fqn);
@@ -298,6 +315,14 @@ export class Index {
         this.pluginsByClass.set(key, rest);
       } else {
         this.pluginsByClass.delete(key);
+      }
+    }
+    for (const key of new Set((info.meta ?? []).map((rule) => rule.callee))) {
+      const rest = this.metaTable.get(key)?.filter((other) => other.uri !== uri);
+      if (rest?.length) {
+        this.metaTable.set(key, rest);
+      } else {
+        this.metaTable.delete(key);
       }
     }
     for (const sym of info.symbols) {

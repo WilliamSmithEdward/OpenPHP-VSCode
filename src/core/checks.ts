@@ -3,17 +3,19 @@
  * a name that resolves to nothing is reported only when it is written as a
  * plain name, never when a type had to be guessed to get there.
  */
-import { walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Namespace, type New, type Node, type Use, type UseItem, type Variable } from './ast';
+import { walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Match, type Namespace, type New, type Node, type Use, type UseItem, type Variable } from './ast';
 import type { Index } from './index';
 import { lex } from './lexer';
 import { magentoGenerates } from './magento';
+import { isMetaFile, isMetaOverrideTarget } from './meta';
 import type { Doc, Service, Span } from './service';
 import { contextAt, keyOf, resolveName, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
 import { newerSyntax } from './versions';
 
 export type ProblemCode = 'unused-import' | 'unused-variable' | 'undefined-class' | 'undefined-function' | 'undefined-method' | 'deprecated'
   | 'too-few-arguments' | 'argument-type' | 'not-instantiable' | 'unimplemented' | 'duplicate-key' | 'psr4' | 'php-version'
-  | 'unreachable' | 'unused-private' | 'undefined-constant' | 'undefined-property' | 'visibility' | 'undefined-variable' | 'return-type';
+  | 'unreachable' | 'unused-private' | 'undefined-constant' | 'undefined-property' | 'visibility' | 'undefined-variable' | 'return-type'
+  | 'match-enum';
 
 export interface Problem extends Span {
   code: ProblemCode;
@@ -174,6 +176,46 @@ export function unusedImports(doc: Doc): Import[] {
     at = token.end;
   }
   return remaining.filter(({ key }) => !found.has(key.slice(key.lastIndexOf(':') + 1).toLowerCase()));
+}
+
+/** Enum cases missing from a `match` expression on a single known enum without a `default` arm. */
+export function missingEnumCases(service: Service, doc: Doc, node: Match): { enumSym: Sym; missing: Sym[] } | undefined {
+  if (node.arms.some((arm) => arm.conds.length === 0)) {
+    return undefined;
+  }
+  const type = service.typeOf(doc, node.subject);
+  if (!type || !type.startsWith('\\') || type.includes('|') || type.includes('&')) {
+    return undefined;
+  }
+  const syms = service.index.lookup('class', type.slice(1));
+  if (syms.length !== 1 || syms[0].kind !== 'enum') {
+    return undefined;
+  }
+  const enumSym = syms[0];
+  const cases = (enumSym.members ?? []).filter((member) => member.kind === 'case');
+  if (cases.length === 0) {
+    return undefined;
+  }
+  const covered = new Set<string>();
+  const targetFqn = enumSym.fqn.toLowerCase();
+  const enclosingClass = doc.info.symbols.find((s) => s.kind === 'enum' && s.start <= node.start && node.end <= s.end)?.fqn.toLowerCase();
+  for (const arm of node.arms) {
+    for (const cond of arm.conds) {
+      if (cond.kind === 'Static' && cond.class.kind === 'Name' && cond.member.kind === 'Ident') {
+        const raw = cond.class.name.toLowerCase();
+        const fqn = raw === 'self' || raw === 'static' ? enclosingClass
+          : resolveName(contextAt(doc.info, cond.class.start), cond.class.name, 'class').toLowerCase();
+        if (fqn === targetFqn) {
+          covered.add(cond.member.name);
+        }
+      } else {
+        // A dynamic condition (variable or call) may cover any remaining case.
+        return undefined;
+      }
+    }
+  }
+  const missing = cases.filter((item) => !covered.has(item.name));
+  return missing.length > 0 ? { enumSym, missing } : undefined;
 }
 
 /** The abstract and interface methods a concrete class inherits and does not implement. Empty when a parent is unknown. */
@@ -717,6 +759,9 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
         return true;
       }
       case 'Call': case 'New': {
+        if (node.kind === 'Call' && isMetaFile(doc.uri) && isMetaOverrideTarget(ancestors, node)) {
+          return true;
+        }
         // Only calls whose target is written out: a name, `X::m()`, `$this->m()`, `new X`. An inferred type could be wrong.
         const callee = node.kind === 'Call' ? node.callee : node.class;
         const direct = callee.kind === 'Name'
@@ -864,6 +909,17 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           return true;
         });
         node.body.forEach(returns);
+        return true;
+      }
+      case 'Match': {
+        if (intact) {
+          const gap = missingEnumCases(service, doc, node);
+          if (gap) {
+            const names = gap.missing.map((item) => item.name);
+            report(node.subject, 'match-enum', 'warning',
+              `Non-exhaustive match on ${gap.enumSym.name}: missing ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}`);
+          }
+        }
         return true;
       }
       case 'Class': {
