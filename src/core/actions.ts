@@ -1197,6 +1197,11 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
   if (inlinedConst) {
     out.push(inlinedConst);
   }
+  // Inline a private helper method whose body is a single `return <expr>;`.
+  const inlinedMethod = inlineMethod(service, doc, path);
+  if (inlinedMethod) {
+    out.push(inlinedMethod);
+  }
 
   const extracted = span.end > span.start ? extractFunction(service, doc, span) : undefined;
   if (extracted) {
@@ -1250,6 +1255,121 @@ function inlineConstant(service: Service, doc: Doc, path: Node[]): Action | unde
     edits.push({ start: stat.start, end: stat.end, text: valueText });
   }
   return { title: `Inline constant ${sym.name}`, edits, refactor: 'inline' };
+}
+
+/**
+ * Inlines a private single-return helper method in the same class, substituting
+ * parameter expressions into every call site and removing the declaration.
+ */
+function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefined {
+  const { src } = doc;
+  const cls = path.findLast((node): node is ClassDecl => node.kind === 'Class');
+  if (!cls) {
+    return undefined;
+  }
+  // Caret on the private method's name, or on a call to a private method of the same class.
+  const onFn = path.findLast((node): node is FunctionDecl => node.kind === 'Function' && node.name !== undefined);
+  let method: FunctionDecl | undefined;
+  if (onFn && cls.members.includes(onFn) && onFn.modifiers.includes('private')) {
+    method = onFn;
+  } else {
+    const call = path.findLast((node): node is Call => node.kind === 'Call');
+    const resolved = call ? service.callee(doc, path.slice(0, path.indexOf(call) + 1), true) : undefined;
+    if (resolved && resolved.uri === doc.uri && resolved.modifiers.includes('private')) {
+      method = cls.members.find((m): m is FunctionDecl => m.kind === 'Function' && m.name?.start === resolved.nameStart);
+    }
+  }
+  if (!method?.name || !method.body || method.body.length !== 1 || method.byRef || method.name.name.startsWith('__')
+    || method.modifiers.includes('abstract') || method.params.some((p) => p.variadic || p.byRef || p.modifiers.length > 0)) {
+    return undefined;
+  }
+  const stmt = method.body[0];
+  const retExpr = stmt.kind === 'Simple' && stmt.keyword === 'return' ? stmt.exprs[0] : undefined;
+  if (!retExpr) {
+    return undefined;
+  }
+  // Reject if body has dynamic variables or nested closures/classes.
+  let unsafe = false;
+  const paramNames = new Map(method.params.map((p, idx) => [p.name.name, idx]));
+  const paramUses: { start: number; end: number; idx: number; parentKind: string }[] = [];
+  walk(retExpr, (node, ancestors) => {
+    if (node.kind === 'Class' || node.kind === 'Function') {
+      unsafe = true;
+      return false;
+    }
+    if (node.kind === 'Call' && node.callee.kind === 'Name' && BY_NAME.test(node.callee.name.replace(/^\\/, ''))) {
+      unsafe = true;
+      return false;
+    }
+    if (node.kind === 'Variable') {
+      const parent = ancestors[ancestors.length - 1];
+      if (parent?.kind === 'Static' && parent.member === node) {
+        return true;
+      }
+      if (!node.name) {
+        unsafe = true;
+        return false;
+      }
+      const idx = paramNames.get(node.name);
+      if (idx !== undefined) {
+        paramUses.push({ start: node.start, end: node.end, idx, parentKind: parent?.kind ?? '' });
+      }
+    }
+    return true;
+  });
+  if (unsafe) {
+    return undefined;
+  }
+  const sym = doc.info.byStart.get(method.name.start);
+  if (!sym || sym.kind !== 'method') {
+    return undefined;
+  }
+  const refs = service.references(doc, { syms: [sym], start: sym.nameStart, end: sym.nameEnd })
+    .filter((ref) => ref.start !== sym.nameStart);
+  if (refs.length === 0) {
+    return undefined;
+  }
+  const edits: Edit[] = [cut(src, method)];
+  const useCounts = new Map<number, number>();
+  for (const use of paramUses) {
+    useCounts.set(use.idx, (useCounts.get(use.idx) ?? 0) + 1);
+  }
+  for (const ref of refs) {
+    const refPath = pathAt(doc.program, ref.start);
+    const callIdx = refPath.findLastIndex((node) => node.kind === 'Call' && node.callee.start <= ref.start && ref.end <= node.callee.end);
+    const call = callIdx >= 0 ? refPath[callIdx] as Call : undefined;
+    if (!call || call.args.some((a) => a.spread || a.name)) {
+      return undefined;
+    }
+    // Resolve each parameter's substituted expression for this call site.
+    const argExprs: { text: string; atomic: boolean }[] = [];
+    for (let i = 0; i < method.params.length; i++) {
+      const passed = call.args[i]?.value;
+      const fallback = method.params[i].default;
+      const chosen = passed ?? fallback;
+      if (!chosen) {
+        return undefined;
+      }
+      const isAtomic = ATOMIC.has(chosen.kind);
+      // Do not duplicate a non-inert expression (e.g. a function call) if the parameter is used more than once.
+      if ((useCounts.get(i) ?? 0) > 1 && !INERT.has(chosen.kind)) {
+        return undefined;
+      }
+      argExprs.push({ text: src.slice(chosen.start, chosen.end), atomic: isAtomic });
+    }
+    // Substitute parameter occurrences in reverse offset order.
+    let body = src.slice(retExpr.start, retExpr.end);
+    for (const use of [...paramUses].sort((a, b) => b.start - a.start)) {
+      const sub = argExprs[use.idx];
+      const needsParen = !sub.atomic && /^(Binary|Unary|Member|Static|Index|Cast|Ternary)$/.test(use.parentKind);
+      const rep = needsParen ? `(${sub.text})` : sub.text;
+      body = body.slice(0, use.start - retExpr.start) + rep + body.slice(use.end - retExpr.start);
+    }
+    const callParent = refPath[callIdx - 1];
+    const wrapCall = !ATOMIC.has(retExpr.kind) && callParent && /^(Binary|Unary|Member|Static|Index|Cast|Ternary)$/.test(callParent.kind);
+    edits.push({ start: call.start, end: call.end, text: wrapCall ? `(${body})` : body });
+  }
+  return { title: `Inline method ${sym.name}()`, edits, refactor: 'inline' };
 }
 
 /** Functions and constructs that reach a function's variables by name, which no rewrite of a variable can see. */

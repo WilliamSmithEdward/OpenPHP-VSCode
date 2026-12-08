@@ -53,6 +53,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
       checks.ts     problems beyond syntax
       versions.ts   syntax a project's PHP version does not have yet
       actions.ts    quick fixes and generated code, as edits
+      signature.ts  Change Signature refactoring: parameter list parsing and cross-file call-site rewrites
       format.ts     the whitespace-only formatter
       ranges.ts     folding ranges, selection ranges, include links
       words.ts      the per-file word filter reference searches consult

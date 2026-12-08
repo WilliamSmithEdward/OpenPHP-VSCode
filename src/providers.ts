@@ -9,6 +9,7 @@ import { globToRegExp, matchesAny } from './core/glob';
 import { keyAt, type KeyKind, type KeyUse } from './core/keys';
 import { folds, includes, selections, todos } from './core/ranges';
 import { manualPage, openDoc, TOKEN_MODIFIERS, TOKEN_TYPES, type Completion, type Doc, type Docs, type Resolved, type Span } from './core/service';
+import { changeSignatureEdits, functionDeclOf, paramListSpan, parseSignatureInput } from './core/signature';
 import type { Sym, SymKind } from './core/symbols';
 import { prose } from './core/phpdoc';
 import { classSource } from './core/psr4';
@@ -368,8 +369,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const escapeSnippet = (snippet: string): string => snippet.replace(/[$}\\]/g, '\\$&');
 
   const completionItem = (ctx: CompletionContext, completion: Completion): vscode.CompletionItem => {
-    const item = new vscode.CompletionItem(completion.label, KINDS[completion.kind][1]);
+    const kind = completion.snippet !== undefined ? vscode.CompletionItemKind.Snippet : KINDS[completion.kind][1];
+    const item = new vscode.CompletionItem(completion.label, kind);
     item.detail = completion.detail;
+    if (completion.snippet !== undefined) {
+      item.sortText = `z_${completion.label}`;
+    }
     const { sym, detailOf } = completion;
     if (sym) {
       chosen.set(item, () => {
@@ -1028,7 +1033,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         const doc = workspace.doc(document);
         return service.inlayHints(doc, { start: document.offsetAt(range.start), end: document.offsetAt(range.end) }, show).map((hint) => {
           const position = document.positionAt(hint.offset);
-          const made = new vscode.InlayHint(position, hint.label, hint.kind === 'type' ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter);
+          const braceHint = hint.label.startsWith(' // ');
+          const made = new vscode.InlayHint(position, braceHint ? hint.label.trimStart() : hint.label,
+            braceHint ? undefined : hint.kind === 'type' ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter);
+          made.paddingLeft = braceHint;
           made.paddingRight = hint.kind === 'parameter';
           made.textEdits = hint.insert === undefined ? undefined : [vscode.TextEdit.insert(position, hint.insert)];
           return made;
@@ -1332,6 +1340,77 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         }
         return edit;
       },
+    }),
+
+    vscode.commands.registerCommand('openphp.changeSignature', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== 'php') {
+        return;
+      }
+      const [doc, offset] = offsetOf(editor.document, editor.selection.active);
+      const target = service.resolveAt(doc, offset);
+      const sym = target?.syms.length === 1 && (target.syms[0].kind === 'function' || target.syms[0].kind === 'method') ? target.syms[0] : undefined;
+      if (!sym || workspace.isFixed(sym.uri) || sym.generated) {
+        void vscode.window.showInformationMessage(vscode.l10n.t('Place the cursor on a project function or method to change its signature.'));
+        return;
+      }
+      const declDoc = sym.uri === doc.uri ? doc : await workspace.docAt(sym.uri);
+      const fn = declDoc && functionDeclOf(declDoc, sym);
+      const span = declDoc && fn ? paramListSpan(declDoc.src, fn) : undefined;
+      if (!declDoc || !fn || !span) {
+        return;
+      }
+      const label = sym.container ? `${sym.container}::${sym.name}` : sym.fqn;
+      const edited = await vscode.window.showInputBox({
+        title: vscode.l10n.t('Change Signature: {0}', label),
+        prompt: vscode.l10n.t('Edit, reorder, rename, add, or remove parameters (comma-separated).'),
+        value: span.text.replace(/\s+/g, ' ').trim(),
+        validateInput: (value) => (parseSignatureInput(fn, declDoc.src, value) ? undefined : vscode.l10n.t('Enter a valid PHP parameter list.')),
+      });
+      if (edited === undefined) {
+        return;
+      }
+      const parsed = parseSignatureInput(fn, declDoc.src, edited);
+      if (!parsed) {
+        return;
+      }
+      for (const param of parsed) {
+        if (param.originalIndex === -1 && !param.hasDefault) {
+          const callVal = await vscode.window.showInputBox({
+            title: vscode.l10n.t('Default Value for ${0}', param.name),
+            prompt: vscode.l10n.t('Expression to pass at existing call sites for the new required parameter ${0}.', param.name),
+            value: 'null',
+          });
+          if (callVal === undefined) {
+            return;
+          }
+          param.callDefault = callVal.trim() || 'null';
+        }
+      }
+      const callDocs: Doc[] = [declDoc];
+      const seen = new Set<string>([declDoc.uri]);
+      const searchName = sym.name.toLowerCase() === '__construct' && sym.container
+        ? sym.container.slice(sym.container.lastIndexOf('\\') + 1)
+        : sym.name;
+      await workspace.eachMentioning([searchName], undefined, (other) => {
+        if (!seen.has(other.uri) && !workspace.isFixed(other.uri)) {
+          seen.add(other.uri);
+          callDocs.push(other);
+        }
+      }, false);
+      const allEdits = changeSignatureEdits(service, declDoc, fn, sym, parsed, callDocs);
+      const wsEdit = new vscode.WorkspaceEdit();
+      for (const file of allEdits) {
+        const fileUri = vscode.Uri.parse(file.uri);
+        const fileDoc = callDocs.find((d) => d.uri === file.uri);
+        if (!fileDoc) {
+          continue;
+        }
+        for (const e of file.edits) {
+          wsEdit.replace(fileUri, rangeOf(fileDoc, e), e.text);
+        }
+      }
+      await vscode.workspace.applyEdit(wsEdit);
     }),
 
     vscode.languages.registerDocumentSymbolProvider(SELECTOR, {
