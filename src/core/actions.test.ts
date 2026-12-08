@@ -751,4 +751,19 @@ class Point {
 }
 `);
   });
+
+  test('inverts if/else, converts trailing if to early return, flips ternary, and inlines private constants', async () => {
+    const inverted = await refactored("Invert 'if'", '<?php\nfunction f($a, $b) {\n    i|f ($a === $b) {\n        echo 1;\n    } else {\n        echo 2;\n    }\n}\n');
+    expect(inverted).toBe('<?php\nfunction f($a, $b) {\n    if ($a !== $b) {\n        echo 2;\n    } else {\n        echo 1;\n    }\n}\n');
+
+    const guard = await refactored('Convert to early return', '<?php\nfunction f(bool $ok): void {\n    i|f ($ok) {\n        echo 1;\n    }\n}\n');
+    expect(guard).toBe('<?php\nfunction f(bool $ok): void {\n    if (!$ok) {\n        return;\n    }\n    echo 1;\n}\n');
+
+    const flipped = await refactored('Flip ternary', '<?php\n$x = $a |? 1 : 2;\n');
+    expect(flipped).toBe('<?php\n$x = !$a ? 2 : 1;\n');
+
+    const inlined = await fixesAt('<?php\nclass C {\n    private const MA|X = 10;\n    public function f(): int { return self::MAX + self::MAX; }\n}\n');
+    expect(inlined.titles).toContain('Inline constant MAX');
+    expect(inlined.apply('Inline constant MAX')).toBe('<?php\nclass C {\n    public function f(): int { return 10 + 10; }\n}\n');
+  });
 });

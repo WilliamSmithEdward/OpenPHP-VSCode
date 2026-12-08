@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Twig template support, closing-brace inlay hints, and micro-refactorings:
+  - **Twig support (`src/core/twig.ts`, `src/twig.ts`, `assets/twig/`):**
+    syntax highlighting, tag/filter/function and Symfony route completions,
+    `block`/`macro` document outline, and clickable template/route links. Stands
+    down automatically when Wicker (`WilliamSmithE.wicker`) is installed and
+    enabled so the two never duplicate completions, symbols, or links.
+  - **Closing-brace inlay hints (`openphp.inlayHints.closingBraces`):** subtle
+    inline label (` // function save`, ` // foreach`, ` // class Order`) after
+    the closing `}` of blocks spanning 15 or more lines.
+  - **Micro-refactorings:** **Invert 'if'**, **Convert to early return**,
+    **Flip ternary**, and **Inline constant** (for `private const` with a
+    literal value).
 - Ergonomic editing, modern PHP 8 intelligence, and `.phpstorm.meta.php` support:
   - **`.` → `->` smart object completion & postfix completions:** typing `.`
     after an object expression offers its members (replacing `.` with `->` on

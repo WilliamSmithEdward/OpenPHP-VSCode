@@ -88,6 +88,17 @@
         "configuration": "./assets/blade/language-configuration.json"
       },
       {
+        "id": "twig",
+        "aliases": [
+          "Twig",
+          "twig"
+        ],
+        "extensions": [
+          ".twig"
+        ],
+        "configuration": "./assets/twig/language-configuration.json"
+      },
+      {
         "id": "openphp-code"
       }
     ],
@@ -105,6 +116,16 @@
           "source.php": "php",
           "meta.embedded.line.php": "php",
           "meta.embedded.block.php": "php",
+          "text.html.basic": "html",
+          "source.css": "css",
+          "source.js": "javascript"
+        }
+      },
+      {
+        "language": "twig",
+        "scopeName": "text.html.twig",
+        "path": "./assets/twig/twig.tmLanguage.json",
+        "embeddedLanguages": {
           "text.html.basic": "html",
           "source.css": "css",
           "source.js": "javascript"
@@ -1237,6 +1258,13 @@
             "scope": "resource",
             "default": false,
             "description": "%configuration.CodeLensandInlayHints.inlayHints.returnTypes.description%"
+          },
+          "openphp.inlayHints.closingBraces": {
+            "type": "boolean",
+            "order": 6,
+            "scope": "resource",
+            "default": true,
+            "description": "%configuration.CodeLensandInlayHints.inlayHints.closingBraces.description%"
           },
           "openphp.todo.keywords": {
             "type": "array",

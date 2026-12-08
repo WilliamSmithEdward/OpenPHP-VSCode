@@ -10,6 +10,7 @@ import { registerProfiler } from './profiler';
 import { registerProviders, registerTodos } from './providers';
 import { registerTesting, type Mode, type Outcome } from './testing';
 import { registerTools } from './tools';
+import { registerTwig } from './twig';
 import { Workspace } from './workspace';
 
 /** What the integration suite reads: when the first index is ready, and what it holds. */
@@ -51,7 +52,7 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const paste = registerPaste(workspace);
   const tools = registerTools(log);
   context.subscriptions.push(log, workspace, ...registerProviders(workspace, tools), ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...registerDebugger(), ...profiler.disposables,
-    ...registerBlade(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace));
+    ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace));
   // Providers answer from the open document at once; the rest of the workspace arrives as the scan runs.
   void workspace.scan();
   return {

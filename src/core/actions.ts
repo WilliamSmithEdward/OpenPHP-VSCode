@@ -1150,6 +1150,54 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
     out.push({ title: "Use '?:'", edits: [{ start: ternary.start, end: ternary.end, text: `${text(ternary.cond)} ?: ${right}` }], refactor: 'rewrite' });
   }
 
+  // Flip ternary: `$cond ? $a : $b` -> `!$cond ? $b : $a`.
+  if (ternary && ternary.then && span.start === span.end) {
+    const inverted = invertCondition(src, ternary.cond);
+    out.push({
+      title: 'Flip ternary',
+      edits: [{ start: ternary.start, end: ternary.end, text: `${inverted} ? ${text(ternary.else)} : ${text(ternary.then)}` }],
+      refactor: 'rewrite',
+    });
+  }
+
+  // Invert `if` (swap branches) or convert a trailing `if (cond) { body }` in a void/untyped function to an early return.
+  const ifNode = path.findLast((node): node is Extract<Node, { kind: 'If' }> => node.kind === 'If');
+  if (ifNode && span.start === span.end && span.start >= ifNode.start && span.start <= ifNode.cond.end + 1) {
+    const inverted = invertCondition(src, ifNode.cond);
+    if (ifNode.else && ifNode.else.kind !== 'If' && ifNode.then.kind === 'Block' && ifNode.else.kind === 'Block') {
+      out.push({
+        title: "Invert 'if'",
+        edits: [
+          { start: ifNode.cond.start, end: ifNode.cond.end, text: inverted },
+          { start: ifNode.then.start, end: ifNode.then.end, text: text(ifNode.else) },
+          { start: ifNode.else.start, end: ifNode.else.end, text: text(ifNode.then) },
+        ],
+        refactor: 'rewrite',
+      });
+    } else if (!ifNode.else && ifNode.then.kind === 'Block' && ifNode.then.body.length > 0) {
+      const fnIdx = path.findLastIndex((node) => node.kind === 'Function');
+      const fn = fnIdx >= 0 ? path[fnIdx] as FunctionDecl : undefined;
+      if (fn?.body && fn.body[fn.body.length - 1] === ifNode && (!fn.returnType || /^void$/i.test(fn.returnType.text))) {
+        const indent = src.slice(src.lastIndexOf('\n', ifNode.start) + 1, ifNode.start).match(/^[ \t]*/)?.[0] ?? '';
+        const inner = src.slice(ifNode.then.start + 1, ifNode.then.end - 1);
+        const dedented = inner.replace(/^\r?\n/, '').replace(/\r?\n[ \t]*$/, '').split('\n')
+          .map((line) => (line.startsWith(`${indent}    `) ? line.slice(4) : line.startsWith(`${indent}\t`) ? line.slice(1) : line))
+          .join('\n');
+        out.push({
+          title: 'Convert to early return',
+          edits: [{ start: ifNode.start, end: ifNode.end, text: `if (${inverted}) {\n${indent}    return;\n${indent}}\n${dedented}` }],
+          refactor: 'rewrite',
+        });
+      }
+    }
+  }
+
+  // Inline a private class constant whose value is a plain literal.
+  const inlinedConst = inlineConstant(service, doc, path);
+  if (inlinedConst) {
+    out.push(inlinedConst);
+  }
+
   const extracted = span.end > span.start ? extractFunction(service, doc, span) : undefined;
   if (extracted) {
     out.push(extracted);
@@ -1159,6 +1207,49 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
     out.push(inlined);
   }
   return out;
+}
+
+const FLIP_OP: Record<string, string> = { '===': '!==', '!==': '===', '==': '!=', '!=': '==', '<': '>=', '<=': '>', '>': '<=', '>=': '<' };
+
+/** Negates a PHP condition expression cleanly without double negation. */
+function invertCondition(src: string, cond: Node): string {
+  const raw = src.slice(cond.start, cond.end);
+  if (cond.kind === 'Unary' && cond.op === '!' && cond.operand) {
+    return src.slice(cond.operand.start, cond.operand.end);
+  }
+  if (cond.kind === 'Binary' && FLIP_OP[cond.op]) {
+    return `${src.slice(cond.left.start, cond.left.end)} ${FLIP_OP[cond.op]} ${src.slice(cond.right.start, cond.right.end)}`;
+  }
+  return ATOMIC.has(cond.kind) ? `!${raw}` : `!(${raw})`;
+}
+
+/** Inlines a private class constant with a literal value, replacing all references in the file and removing its declaration. */
+function inlineConstant(service: Service, doc: Doc, path: Node[]): Action | undefined {
+  const constDecl = path.findLast((node): node is Extract<Node, { kind: 'Const' }> => node.kind === 'Const');
+  const item = path.findLast((node): node is Extract<Node, { kind: 'ConstItem' }> => node.kind === 'ConstItem');
+  if (!constDecl || !item || constDecl.items.length !== 1 || !constDecl.modifiers.includes('private') || item.value.kind !== 'Literal') {
+    return undefined;
+  }
+  const sym = doc.info.byStart.get(item.name.start);
+  if (!sym || sym.kind !== 'classConst') {
+    return undefined;
+  }
+  const refs = service.references(doc, { syms: [sym], start: sym.nameStart, end: sym.nameEnd })
+    .filter((ref) => ref.start !== sym.nameStart);
+  if (refs.length === 0) {
+    return undefined;
+  }
+  const valueText = doc.src.slice(item.value.start, item.value.end);
+  const edits: Edit[] = [cut(doc.src, constDecl)];
+  for (const ref of refs) {
+    const refPath = pathAt(doc.program, ref.start);
+    const stat = refPath.findLast((node): node is Extract<Node, { kind: 'Static' }> => node.kind === 'Static' && node.member.start === ref.start);
+    if (!stat) {
+      return undefined;
+    }
+    edits.push({ start: stat.start, end: stat.end, text: valueText });
+  }
+  return { title: `Inline constant ${sym.name}`, edits, refactor: 'inline' };
 }
 
 /** Functions and constructs that reach a function's variables by name, which no rewrite of a variable can see. */
