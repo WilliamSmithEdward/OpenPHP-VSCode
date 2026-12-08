@@ -2717,4 +2717,24 @@ suite('OpenPHP settings page', () => {
     }
     assert.equal(api.settingsOpen(), false, 'closing the tab disposes the Settings panel');
   });
+
+  test('does not report diagnostics on virtual diff/snapshot PHP documents', async () => {
+    const scheme = 'openphp-test-snapshot';
+    const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
+      provideTextDocumentContent: () => '<?php\nnamespace App\\Service;\nnew \\App\\Service\\GhostSnapshotClass();\n',
+    });
+    const uri = vscode.Uri.from({ scheme, path: '/Snapshot.php' });
+    try {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      await vscode.languages.setTextDocumentLanguage(doc, 'php');
+      await vscode.window.showTextDocument(doc);
+      // Wait past the 250ms diagnostic debounce to prove no diagnostics are published for snapshot URIs.
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      const found = vscode.languages.getDiagnostics(uri).filter((d) => d.source === 'OpenPHP');
+      assert.deepEqual(found, [], 'virtual diff/snapshot documents should never produce OpenPHP diagnostics');
+    } finally {
+      provider.dispose();
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+  });
 });

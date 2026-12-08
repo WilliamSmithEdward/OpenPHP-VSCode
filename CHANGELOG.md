@@ -18,6 +18,11 @@
 - **`openphp.inlayHints.closingBraces` default changed to `false`:** closing-brace
   inlay hints (` // function ...`, ` // foreach`, etc.) are now opt-in rather than
   enabled by default.
+- **Fix stale `undefined-class` diagnostics during diff review & file moves (`src/providers.ts`, `src/workspace.ts`):**
+  stop reporting diagnostics on non-editable virtual/diff snapshot documents (such
+  as Git or AI inline diff review snapshots), refresh workspace diagnostics when
+  declarations change in open editors, and clear stale index/diagnostic entries
+  immediately on file or folder renames and deletes.
 
 ## 1.1.0
 
