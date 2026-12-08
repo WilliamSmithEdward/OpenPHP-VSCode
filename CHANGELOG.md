@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Dedicated OpenPHP Settings page (`src/settings.ts`, `src/core/settings.ts`):**
+  full-tab, theme-native Settings UI launched from the OpenPHP sidebar header
+  gear button, the Launchpad's **Open Settings** action, or the Command Palette.
+  Driven directly from `package.json`, with User/Workspace scope switching,
+  instant search (`/`), Modified-only filtering, category rail with modified
+  indicators, dedicated controls for every type (switches, segmented controls,
+  chip lists for arrays, key-value severity editor for `diagnostics.severity`),
+  one-click key copy, per-setting/section/scope reset, live two-way sync with
+  `settings.json`, and quick jump to JSON or VS Code's built-in Settings.
+
 ## 1.1.0
 
 - **Change Signature refactoring (`openphp.changeSignature`, `src/core/signature.ts`):**

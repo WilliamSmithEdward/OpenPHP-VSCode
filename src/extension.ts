@@ -8,6 +8,7 @@ import { registerMove } from './move';
 import { registerPhar } from './phar';
 import { registerProfiler } from './profiler';
 import { registerProviders, registerTodos } from './providers';
+import { registerSettings } from './settings';
 import { registerTesting, type Mode, type Outcome } from './testing';
 import { registerTools } from './tools';
 import { registerTwig } from './twig';
@@ -31,6 +32,8 @@ export interface OpenPhpApi {
   pasteImports(from: vscode.TextDocument, range: vscode.Range, to: vscode.TextDocument, at: vscode.Position): vscode.WorkspaceEdit | undefined;
   /** Whether this VS Code has the paste API, so that paste adds imports. */
   pasteProvided: boolean;
+  /** Whether the OpenPHP Settings page is currently open. */
+  settingsOpen(): boolean;
 }
 
 export function activate(context: vscode.ExtensionContext): OpenPhpApi {
@@ -51,7 +54,8 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const profiler = registerProfiler();
   const paste = registerPaste(workspace);
   const tools = registerTools(log);
-  context.subscriptions.push(log, workspace, ...registerProviders(workspace, tools), ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...registerDebugger(), ...profiler.disposables,
+  const settings = registerSettings(context);
+  context.subscriptions.push(log, workspace, ...registerProviders(workspace, tools), ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...settings.disposables, ...registerDebugger(), ...profiler.disposables,
     ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace));
   // Providers answer from the open document at once; the rest of the workspace arrives as the scan runs.
   void workspace.scan();
@@ -65,5 +69,6 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
     profileCosts: (uri) => profiler.shown.get(uri.toString()) ?? [],
     pasteImports: paste.imports,
     pasteProvided: paste.disposables.length > 0,
+    settingsOpen: settings.isOpen,
   };
 }

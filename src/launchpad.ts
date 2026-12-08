@@ -681,7 +681,6 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     vscode.commands.registerCommand('openphp.newFile', newFile),
     vscode.commands.registerCommand('openphp.goToTest', goToTest),
     vscode.commands.registerCommand('openphp.reindex', () => vscode.window.withProgress({ location: { viewId: 'openphp.launchpad' } }, () => workspace.scan())),
-    vscode.commands.registerCommand('openphp.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:WilliamSmithE.openphp')),
     vscode.commands.registerCommand('openphp.showLog', () => log.show()),
   ];
 }

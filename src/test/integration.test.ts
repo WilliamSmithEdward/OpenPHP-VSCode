@@ -2702,3 +2702,19 @@ suite('OpenPHP project tools', () => {
     }
   });
 });
+
+suite('OpenPHP settings page', () => {
+  test('opens the dedicated OpenPHP Settings page from the sidebar command', async () => {
+    const api = await vscode.extensions.getExtension<OpenPhpApi>(EXTENSION_ID)!.activate();
+    assert.equal(api.settingsOpen(), false);
+    try {
+      await vscode.commands.executeCommand('openphp.openSettings');
+      assert.equal(api.settingsOpen(), true, 'openphp.openSettings should open the Settings webview');
+      await vscode.commands.executeCommand('openphp.openSettings', 'closingBraces');
+      assert.equal(api.settingsOpen(), true, 're-invoking with a query should keep the singleton panel open');
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+    assert.equal(api.settingsOpen(), false, 'closing the tab disposes the Settings panel');
+  });
+});
