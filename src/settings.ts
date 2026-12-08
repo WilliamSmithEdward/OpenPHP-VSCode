@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
+import { PROBLEM_CODES } from './core/checks';
 import { coerceSettingValue, escapeHtml, extractSections, valuesEqual, type SettingSchema } from './core/settings';
 
 type Scope = 'user' | 'workspace';
@@ -78,6 +79,7 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
       version,
       sections,
       values: readValues(scope),
+      problemCodes: PROBLEM_CODES,
       query: focusQuery,
       strings: uiStrings(),
     });
@@ -243,7 +245,7 @@ function uiStrings(): Record<string, string> {
     resetAll: vscode.l10n.t('Reset All'),
     resetSection: vscode.l10n.t('Reset section'),
     reset: vscode.l10n.t('Reset to default'),
-    searchPlaceholder: vscode.l10n.t('Search settings by name, key, or description... (/)'),
+    searchPlaceholder: vscode.l10n.t('Search settings by name, key, or description...'),
     modifiedOnly: vscode.l10n.t('Modified'),
     allSettings: vscode.l10n.t('All Settings'),
     inheritedFromUser: vscode.l10n.t('Inherited from User'),
@@ -493,6 +495,21 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     transition: border-color 120ms ease;
   }
   .search-input:focus { border-color: var(--accent); outline: none; }
+  .search-kbd {
+    position: absolute;
+    right: 8px;
+    font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+    font-size: 11px;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--code-bg);
+    color: var(--fg-muted);
+    pointer-events: none;
+  }
+  .search-wrap:focus-within .search-kbd,
+  .search-kbd.hidden { display: none; }
   .search-clear {
     position: absolute;
     right: 6px;
@@ -682,6 +699,47 @@ function renderHtml(webview: vscode.Webview, version: string): string {
   .card.modified {
     border-left: 3px solid var(--modified);
     padding-left: 14px;
+  }
+  .card.pulse {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  mark.hl {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+  .setting-link {
+    appearance: none;
+    border: none;
+    background: var(--code-bg);
+    color: var(--vscode-textLink-foreground, var(--accent));
+    font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background 110ms ease;
+  }
+  .setting-link:hover {
+    text-decoration: underline;
+    background: color-mix(in srgb, var(--accent) 16%, var(--code-bg));
+  }
+  .sev-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .sev-error { background: var(--vscode-editorError-foreground, #f14c4c); }
+  .sev-warning { background: var(--vscode-editorWarning-foreground, #cca700); }
+  .sev-information { background: var(--vscode-editorInfo-foreground, #3794ff); }
+  .sev-hint { background: var(--fg-muted); }
+  .sev-off { background: transparent; border: 1.5px solid var(--fg-muted); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
   }
 
   .card-top {
@@ -964,6 +1022,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
           </svg>
         </span>
         <input id="searchInput" class="search-input" type="search" autocomplete="off" spellcheck="false" />
+        <kbd id="searchKbd" class="search-kbd" aria-hidden="true">/</kbd>
         <button id="searchClear" class="search-clear" type="button" aria-label="Clear search">&times;</button>
       </div>
       <button id="modifiedFilter" class="filter-pill" type="button">
@@ -990,11 +1049,13 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     hasWorkspace: false,
     sections: [],
     values: {},
+    problemCodes: [],
     strings: {},
     activeSection: 'all',
     query: '',
     modifiedOnly: false,
     errors: {},
+    pulseKey: '',
   };
 
   const els = {
@@ -1006,12 +1067,14 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     openNativeBtn: document.getElementById('openNativeBtn'),
     resetAllBtn: document.getElementById('resetAllBtn'),
     searchInput: document.getElementById('searchInput'),
+    searchKbd: document.getElementById('searchKbd'),
     searchClear: document.getElementById('searchClear'),
     modifiedFilter: document.getElementById('modifiedFilter'),
     modifiedFilterLabel: document.getElementById('modifiedFilterLabel'),
     modifiedFilterCount: document.getElementById('modifiedFilterCount'),
     resultMeta: document.getElementById('resultMeta'),
     nav: document.getElementById('nav'),
+    content: document.getElementById('content'),
     contentInner: document.getElementById('contentInner'),
   };
 
@@ -1035,7 +1098,55 @@ function renderHtml(webview: vscode.Webview, version: string): string {
   }
 
   function formatDescription(text) {
-    return esc(text).replace(/\`([^\`]+)\`/g, '<code>$1</code>');
+    let html = esc(text);
+    // VS Code setting links #openphp.foo.bar# (with or without backticks) -> clickable in-page jump button
+    html = html.replace(/\`?#(openphp\\.[a-zA-Z0-9_.]+)#\`?/g, (_, key) =>
+      '<button type="button" class="setting-link" data-jump="' + key + '">' + key.replace(/^openphp\\./, '') + '</button>'
+    );
+    html = html.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
+    html = html.replace(/\`([^\`]+)\`/g, '<code>$1</code>');
+    return html;
+  }
+
+  function highlightText(text) {
+    const safe = esc(text);
+    const terms = state.query.trim().split(/\\s+/).filter(Boolean);
+    if (terms.length === 0) return safe;
+    const pattern = terms.map((t) => t.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')).join('|');
+    return safe.replace(new RegExp('(' + pattern + ')', 'gi'), '<mark class="hl">$1</mark>');
+  }
+
+  function formatIntHint(schema, value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '';
+    if (schema.key === 'openphp.index.maxFileSize') {
+      if (n >= 1000000) return (n / 1000000).toFixed(1) + ' MB';
+      if (n >= 1000) return (n / 1000).toFixed(0) + ' KB';
+      return n + ' B';
+    }
+    if (schema.key === 'openphp.format.wrapAt') {
+      return n === 0 ? 'wrapping disabled' : n + ' columns';
+    }
+    return '';
+  }
+
+  function jumpToSetting(key) {
+    state.query = '';
+    state.modifiedOnly = false;
+    state.activeSection = 'all';
+    state.pulseKey = key;
+    els.searchInput.value = '';
+    render();
+    const target = els.contentInner.querySelector('[data-setting-card="' + CSS.escape(key) + '"]');
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => {
+        if (state.pulseKey === key) {
+          state.pulseKey = '';
+          target.classList.remove('pulse');
+        }
+      }, 1500);
+    }
   }
 
   function sectionIconSvg(id) {
@@ -1161,7 +1272,8 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       if (schema.defaultValue !== undefined) {
         const hint = document.createElement('span');
         hint.className = 'default-hint';
-        hint.textContent = (state.strings.defaultPrefix || 'Default:') + ' ' + String(schema.defaultValue);
+        const extra = formatIntHint(schema, value);
+        hint.textContent = (extra ? extra + ' · ' : '') + (state.strings.defaultPrefix || 'Default:') + ' ' + String(schema.defaultValue);
         wrap.appendChild(hint);
       }
       cardBody.appendChild(wrap);
@@ -1274,6 +1386,9 @@ function renderHtml(webview: vscode.Webview, version: string): string {
         for (const [k, v] of entries) {
           const row = document.createElement('div');
           row.className = 'kv-row';
+          const dot = document.createElement('span');
+          dot.className = 'sev-dot sev-' + String(v);
+          dot.setAttribute('aria-hidden', 'true');
           const keyEl = document.createElement('span');
           keyEl.className = 'kv-key';
           keyEl.textContent = k;
@@ -1300,16 +1415,27 @@ function renderHtml(webview: vscode.Webview, version: string): string {
             delete next[k];
             sendUpdate(schema.key, next, true);
           });
-          row.append(keyEl, sel, rm);
+          row.append(dot, keyEl, sel, rm);
           list.appendChild(row);
         }
       }
       const addRow = document.createElement('div');
       addRow.className = 'add-row';
+      const datalistId = 'dl-' + schema.subKey.replace(/[^a-z0-9]/gi, '-');
       const keyInput = document.createElement('input');
       keyInput.type = 'text';
       keyInput.className = 'text-input';
+      keyInput.setAttribute('list', datalistId);
       keyInput.placeholder = state.strings.addRulePlaceholder || 'Diagnostic code (e.g. unused-import)';
+      const dl = document.createElement('datalist');
+      dl.id = datalistId;
+      for (const code of state.problemCodes || []) {
+        if (!Object.prototype.hasOwnProperty.call(map, code)) {
+          const opt = document.createElement('option');
+          opt.value = code;
+          dl.appendChild(opt);
+        }
+      }
       const valSel = document.createElement('select');
       valSel.className = 'select-input';
       for (const opt of options) {
@@ -1336,7 +1462,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
           commit();
         }
       });
-      addRow.append(keyInput, valSel, addBtn);
+      addRow.append(keyInput, dl, valSel, addBtn);
       cardBody.append(list, addRow);
       if (err) {
         const e = document.createElement('div');
@@ -1371,6 +1497,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     els.scopeWorkspace.title = state.hasWorkspace ? '' : (s.noWorkspaceTip || '');
 
     els.searchClear.classList.toggle('visible', state.query.length > 0);
+    els.searchKbd.classList.toggle('hidden', state.query.length > 0);
     els.modifiedFilter.classList.toggle('active', state.modifiedOnly);
 
     let totalSettings = 0;
@@ -1405,6 +1532,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       '<span class="nav-right">' + (totalModified > 0 ? '<span class="mod-dot"></span>' : '') + '<span class="nav-count">' + totalMatching + '</span></span>';
     allBtn.addEventListener('click', () => {
       state.activeSection = 'all';
+      els.content.scrollTop = 0;
       render();
     });
     els.nav.appendChild(allBtn);
@@ -1418,6 +1546,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
         '<span class="nav-right">' + (entry.modCount > 0 ? '<span class="mod-dot"></span>' : '') + '<span class="nav-count">' + entry.matched.length + '</span></span>';
       btn.addEventListener('click', () => {
         state.activeSection = entry.section.id;
+        els.content.scrollTop = 0;
         render();
       });
       els.nav.appendChild(btn);
@@ -1482,7 +1611,10 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       for (const schema of matched) {
         const st = state.values[schema.key];
         const card = document.createElement('div');
-        card.className = 'card' + (st && (st.definedInScope || st.modified) ? ' modified' : '');
+        card.className = 'card' +
+          (st && (st.definedInScope || st.modified) ? ' modified' : '') +
+          (state.pulseKey === schema.key ? ' pulse' : '');
+        card.dataset.settingCard = schema.key;
 
         const top = document.createElement('div');
         top.className = 'card-top';
@@ -1495,19 +1627,18 @@ function renderHtml(webview: vscode.Webview, version: string): string {
 
         const titleEl = document.createElement('span');
         titleEl.className = 'card-title';
-        titleEl.textContent = schema.title;
+        titleEl.innerHTML = highlightText(schema.title);
         titleRow.appendChild(titleEl);
 
         const keyChip = document.createElement('button');
         keyChip.type = 'button';
         keyChip.className = 'key-chip';
-        keyChip.textContent = schema.subKey;
+        keyChip.innerHTML = highlightText(schema.subKey);
         keyChip.title = schema.key;
         keyChip.addEventListener('click', () => {
           vscode.postMessage({ type: 'copyKey', key: schema.key });
-          const orig = keyChip.textContent;
           keyChip.textContent = s.copied || 'Copied';
-          setTimeout(() => { keyChip.textContent = orig; }, 900);
+          setTimeout(() => { keyChip.innerHTML = highlightText(schema.subKey); }, 900);
         });
         titleRow.appendChild(keyChip);
 
@@ -1579,8 +1710,18 @@ function renderHtml(webview: vscode.Webview, version: string): string {
   els.openNativeBtn.addEventListener('click', () => vscode.postMessage({ type: 'openNative' }));
   els.resetAllBtn.addEventListener('click', () => vscode.postMessage({ type: 'resetAll' }));
   els.searchInput.addEventListener('input', () => {
+    const prev = state.query;
     state.query = els.searchInput.value;
+    if (!prev && state.query.trim()) {
+      state.activeSection = 'all';
+    }
     render();
+  });
+  els.contentInner.addEventListener('click', (ev) => {
+    const link = ev.target && ev.target.closest ? ev.target.closest('[data-jump]') : null;
+    if (link) {
+      jumpToSetting(link.getAttribute('data-jump'));
+    }
   });
   els.searchClear.addEventListener('click', () => {
     state.query = '';
@@ -1594,8 +1735,9 @@ function renderHtml(webview: vscode.Webview, version: string): string {
   });
 
   window.addEventListener('keydown', (ev) => {
-    if (ev.key === '/' && document.activeElement !== els.searchInput &&
-        document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'SELECT') {
+    if (((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') ||
+        (ev.key === '/' && document.activeElement !== els.searchInput &&
+        document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'SELECT')) {
       ev.preventDefault();
       els.searchInput.focus();
       els.searchInput.select();
@@ -1614,6 +1756,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       state.hasWorkspace = msg.hasWorkspace;
       state.sections = msg.sections || [];
       state.values = msg.values || {};
+      state.problemCodes = msg.problemCodes || [];
       state.strings = msg.strings || {};
       if (typeof msg.query === 'string' && msg.query.length > 0) {
         state.query = msg.query;
