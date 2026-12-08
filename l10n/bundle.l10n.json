@@ -217,7 +217,7 @@
   "Runs the project's own PHPStan, Psalm and PHP_CodeSniffer, those it has, over the whole project and lists their problems.": "Runs the project's own PHPStan, Psalm and PHP_CodeSniffer, those it has, over the whole project and lists their problems.",
   "Saved": "Saved",
   "Script to run": "Script to run",
-  "Search settings by name, key, or description... (/)": "Search settings by name, key, or description... (/)",
+  "Search settings by name, key, or description...": "Search settings by name, key, or description...",
   "Serve {0}": "Serve {0}",
   "Serves the workspace folder with PHP's built-in web server, at openphp.server.address.": "Serves the workspace folder with PHP's built-in web server, at openphp.server.address.",
   "Serving on http://{0}. Each request the server answers is debugged.": "Serving on http://{0}. Each request the server answers is debugged.",

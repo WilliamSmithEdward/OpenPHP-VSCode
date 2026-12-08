@@ -12,10 +12,14 @@ import type { Doc, Service, Span } from './service';
 import { contextAt, keyOf, resolveName, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
 import { newerSyntax } from './versions';
 
-export type ProblemCode = 'unused-import' | 'unused-variable' | 'undefined-class' | 'undefined-function' | 'undefined-method' | 'deprecated'
-  | 'too-few-arguments' | 'argument-type' | 'not-instantiable' | 'unimplemented' | 'duplicate-key' | 'psr4' | 'php-version'
-  | 'unreachable' | 'unused-private' | 'undefined-constant' | 'undefined-property' | 'visibility' | 'undefined-variable' | 'return-type'
-  | 'match-enum';
+export const PROBLEM_CODES = [
+  'unused-import', 'unused-variable', 'undefined-class', 'undefined-function', 'undefined-method', 'deprecated',
+  'too-few-arguments', 'argument-type', 'not-instantiable', 'unimplemented', 'duplicate-key', 'psr4', 'php-version',
+  'unreachable', 'unused-private', 'undefined-constant', 'undefined-property', 'visibility', 'undefined-variable',
+  'return-type', 'match-enum',
+] as const;
+
+export type ProblemCode = (typeof PROBLEM_CODES)[number];
 
 export interface Problem extends Span {
   code: ProblemCode;
