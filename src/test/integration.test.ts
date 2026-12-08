@@ -2718,10 +2718,18 @@ suite('OpenPHP settings page', () => {
     assert.equal(api.settingsOpen(), false, 'closing the tab disposes the Settings panel');
   });
 
-  test('does not report diagnostics on virtual diff/snapshot PHP documents', async () => {
+  test('does not report diagnostics on virtual diff/snapshot PHP documents, while still serving hovers', async () => {
     const scheme = 'openphp-test-snapshot';
     const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
-      provideTextDocumentContent: () => '<?php\nnamespace App\\Service;\nnew \\App\\Service\\GhostSnapshotClass();\n',
+      provideTextDocumentContent: () => [
+        '<?php',
+        'namespace App\\Service;',
+        'class SnapshotOnlyHelper {',
+        '    public function legacyCall(): int { return strlen("ok"); }',
+        '    public function caller(): int { return $this->legacyCall(); }',
+        '}',
+        'new \\App\\Service\\GhostSnapshotClass();',
+      ].join('\n'),
     });
     const uri = vscode.Uri.from({ scheme, path: '/Snapshot.php' });
     try {
@@ -2732,6 +2740,11 @@ suite('OpenPHP settings page', () => {
       await new Promise((resolve) => setTimeout(resolve, 450));
       const found = vscode.languages.getDiagnostics(uri).filter((d) => d.source === 'OpenPHP');
       assert.deepEqual(found, [], 'virtual diff/snapshot documents should never produce OpenPHP diagnostics');
+      // Hovers should still work on both built-ins and local symbols in non-indexed diff snapshots.
+      const builtinHover = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', uri, at(doc, 'strlen'));
+      assert.ok(builtinHover.length > 0, 'built-in hover should work in diff/snapshot view');
+      const localHover = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', uri, at(doc, 'legacyCall();'));
+      assert.ok(localHover.length > 0, 'local method hover should work in diff/snapshot view');
     } finally {
       provider.dispose();
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');

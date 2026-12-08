@@ -23,6 +23,10 @@
   as Git or AI inline diff review snapshots), refresh workspace diagnostics when
   declarations change in open editors, and clear stale index/diagnostic entries
   immediately on file or folder renames and deletes.
+- **Fix hovers in side-by-side Source Control diff view (`src/core/service.ts`):**
+  fall back to local symbols and members in `doc.info` for non-indexed documents
+  (such as `git:` diff snapshots) so hovering renamed or removed classes,
+  methods, properties, constants, and functions works on both sides of a diff.
 
 ## 1.1.0
 
