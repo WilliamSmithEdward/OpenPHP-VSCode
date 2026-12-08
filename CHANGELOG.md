@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`openphp.inlayHints.closingBraces` default changed to `false`:** closing-brace
+  inlay hints (` // function ...`, ` // foreach`, etc.) are now opt-in rather than
+  enabled by default.
 - **Dedicated OpenPHP Settings page (`src/settings.ts`, `src/core/settings.ts`):**
   full-tab, theme-native Settings UI launched from the OpenPHP sidebar header
   gear button, the Launchpad's **Open Settings** action, or the Command Palette.

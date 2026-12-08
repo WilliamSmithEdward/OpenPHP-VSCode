@@ -1025,7 +1025,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           names: config.get<'none' | 'literals' | 'all'>('parameterNames', 'literals'),
           variables: config.get('variableTypes', false),
           returns: config.get('returnTypes', false),
-          closingBraces: config.get('closingBraces', true),
+          closingBraces: config.get('closingBraces', false),
         };
         if (show.names === 'none' && !show.variables && !show.returns && !show.closingBraces) {
           return [];

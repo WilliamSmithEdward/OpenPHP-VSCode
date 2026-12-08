@@ -1283,7 +1283,7 @@
             "type": "boolean",
             "order": 6,
             "scope": "resource",
-            "default": true,
+            "default": false,
             "description": "%configuration.CodeLensandInlayHints.inlayHints.closingBraces.description%"
           },
           "openphp.todo.keywords": {
