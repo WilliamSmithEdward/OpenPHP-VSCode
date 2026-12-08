@@ -150,6 +150,7 @@
   "configuration.CodeLensandInlayHints.inlayHints.parameterNames.description": "Where to show parameter names in front of call arguments. An argument passed by reference is marked with & wherever names are shown. Double-click a name to turn the argument into a named argument.",
   "configuration.CodeLensandInlayHints.inlayHints.variableTypes.description": "Show the type of a variable after it is assigned a value whose type the code does not spell out, such as what a call returns, and the type of a closure's untyped parameter where the call it is passed to says what it is given.",
   "configuration.CodeLensandInlayHints.inlayHints.returnTypes.description": "Show what a function returns after its parameters when it declares no return type. Double-click a hint to write the type into the declaration.",
+  "configuration.CodeLensandInlayHints.inlayHints.closingBraces.description": "Show a subtle label after the closing brace of a class, function, loop, switch, match or if block that spans 15 or more lines.",
   "configuration.CodeLensandInlayHints.todo.keywords.markdownDescription": "Words that stand out where a comment holds them, written as they are here (`TODO`, `FIXME`), and are marked on the scroll bar. An empty list marks nothing. The color is the theme's `openphp.todoForeground`.",
   "colors.todoForeground.description": "The color of TODO, FIXME and the other openphp.todo.keywords in a comment.",
   "configuration.Testing.title": "Testing",

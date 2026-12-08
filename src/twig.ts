@@ -1,0 +1,113 @@
+/**
+ * Twig template editing features: tag, filter, function and Symfony route
+ * completions, block/macro outline, and template/route links.
+ * Stands down automatically when Wicker is installed and enabled so neither
+ * duplicates the other's completions, symbols or links.
+ */
+import * as vscode from 'vscode';
+import { TWIG_FILTERS, TWIG_FUNCTIONS, TWIG_TAGS, twigCompletionContext, twigOutline, twigRefs } from './core/twig';
+import type { Workspace } from './workspace';
+
+const TWIG: vscode.DocumentSelector = { language: 'twig' };
+
+const twigYielded = (document: vscode.TextDocument): boolean =>
+  vscode.extensions.getExtension('WilliamSmithE.wicker') !== undefined
+  && vscode.workspace.getConfiguration('wicker', document.uri).get('enable', true);
+
+const TEMPLATE_ROOTS = ['templates', 'views', 'src/Resources/views', 'app/Resources/views'];
+
+async function resolveTemplateFile(document: vscode.TextDocument, name: string): Promise<vscode.Uri | undefined> {
+  const clean = name.replace(/^@[^/]+\//, '').replace(/^\/+/, '');
+  const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+  const candidates: vscode.Uri[] = [vscode.Uri.joinPath(document.uri, '..', clean)];
+  if (folder) {
+    for (const root of TEMPLATE_ROOTS) {
+      candidates.push(vscode.Uri.joinPath(folder.uri, root, clean));
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const st = await vscode.workspace.fs.stat(candidate);
+      if (st.type & vscode.FileType.File) {
+        return candidate;
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return undefined;
+}
+
+export function registerTwig(workspace: Workspace): vscode.Disposable[] {
+  return [
+    vscode.languages.registerCompletionItemProvider(TWIG, {
+      provideCompletionItems(document, position) {
+        if (twigYielded(document)) {
+          return undefined;
+        }
+        const src = document.getText();
+        const offset = document.offsetAt(position);
+        const ctx = twigCompletionContext(src, offset);
+        const needle = ctx.prefix.toLowerCase();
+        if (ctx.kind === 'tag') {
+          return TWIG_TAGS.filter((t) => t.startsWith(needle)).map((label) => new vscode.CompletionItem(label, vscode.CompletionItemKind.Keyword));
+        }
+        if (ctx.kind === 'filter') {
+          return TWIG_FILTERS.filter((f) => f.startsWith(needle)).map((label) => new vscode.CompletionItem(label, vscode.CompletionItemKind.Function));
+        }
+        if (ctx.kind === 'function') {
+          return TWIG_FUNCTIONS.filter((f) => f.startsWith(needle)).map((label) => {
+            const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Function);
+            item.insertText = new vscode.SnippetString(`${label}($0)`);
+            return item;
+          });
+        }
+        if (ctx.kind === 'route') {
+          return workspace.index.definedKeys('route').map((name) => new vscode.CompletionItem(name, vscode.CompletionItemKind.Reference));
+        }
+        return undefined;
+      },
+    }, ' ', '|', '{', '\'', '"'),
+
+    vscode.languages.registerDocumentSymbolProvider(TWIG, {
+      provideDocumentSymbols(document) {
+        if (twigYielded(document)) {
+          return undefined;
+        }
+        return twigOutline(document.getText()).map((sym) => new vscode.DocumentSymbol(
+          sym.name,
+          sym.kind,
+          sym.kind === 'macro' ? vscode.SymbolKind.Function : vscode.SymbolKind.Module,
+          new vscode.Range(document.positionAt(sym.start), document.positionAt(sym.end)),
+          new vscode.Range(document.positionAt(sym.nameStart), document.positionAt(sym.nameEnd)),
+        ));
+      },
+    }),
+
+    vscode.languages.registerDocumentLinkProvider(TWIG, {
+      async provideDocumentLinks(document) {
+        if (twigYielded(document)) {
+          return undefined;
+        }
+        const links: vscode.DocumentLink[] = [];
+        for (const ref of twigRefs(document.getText())) {
+          const range = new vscode.Range(document.positionAt(ref.start), document.positionAt(ref.end));
+          if (ref.kind === 'template') {
+            const target = await resolveTemplateFile(document, ref.name);
+            if (target) {
+              links.push(new vscode.DocumentLink(range, target));
+            }
+          } else if (ref.kind === 'route') {
+            const declared = workspace.index.keys('route', ref.name).find(({ use }) => use.declares);
+            if (declared) {
+              const targetRange = workspace.rangeAt(declared.uri, declared.use);
+              const target = vscode.Uri.parse(declared.uri);
+              links.push(new vscode.DocumentLink(range, targetRange ? target.with({ fragment: `L${targetRange.start.line + 1}` }) : target));
+            }
+          }
+        }
+        return links;
+      },
+    }),
+  ];
+}

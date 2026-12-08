@@ -63,6 +63,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
       dbgp.ts       Xdebug's wire format: packets, XML, commands, path mapping
       profile.ts    Xdebug's profiles (the Callgrind format), function by function
       blade.ts      Blade's directives, the sections a template declares, the views it names
+      twig.ts       Twig's tags, filters, functions, block/macro outline, template and route refs
       phar.ts       PHP archives: the manifest, and a file's contents, stored or gzip
       keys.ts       names plain strings stand for: WordPress hooks, Symfony routes
       idejson.ts    what an ide.json declares: completions by place, Blade directives
@@ -81,6 +82,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     src/testing.ts     the test explorer: runs, debugs and covers with PHPUnit
     src/profiler.ts    the Profile view of an Xdebug profile
     src/blade.ts       Blade's completion, outline and view links
+    src/twig.ts        Twig's completion, outline and template/route links (yields when Wicker is active)
     src/phar.ts        the read-only phar: file system the index and the editor read archives through
     src/idejson.ts     the ide.json files of a workspace folder, read once and watched
     src/codegen.ts     New from Package Template: asks, then writes the files as one edit
@@ -88,6 +90,7 @@ against a copy of `fixtures/workspace`, so tests may edit and create files.
     src/move.ts        what PSR-4 ties together: a file or folder moved or renamed in the Explorer takes the
                        namespace or the class with it, a namespace renamed takes its folder; asks, edits
     assets/blade/      Blade's grammar and language configuration, written for this project
+    assets/twig/       Twig's grammar and language configuration, written for this project
     src/test/          the integration suite (needs the VS Code host)
     stubs/             PHP declarations for built-ins, parsed like any file, with the
                        PHP manual's description of each as its doc comment;

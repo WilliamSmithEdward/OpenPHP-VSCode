@@ -1016,8 +1016,13 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     vscode.languages.registerInlayHintsProvider(SELECTOR, {
       provideInlayHints(document, range) {
         const config = vscode.workspace.getConfiguration('openphp.inlayHints', document);
-        const show = { names: config.get<'none' | 'literals' | 'all'>('parameterNames', 'literals'), variables: config.get('variableTypes', false), returns: config.get('returnTypes', false) };
-        if (show.names === 'none' && !show.variables && !show.returns) {
+        const show = {
+          names: config.get<'none' | 'literals' | 'all'>('parameterNames', 'literals'),
+          variables: config.get('variableTypes', false),
+          returns: config.get('returnTypes', false),
+          closingBraces: config.get('closingBraces', true),
+        };
+        if (show.names === 'none' && !show.variables && !show.returns && !show.closingBraces) {
           return [];
         }
         const doc = workspace.doc(document);

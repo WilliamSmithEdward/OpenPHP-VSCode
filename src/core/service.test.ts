@@ -1415,4 +1415,13 @@ override(\\App\\identity(0), type(0));
       index.delete(k);
     }
   });
+
+  test('closing-brace inlay hints label blocks spanning 15 or more lines', () => {
+    const body = Array.from({ length: 16 }, (_, i) => `    $x = ${i};`).join('\n');
+    const src = `<?php\nfunction short() { return 1; }\nfunction longFn() {\n${body}\n}\n`;
+    const doc = file('braces.php', src).doc;
+    const hints = service.inlayHints(doc, { start: 0, end: src.length }, { names: 'none', variables: false, returns: false, closingBraces: true });
+    expect(hints.map((h) => h.label)).toEqual([' // function longFn']);
+    index.delete('braces.php');
+  });
 });

@@ -1,0 +1,51 @@
+{
+  "name": "Twig",
+  "scopeName": "text.html.twig",
+  "patterns": [
+    { "include": "#twig-comment" },
+    { "include": "#twig-output" },
+    { "include": "#twig-tag" },
+    { "include": "text.html.basic" }
+  ],
+  "repository": {
+    "twig-comment": {
+      "name": "comment.block.twig",
+      "begin": "\\{#-?",
+      "end": "-?#\\}"
+    },
+    "twig-output": {
+      "name": "meta.embedded.line.twig",
+      "begin": "\\{\\{-?",
+      "beginCaptures": { "0": { "name": "punctuation.definition.tag.begin.twig" } },
+      "end": "-?\\}\\}",
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.end.twig" } },
+      "patterns": [{ "include": "#twig-expr" }]
+    },
+    "twig-tag": {
+      "name": "meta.tag.twig",
+      "begin": "\\{%-?",
+      "beginCaptures": { "0": { "name": "punctuation.definition.tag.begin.twig" } },
+      "end": "-?%\\}",
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.end.twig" } },
+      "patterns": [
+        {
+          "name": "keyword.control.twig",
+          "match": "\\b(apply|autoescape|block|cache|deprecated|do|else|elseif|embed|endapply|endautoescape|endblock|endcache|endembed|endfor|endif|endmacro|endsandbox|endset|endverbatim|endwith|extends|flush|for|from|if|import|include|macro|sandbox|set|types|use|verbatim|with|as|in|with|only|ignore missing)\\b"
+        },
+        { "include": "#twig-expr" }
+      ]
+    },
+    "twig-expr": {
+      "patterns": [
+        { "name": "string.quoted.single.twig", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape.twig", "match": "\\\\." }] },
+        { "name": "string.quoted.double.twig", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.twig", "match": "\\\\." }] },
+        { "name": "constant.numeric.twig", "match": "\\b\\d+(?:\\.\\d+)?\\b" },
+        { "name": "constant.language.twig", "match": "\\b(true|false|null|none)\\b" },
+        { "name": "keyword.operator.logical.twig", "match": "\\b(and|or|not|is|in|matches|starts with|ends with|b-and|b-xor|b-or)\\b" },
+        { "name": "entity.name.function.filter.twig", "match": "(?<=\\|)\\s*[A-Za-z_][\\w]*" },
+        { "name": "entity.name.function.twig", "match": "\\b[A-Za-z_][\\w]*(?=\\s*\\()" },
+        { "name": "variable.other.twig", "match": "\\b[A-Za-z_][\\w]*\\b" }
+      ]
+    }
+  }
+}

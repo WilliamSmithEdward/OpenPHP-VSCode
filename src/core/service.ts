@@ -1740,7 +1740,7 @@ export class Service {
    * what the hint becomes when it is accepted: a named argument, or a return
    * type PHP can enforce.
    */
-  inlayHints(doc: Doc, span: Span, show: { names: 'none' | 'literals' | 'all'; variables: boolean; returns: boolean }): InlayHint[] {
+  inlayHints(doc: Doc, span: Span, show: { names: 'none' | 'literals' | 'all'; variables: boolean; returns: boolean; closingBraces?: boolean }): InlayHint[] {
     const out: InlayHint[] = [];
     const literal = (node: Node | undefined): boolean =>
       node?.kind === 'Literal' || node?.kind === 'Array' || (node?.kind === 'Unary' && node.operand?.kind === 'Literal');
@@ -1794,6 +1794,27 @@ export class Service {
         const at = type ? paramsEnd(doc.src, node) : undefined;
         if (type && at !== undefined) {
           out.push({ offset: at, label: `: ${shown(type)}`, kind: 'type', insert: this.declarable(doc, type, at) });
+        }
+      }
+      if (show.closingBraces && node.end <= span.end && node.end >= span.start && doc.src[node.end - 1] === '}'
+        && (node.kind === 'Class' || (node.kind === 'Function' && node.name) || node.kind === 'If' || node.kind === 'Loop'
+          || node.kind === 'Foreach' || node.kind === 'Switch' || node.kind === 'Match')) {
+        // Count newlines in the node's span; only show a hint when the block spans at least 15 lines.
+        let newlines = 0;
+        for (let pos = doc.src.indexOf('\n', node.start); pos >= 0 && pos < node.end; pos = doc.src.indexOf('\n', pos + 1)) {
+          if (++newlines >= 15) {
+            break;
+          }
+        }
+        if (newlines >= 15) {
+          const label = node.kind === 'Class' ? `${node.classKind}${node.name ? ` ${node.name.name}` : ''}`
+            : node.kind === 'Function' ? `function ${node.name!.name}`
+              : node.kind === 'If' ? 'if'
+                : node.kind === 'Foreach' ? 'foreach'
+                  : node.kind === 'Switch' ? 'switch'
+                    : node.kind === 'Match' ? 'match'
+                      : doc.src.slice(node.start, node.start + 6).match(/^(?:for|while|do)\b/i)?.[0].toLowerCase() ?? 'loop';
+          out.push({ offset: node.end, label: ` // ${label}`, kind: 'type' });
         }
       }
       return true;
