@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 1.1.0
+
+- **Change Signature refactoring (`openphp.changeSignature`, `src/core/signature.ts`):**
+  add, remove, reorder, rename, or retype parameters on a function or method
+  and update every call site across the workspace (including named arguments
+  and local parameter renames inside the body) as one atomic undoable edit.
+- **Inline Method refactoring (`src/core/actions.ts`):** inline a `private`
+  single-return helper method into every call site in the class with safe
+  parenthesization and remove its declaration.
+- **UI/UX polish:** postfix completions render with Snippet icons and sort
+  cleanly below object members on `.` → `->`, and closing-brace inlay hints
+  render as subtle padded inline labels without a `Type` badge tint.
 - Twig template support, closing-brace inlay hints, and micro-refactorings:
   - **Twig support (`src/core/twig.ts`, `src/twig.ts`, `assets/twig/`):**
     syntax highlighting, tag/filter/function and Symfony route completions,

@@ -2,7 +2,7 @@
   "name": "openphp",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "publisher": "WilliamSmithE",
   "license": "MIT",
   "repository": {
@@ -567,6 +567,11 @@
         "category": "OpenPHP"
       },
       {
+        "command": "openphp.changeSignature",
+        "title": "%commands.changeSignature.title%",
+        "category": "OpenPHP"
+      },
+      {
         "command": "openphp.goToTest",
         "title": "%commands.goToTest.title%",
         "category": "OpenPHP"
@@ -632,6 +637,11 @@
           "group": "9_cutcopypaste@9"
         },
         {
+          "command": "openphp.changeSignature",
+          "when": "editorLangId == php && !editorReadonly",
+          "group": "1_modification@89"
+        },
+        {
           "command": "openphp.organizeImports",
           "when": "editorLangId == php && !editorReadonly",
           "group": "1_modification@90"
@@ -683,6 +693,10 @@
         {
           "command": "openphp.copyQualifiedName",
           "when": "editorLangId == php"
+        },
+        {
+          "command": "openphp.changeSignature",
+          "when": "editorLangId == php && !editorReadonly"
         },
         {
           "command": "openphp.organizeImports",

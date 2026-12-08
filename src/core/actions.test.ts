@@ -765,5 +765,9 @@ class Point {
     const inlined = await fixesAt('<?php\nclass C {\n    private const MA|X = 10;\n    public function f(): int { return self::MAX + self::MAX; }\n}\n');
     expect(inlined.titles).toContain('Inline constant MAX');
     expect(inlined.apply('Inline constant MAX')).toBe('<?php\nclass C {\n    public function f(): int { return 10 + 10; }\n}\n');
+
+    const inlinedMethod = await fixesAt('<?php\nclass Calc {\n    private function dou|ble(int $n): int { return $n * 2; }\n    public function run(int $a): int { return 1 + $this->double($a + 3); }\n}\n');
+    expect(inlinedMethod.titles).toContain('Inline method double()');
+    expect(inlinedMethod.apply('Inline method double()')).toBe('<?php\nclass Calc {\n    public function run(int $a): int { return 1 + (($a + 3) * 2); }\n}\n');
   });
 });

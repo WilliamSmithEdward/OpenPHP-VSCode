@@ -1,0 +1,49 @@
+import { describe, expect, test } from 'vitest';
+import { Index } from './index';
+import { openDoc, Service } from './service';
+import { changeSignatureEdits, functionDeclOf, parseSignatureInput } from './signature';
+
+function applyEdits(src: string, edits: { start: number; end: number; text: string }[]): string {
+  let out = src;
+  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  }
+  return out;
+}
+
+describe('changeSignature', () => {
+  test('reorders, adds, and removes parameters across files including named arguments', () => {
+    const index = new Index();
+    const service = new Service(index);
+    const declSrc = '<?php\nclass Mailer {\n    public function send(string $to, string $subject, bool $html = false): void {}\n}\n';
+    const callSrc = "<?php\n$m = new Mailer();\n$m->send('a@b.com', 'Hi', true);\n$m->send(subject: 'Yo', to: 'c@d.com');\n";
+    const declDoc = openDoc('file:///Mailer.php', declSrc);
+    const callDoc = openDoc('file:///use.php', callSrc);
+    index.set(declDoc.info);
+    index.set(callDoc.info);
+    const sym = declDoc.info.byStart.get(declSrc.indexOf('send'))!;
+    const fn = functionDeclOf(declDoc, sym)!;
+    // Reorder ($subject, $to), drop $html, add required int $priority with callDefault '1'.
+    const parsed = parseSignatureInput(fn, declSrc, 'string $subject, string $to, int $priority')!;
+    parsed[2].callDefault = '1';
+    const edits = changeSignatureEdits(service, declDoc, fn, sym, parsed, [declDoc, callDoc]);
+    const declOut = applyEdits(declSrc, edits.find((e) => e.uri === declDoc.uri)!.edits);
+    const callOut = applyEdits(callSrc, edits.find((e) => e.uri === callDoc.uri)!.edits);
+    expect(declOut).toContain('public function send(string $subject, string $to, int $priority): void');
+    expect(callOut).toContain("$m->send('Hi', 'a@b.com', 1);");
+    expect(callOut).toContain("$m->send(subject: 'Yo', to: 'c@d.com', 1);");
+  });
+
+  test('renames a parameter in the declaration, body, and named-argument call sites', () => {
+    const index = new Index();
+    const service = new Service(index);
+    const src = "<?php\nfunction greet(string $who): string { return 'Hi ' . $who; }\ngreet(who: 'World');\n";
+    const doc = openDoc('file:///greet.php', src);
+    index.set(doc.info);
+    const sym = doc.info.byStart.get(src.indexOf('greet'))!;
+    const fn = functionDeclOf(doc, sym)!;
+    const parsed = parseSignatureInput(fn, src, 'string $name')!;
+    const edits = changeSignatureEdits(service, doc, fn, sym, parsed, [doc]);
+    expect(applyEdits(src, edits[0].edits)).toBe("<?php\nfunction greet(string $name): string { return 'Hi ' . $name; }\ngreet(name: 'World');\n");
+  });
+});

@@ -1,0 +1,228 @@
+/**
+ * Change Signature refactoring: rewrites a function or method's parameter list
+ * (add, remove, reorder, rename, retype) and updates every call site across
+ * the workspace, including named arguments and local parameter renames.
+ */
+import { pathAt, walk, type Call, type FunctionDecl, type New, type Node } from './ast';
+import { parse } from './parser';
+import type { Doc, Service } from './service';
+import type { Sym } from './symbols';
+
+export interface SignatureParam {
+  /** Zero-based index in the original parameter list, or -1 for a newly added parameter. */
+  originalIndex: number;
+  /** Full parameter declaration text (e.g. `string $name = ''`). */
+  declaration: string;
+  /** Parameter name without `$`. */
+  name: string;
+  /** Whether the new declaration has a default value (`= ...`). */
+  hasDefault: boolean;
+  /** Expression inserted at existing call sites when `originalIndex === -1` and `!hasDefault`. */
+  callDefault?: string;
+}
+
+export interface FileEdits {
+  uri: string;
+  edits: { start: number; end: number; text: string }[];
+}
+
+/** Parses a user-edited parameter list string (e.g. `int $b, string $a = ''`) against the original parameters. */
+export function parseSignatureInput(original: FunctionDecl, originalSrc: string, editedList: string): SignatureParam[] | undefined {
+  const probe = `<?php function __sig(${editedList}) {}`;
+  const parsed = parse(probe);
+  if (parsed.errors.length > 0) {
+    return undefined;
+  }
+  const fn = parsed.program.body.find((stmt): stmt is FunctionDecl => stmt.kind === 'Function');
+  if (!fn) {
+    return undefined;
+  }
+  const origNames = original.params.map((p) => p.name.name.slice(1));
+  const usedOrig = new Set<number>();
+  const out: SignatureParam[] = [];
+  for (const param of fn.params) {
+    const name = param.name.name.slice(1);
+    const decl = probe.slice(param.start, param.end).trim();
+    const byName = origNames.indexOf(name);
+    let originalIndex = -1;
+    if (byName >= 0 && !usedOrig.has(byName)) {
+      originalIndex = byName;
+      usedOrig.add(byName);
+    }
+    out.push({ originalIndex, declaration: decl, name, hasDefault: param.default !== undefined });
+  }
+  // If exactly one original parameter was unmatched and one new parameter sits at the same position with the same type, treat it as a rename.
+  if (out.length === original.params.length) {
+    const missingOrig = original.params.map((_, i) => i).filter((i) => !usedOrig.has(i));
+    const addedNew = out.map((p, i) => (p.originalIndex === -1 ? i : -1)).filter((i) => i >= 0);
+    if (missingOrig.length === 1 && addedNew.length === 1 && missingOrig[0] === addedNew[0]) {
+      const idx = missingOrig[0];
+      if ((original.params[idx].type?.text ?? '') === (fn.params[idx].type?.text ?? '')) {
+        out[idx].originalIndex = idx;
+      }
+    }
+  }
+  // Keep reference to originalSrc so callers can inspect defaults if needed.
+  void originalSrc;
+  return out;
+}
+
+/** Finds the enclosing `FunctionDecl` for a resolved function or method symbol in its declaring document. */
+export function functionDeclOf(doc: Doc, sym: Sym): FunctionDecl | undefined {
+  const path = pathAt(doc.program, sym.nameStart);
+  return path.findLast((node): node is FunctionDecl => node.kind === 'Function' && node.name?.start === sym.nameStart);
+}
+
+/** Extracts the raw parameter list text inside `(...)` of `fn`, plus the offsets of `(` and `)`. */
+export function paramListSpan(src: string, fn: FunctionDecl): { open: number; close: number; text: string } | undefined {
+  const start = fn.name ? fn.name.end : fn.start;
+  const open = src.indexOf('(', start);
+  if (open < 0 || open >= fn.end) {
+    return undefined;
+  }
+  const limit = fn.returnType?.start ?? fn.body?.[0]?.start ?? fn.expr?.start ?? fn.end;
+  const close = src.lastIndexOf(')', limit);
+  if (close <= open) {
+    return undefined;
+  }
+  return { open, close, text: src.slice(open + 1, close) };
+}
+
+/** Computes all file edits needed to change `sym`'s signature to `params` across `declDoc` and every `callDoc`. */
+export function changeSignatureEdits(
+  service: Service,
+  declDoc: Doc,
+  fn: FunctionDecl,
+  sym: Sym,
+  params: readonly SignatureParam[],
+  callDocs: readonly Doc[],
+): FileEdits[] {
+  const byUri = new Map<string, { start: number; end: number; text: string }[]>();
+  const add = (uri: string, start: number, end: number, text: string): void => {
+    const list = byUri.get(uri) ?? [];
+    list.push({ start, end, text });
+    byUri.set(uri, list);
+  };
+
+  // 1. Rewrite parameter list on declaration.
+  const span = paramListSpan(declDoc.src, fn);
+  if (!span) {
+    return [];
+  }
+  add(declDoc.uri, span.open + 1, span.close, params.map((p) => p.declaration).join(', '));
+
+  // 2. Rename any renamed parameter inside the function's own body/expr.
+  const renames = new Map<string, string>();
+  for (const p of params) {
+    if (p.originalIndex >= 0) {
+      const oldName = fn.params[p.originalIndex]?.name.name.slice(1);
+      if (oldName && oldName !== p.name) {
+        renames.set(`$${oldName}`, `$${p.name}`);
+      }
+    }
+  }
+  if (renames.size > 0) {
+    const roots: Node[] = fn.body ?? (fn.expr ? [fn.expr] : []);
+    for (const root of roots) {
+      walk(root, (node, ancestors) => {
+        if (node.kind === 'Class' || (node.kind === 'Function' && node.body)) {
+          if (node.kind === 'Function') {
+            for (const useVar of node.uses ?? []) {
+              const replacement = renames.get(useVar.name);
+              if (replacement) {
+                add(declDoc.uri, useVar.start, useVar.end, replacement);
+              }
+            }
+          }
+          return false;
+        }
+        if (node.kind === 'Variable') {
+          const parent = ancestors[ancestors.length - 1];
+          if (!(parent?.kind === 'Static' && parent.member === node)) {
+            const replacement = renames.get(node.name);
+            if (replacement) {
+              add(declDoc.uri, node.start, node.end, replacement);
+            }
+          }
+        }
+        return true;
+      });
+    }
+  }
+
+  // 3. Update every call site across all provided documents.
+  const target = { syms: [sym], start: sym.nameStart, end: sym.nameEnd };
+  const origParamNames = fn.params.map((p) => p.name.name.slice(1));
+  const seenCalls = new Set<string>();
+  for (const callDoc of callDocs) {
+    const refs = service.references(callDoc, target);
+    for (const ref of refs) {
+      if (callDoc.uri === declDoc.uri && ref.start === sym.nameStart) {
+        continue;
+      }
+      const path = pathAt(callDoc.program, ref.start);
+      const callNode = path.findLast((node): node is Call | New => {
+        if (node.kind === 'Call') {
+          return node.callee.start <= ref.start && ref.end <= node.callee.end;
+        }
+        if (node.kind === 'New' && sym.name.toLowerCase() === '__construct') {
+          return node.class.start <= ref.start && ref.end <= node.class.end;
+        }
+        return false;
+      });
+      if (!callNode || callNode.argsStart === undefined || callNode.args.some((arg) => arg.spread)) {
+        continue;
+      }
+      const callKey = `${callDoc.uri}:${callNode.start}`;
+      if (seenCalls.has(callKey)) {
+        continue;
+      }
+      seenCalls.add(callKey);
+
+      // Map original parameter index -> argument text (preserving whether it was named).
+      const byOrig = new Map<number, { text: string; named: boolean }>();
+      let posIndex = 0;
+      for (const arg of callNode.args) {
+        if (!arg.value) {
+          continue;
+        }
+        if (arg.name) {
+          const idx = origParamNames.indexOf(arg.name.name);
+          if (idx >= 0) {
+            byOrig.set(idx, { text: callDoc.src.slice(arg.value.start, arg.value.end), named: true });
+          }
+        } else {
+          byOrig.set(posIndex++, { text: callDoc.src.slice(arg.value.start, arg.value.end), named: false });
+        }
+      }
+
+      // Build new argument list in the new parameter order.
+      const built: { text: string; omitted: boolean }[] = [];
+      for (const p of params) {
+        if (p.originalIndex >= 0) {
+          const existing = byOrig.get(p.originalIndex);
+          if (existing) {
+            built.push({ text: existing.named ? `${p.name}: ${existing.text}` : existing.text, omitted: false });
+          } else {
+            const origDefault = fn.params[p.originalIndex]?.default;
+            built.push({ text: origDefault ? declDoc.src.slice(origDefault.start, origDefault.end) : 'null', omitted: true });
+          }
+        } else if (p.hasDefault && p.callDefault === undefined) {
+          built.push({ text: '', omitted: true });
+        } else {
+          built.push({ text: p.callDefault ?? 'null', omitted: false });
+        }
+      }
+      // Trim trailing omitted arguments that have defaults.
+      while (built.length > 0 && built[built.length - 1].omitted) {
+        built.pop();
+      }
+      const closeParen = callDoc.src.lastIndexOf(')', callNode.end - 1);
+      if (closeParen > callNode.argsStart) {
+        add(callDoc.uri, callNode.argsStart + 1, closeParen, built.map((item) => item.text).join(', '));
+      }
+    }
+  }
+
+  return [...byUri].map(([uri, edits]) => ({ uri, edits }));
+}
