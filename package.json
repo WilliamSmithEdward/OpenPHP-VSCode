@@ -549,7 +549,8 @@
       {
         "command": "openphp.openSettings",
         "title": "%commands.openSettings.title%",
-        "category": "OpenPHP"
+        "category": "OpenPHP",
+        "icon": "$(gear)"
       },
       {
         "command": "openphp.showLog",
@@ -786,7 +787,12 @@
         {
           "command": "openphp.reindex",
           "when": "view == openphp.launchpad",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "openphp.openSettings",
+          "when": "view == openphp.launchpad",
+          "group": "navigation@2"
         },
         {
           "command": "openphp.profile.sortBySelf",
@@ -1277,7 +1283,7 @@
             "type": "boolean",
             "order": 6,
             "scope": "resource",
-            "default": true,
+            "default": false,
             "description": "%configuration.CodeLensandInlayHints.inlayHints.closingBraces.description%"
           },
           "openphp.todo.keywords": {
