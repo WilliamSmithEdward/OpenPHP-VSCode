@@ -2,18 +2,22 @@
 
 ## Unreleased
 
-- **`openphp.inlayHints.closingBraces` default changed to `false`:** closing-brace
-  inlay hints (` // function ...`, ` // foreach`, etc.) are now opt-in rather than
-  enabled by default.
+## 1.1.1
+
 - **Dedicated OpenPHP Settings page (`src/settings.ts`, `src/core/settings.ts`):**
   full-tab, theme-native Settings UI launched from the OpenPHP sidebar header
   gear button, the Launchpad's **Open Settings** action, or the Command Palette.
   Driven directly from `package.json`, with User/Workspace scope switching,
-  instant search (`/`), Modified-only filtering, category rail with modified
-  indicators, dedicated controls for every type (switches, segmented controls,
-  chip lists for arrays, key-value severity editor for `diagnostics.severity`),
+  instant search (`/` and `Ctrl/Cmd+K`) with match highlighting, Modified-only
+  filtering, clickable `#openphp.*#` setting jump links, category rail with
+  modified indicators, dedicated controls for every type (switches, segmented
+  controls, human-readable numeric hints, chip lists for arrays, and a
+  21-code autocomplete rule editor with severity dots for `diagnostics.severity`),
   one-click key copy, per-setting/section/scope reset, live two-way sync with
   `settings.json`, and quick jump to JSON or VS Code's built-in Settings.
+- **`openphp.inlayHints.closingBraces` default changed to `false`:** closing-brace
+  inlay hints (` // function ...`, ` // foreach`, etc.) are now opt-in rather than
+  enabled by default.
 
 ## 1.1.0
 
