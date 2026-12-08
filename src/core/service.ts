@@ -1078,10 +1078,56 @@ export class Service {
     }
   }
 
+  /** Local fallback for non-indexed documents (such as Git diff snapshots) where a symbol lives only in `doc.info`. */
+  private localSymbols(doc: Doc, table: NameKind, fqn: string): Sym[] {
+    if (this.index.files.has(doc.uri)) {
+      return [];
+    }
+    const lower = fqn.toLowerCase();
+    return doc.info.symbols.filter((sym) => tableOf(sym.kind) === table && sym.fqn.toLowerCase() === lower);
+  }
+
+  /** Local member fallback for non-indexed documents (such as Git diff snapshots) whose class was renamed or changed. */
+  private localMembers(doc: Doc, type: string | undefined, kinds: SymKind[], name: string): Sym[] {
+    if (this.index.files.has(doc.uri) || !type) {
+      return [];
+    }
+    const wanted = name.toLowerCase();
+    const out: Sym[] = [];
+    for (const fqn of classParts(type)) {
+      const lower = fqn.toLowerCase();
+      for (const sym of doc.info.symbols) {
+        if (sym.members && sym.fqn.toLowerCase() === lower) {
+          for (const member of sym.members) {
+            if (kinds.includes(member.kind) && (member.kind === 'property' || member.kind === 'classConst' || member.kind === 'case'
+              ? member.name === name : member.name.toLowerCase() === wanted)) {
+              out.push(member);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   /** The declarations of a function or constant name. An unqualified one falls back to the global namespace, as PHP does. */
-  private named(context: NameContext, name: string, table: NameKind): Sym[] {
-    const found = this.index.lookup(table, resolveName(context, name, table));
-    return found.length > 0 || name.includes('\\') ? found : this.index.lookup(table, name);
+  private named(context: NameContext, name: string, table: NameKind, doc?: Doc): Sym[] {
+    const qualified = resolveName(context, name, table);
+    const found = this.index.lookup(table, qualified);
+    if (found.length > 0) {
+      return found;
+    }
+    if (doc) {
+      const local = this.localSymbols(doc, table, qualified);
+      if (local.length > 0) {
+        return local;
+      }
+    }
+    if (name.includes('\\')) {
+      return [];
+    }
+    const global = this.index.lookup(table, name);
+    return global.length > 0 || !doc ? global : this.localSymbols(doc, table, name);
   }
 
   // Resolution ------------------------------------------------------------------
@@ -1114,20 +1160,28 @@ export class Service {
         return at(this.index.lookup(tableOf(node.as), node.name.replace(/^\\/, '')), start);
       }
       if (node.as !== 'class') {
-        return at(this.named(scope.context, node.name, node.as), start);
+        return at(this.named(scope.context, node.name, node.as, doc), start);
       }
       const fqn = this.classOfName(scope, node.name);
-      return fqn ? at(this.index.lookup('class', fqn), start) : undefined;
+      if (!fqn) {
+        return undefined;
+      }
+      const found = this.index.lookup('class', fqn);
+      return at(found.length > 0 ? found : this.localSymbols(doc, 'class', fqn), start);
     }
     if (parent?.kind === 'Member' && parent.name === node && node.kind === 'Ident') {
-      return at(this.membersNamed(this.typeOf(doc, parent.object), called ? ['method'] : ['property'], node.name));
+      const receiver = this.typeOf(doc, parent.object);
+      const kinds: SymKind[] = called ? ['method'] : ['property'];
+      const found = this.membersNamed(receiver, kinds, node.name);
+      return at(found.length > 0 ? found : this.localMembers(doc, receiver, kinds, node.name));
     }
     // In `A::{$b}` the braces hold an expression, and `$b` is the variable it looks like.
     if (parent?.kind === 'Static' && parent.member === node && !parent.braced) {
       const owner = this.classType(doc, scope, parent.class);
-      return node.kind === 'Variable'
-        ? at(this.membersNamed(owner, ['property'], node.name.slice(1)))
-        : at(this.membersNamed(owner, called ? ['method'] : ['classConst', 'case'], node.name));
+      const kinds: SymKind[] = node.kind === 'Variable' ? ['property'] : called ? ['method'] : ['classConst', 'case'];
+      const memberName = node.kind === 'Variable' ? node.name.slice(1) : node.name;
+      const found = this.membersNamed(owner, kinds, memberName);
+      return at(found.length > 0 ? found : this.localMembers(doc, owner, kinds, memberName));
     }
     if (node.kind !== 'Variable' || !node.name) {
       return undefined;

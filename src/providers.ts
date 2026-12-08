@@ -456,8 +456,11 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }
     return folders.get(folder) ?? Promise.resolve();
   };
-  /** Whether a file's problems are shown at all: the setting is on and `openphp.diagnostics.exclude` does not leave it out. */
+  /** Whether a file's problems are shown at all: editable scheme, setting is on, and `openphp.diagnostics.exclude` does not leave it out. */
   const diagnosed = (uri: vscode.Uri): boolean => {
+    if (!workspace.isEditable(uri)) {
+      return false;
+    }
     const config = vscode.workspace.getConfiguration('openphp.diagnostics', uri);
     return config.get('enable', true) && !matchesAny(vscode.workspace.asRelativePath(uri, false), config.get<string[]>('exclude', []).map(globToRegExp));
   };
@@ -615,11 +618,40 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     workspace.onDidChange(() => lensesChanged.fire()),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? check(event.document) : undefined)),
-    // Other open documents are re-checked only when declarations in an edited file actually changed.
+    // Other open documents and workspace diagnostics are re-checked when declarations in an edited file change.
     workspace.onDidChangeDeclarations((changedUri) => {
+      lensesChanged.fire();
       for (const document of vscode.workspace.textDocuments) {
         if (document.uri.toString() !== changedUri) {
           check(document);
+        }
+      }
+      checkWorkspaceSoon();
+    }),
+    // Clear diagnostics immediately when files or folders are renamed or deleted.
+    vscode.workspace.onDidDeleteFiles((event) => {
+      for (const uri of event.files) {
+        const prefix = `${uri.toString()}/`;
+        diagnostics.delete(uri);
+        fromDisk.delete(uri.toString());
+        for (const key of [...fromDisk]) {
+          if (key.startsWith(prefix)) {
+            diagnostics.delete(vscode.Uri.parse(key));
+            fromDisk.delete(key);
+          }
+        }
+      }
+    }),
+    vscode.workspace.onDidRenameFiles((event) => {
+      for (const { oldUri } of event.files) {
+        const prefix = `${oldUri.toString()}/`;
+        diagnostics.delete(oldUri);
+        fromDisk.delete(oldUri.toString());
+        for (const key of [...fromDisk]) {
+          if (key.startsWith(prefix)) {
+            diagnostics.delete(vscode.Uri.parse(key));
+            fromDisk.delete(key);
+          }
         }
       }
     }),

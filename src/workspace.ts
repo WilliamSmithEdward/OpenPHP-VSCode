@@ -232,7 +232,7 @@ export class Workspace implements vscode.Disposable {
         this.changed.fire();
       }),
       vscode.workspace.onDidChangeTextDocument((event) => {
-        if (event.document.languageId === 'php' || event.document.languageId === 'blade') {
+        if ((event.document.languageId === 'php' || event.document.languageId === 'blade') && this.isEditable(event.document.uri)) {
           this.stale.add(event.document);
         }
       }),
@@ -242,6 +242,35 @@ export class Workspace implements vscode.Disposable {
         if (this.open.delete(document.uri.toString())) {
           fromDisk(document.uri);
         }
+      }),
+      vscode.workspace.onDidDeleteFiles((event) => {
+        for (const uri of event.files) {
+          this.forgetTree(uri);
+        }
+        this.changed.fire();
+      }),
+      vscode.workspace.onDidRenameFiles((event) => {
+        void (async () => {
+          for (const { oldUri, newUri } of event.files) {
+            this.forgetTree(oldUri);
+            if (!this.indexable(newUri) || this.excluded(newUri)) {
+              continue;
+            }
+            const stat = await Promise.resolve(vscode.workspace.fs.stat(newUri)).catch(() => undefined);
+            if (!stat) {
+              continue;
+            }
+            const maxSize = this.maxFileSize(newUri);
+            if (stat.type & vscode.FileType.Directory) {
+              const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(newUri, INDEXED), this.excludeGlob()))
+                .filter((file) => !this.open.has(file.toString()));
+              await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
+            } else if (/\.(php|xml)$/i.test(newUri.path)) {
+              await this.indexFile(newUri, maxSize);
+            }
+          }
+          this.changed.fire();
+        })();
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration('openphp.index')) {
@@ -265,12 +294,20 @@ export class Workspace implements vscode.Disposable {
   }
 
   /**
+   * Whether a URI is a real editable document (file, untitled, or workspace folder scheme),
+   * excluding virtual diff/snapshot documents such as `git:` or chat-editing snapshots.
+   */
+  isEditable(uri: vscode.Uri): boolean {
+    return uri.scheme === 'file' || uri.scheme === 'untitled' || vscode.workspace.workspaceFolders?.some((folder) => folder.uri.scheme === uri.scheme) === true;
+  }
+
+  /**
    * Whether a document's declarations belong in the index. The editor also
    * opens copies of files under other schemes, such as the left side of a
    * diff; indexing those would declare every symbol in them twice.
    */
   private indexable(uri: vscode.Uri): boolean {
-    return uri.scheme === 'file' || uri.scheme === 'untitled' || uri.scheme === PHAR || vscode.workspace.workspaceFolders?.some((folder) => folder.uri.scheme === uri.scheme) === true;
+    return this.isEditable(uri) || uri.scheme === PHAR;
   }
 
   private maxFileSize(scope?: vscode.Uri): number {
@@ -531,6 +568,24 @@ export class Workspace implements vscode.Disposable {
     this.lines.delete(key);
     this.closedDocs.delete(key);
     this.fileStats.delete(key);
+  }
+
+  /** Removes a file or every indexed file under a moved/deleted folder, including stale open-doc cache entries. */
+  private forgetTree(uri: vscode.Uri): void {
+    const key = uri.toString();
+    const prefix = `${key}/`;
+    this.open.delete(key);
+    this.forget(key);
+    for (const candidate of [...this.open.keys()]) {
+      if (candidate.startsWith(prefix)) {
+        this.open.delete(candidate);
+      }
+    }
+    for (const candidate of [...this.index.files.keys()]) {
+      if (candidate.startsWith(prefix)) {
+        this.forget(candidate);
+      }
+    }
   }
 
   private async indexFile(uri: vscode.Uri, maxSize = Infinity): Promise<void> {
