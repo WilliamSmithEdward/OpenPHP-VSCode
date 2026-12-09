@@ -31,7 +31,18 @@ updates:
   # Pest, which the development image installs from this lock for the test
   # explorer's live test.
   - package-ecosystem: composer
-    directory: /scripts/php/pest
+    directory: /.github/test/php/pest
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  # The PHP and Composer base images for the development/test container.
+  - package-ecosystem: docker
+    directory: /.github/test/php
     schedule:
       interval: weekly
     cooldown:
@@ -44,9 +55,7 @@ updates:
   # image updates, so update-images.yml moves them. ClamAV signatures and
   # Semgrep registry rules are fetched per run. YARA-X and YARA Forge are
   # release downloads no ecosystem here follows; update-yara-rules.yml
-  # proposes those. The development image in scripts/php is not here either:
-  # moving its PHP means regenerating the stubs and reviewing them, so it is
-  # moved by hand, as its Dockerfile describes.
+  # proposes those.
   # zizmor, which the Security workflow installs from a hash-locked file.
   - package-ecosystem: pip
     directory: /.github/requirements
