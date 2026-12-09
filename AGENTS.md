@@ -271,7 +271,7 @@ mangles them.
   in it stays in the index and later tests see it. A test that deletes a
   class it made waits for it to be indexed from disk rather than opening it,
   and gives a class a name no other test uses.
-- The image has Pest in `/opt/pest`, installed from `scripts/php/pest/composer.lock`.
+- The image has Pest in `/opt/pest`, installed from `.github/test/php/pest/composer.lock`.
   Run from there against the fixture it names tests by their full paths
   (`pest_qn:///app/tests/...`), as a project's own Pest in a container may;
   a project's own Pest run where it is installed names them from the folder.
