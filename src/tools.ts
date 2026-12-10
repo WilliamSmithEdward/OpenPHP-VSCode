@@ -8,7 +8,7 @@
  * one the formatters; the code below is the same for each.
  */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { Edit } from './core/actions';
@@ -32,12 +32,21 @@ export function toolCommand(folder: vscode.WorkspaceFolder, section: string, bin
  * The file here that a tool names by its path as PHP saw it. Inside a container the folder is mounted somewhere
  * else: the longest tail of the path that is a file here is the file.
  */
+const canonicalUri = (fsPath: string): vscode.Uri => {
+  try {
+    return vscode.Uri.file(realpathSync.native(fsPath));
+  } catch {
+    return vscode.Uri.file(fsPath);
+  }
+};
+
 export function localFile(name: string, folder: vscode.WorkspaceFolder): vscode.Uri | undefined {
   if (existsSync(name)) {
-    return vscode.Uri.file(name);
+    return canonicalUri(name);
   }
   const parts = name.split(/[\\/]/).filter(Boolean);
-  return parts.map((_, n) => vscode.Uri.joinPath(folder.uri, ...parts.slice(n + 1))).find((candidate, n) => n < parts.length - 1 && existsSync(candidate.fsPath));
+  const found = parts.map((_, n) => vscode.Uri.joinPath(folder.uri, ...parts.slice(n + 1))).find((candidate, n) => n < parts.length - 1 && existsSync(candidate.fsPath));
+  return found && canonicalUri(found.fsPath);
 }
 
 interface Analyzer {
@@ -139,6 +148,42 @@ function run(command: string[], args: string[], cwd: string, input: string | und
 const fromFolder = (uri: vscode.Uri): string => vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/');
 
 const SEVERITY = { error: vscode.DiagnosticSeverity.Error, warning: vscode.DiagnosticSeverity.Warning, information: vscode.DiagnosticSeverity.Information };
+const RECHECK_LIMIT = 25;
+const DISK_DEBOUNCE_MS = 400;
+const RECENT_SAVE_MS = 1500;
+const IS_WIN = process.platform === 'win32';
+const uriKey = (uri: string): string => (IS_WIN ? uri.toLowerCase() : uri);
+
+/** Removes diagnostics for a file or every file under a deleted/moved folder. */
+function deleteTree(problems: vscode.DiagnosticCollection, uri: vscode.Uri): void {
+  const target = uriKey(uri.toString());
+  const prefix = `${target}/`;
+  for (const [existing] of problems) {
+    const key = uriKey(existing.toString());
+    if (key === target || key.startsWith(prefix)) {
+      problems.delete(existing);
+    }
+  }
+}
+
+/** Files in `folder` that currently hold diagnostics in `problems` (pruning any already gone from disk). */
+function existingProblemUris(problems: vscode.DiagnosticCollection, folder: vscode.WorkspaceFolder, limit = RECHECK_LIMIT): vscode.Uri[] {
+  const folderPrefix = `${uriKey(folder.uri.toString())}/`;
+  const uris: vscode.Uri[] = [];
+  for (const [uri, list] of problems) {
+    if (!uriKey(uri.toString()).startsWith(folderPrefix)) {
+      continue;
+    }
+    if (list.length === 0 || (uri.scheme === 'file' && !existsSync(uri.fsPath))) {
+      problems.delete(uri);
+      continue;
+    }
+    if (uris.length < limit) {
+      uris.push(uri);
+    }
+  }
+  return uris;
+}
 
 export interface Tools {
   disposables: vscode.Disposable[];
@@ -174,8 +219,29 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
     running.set(key, new Set());
     const problems = collections.get(tool)!;
     try {
+      // Include files in this folder that currently hold diagnostics so cross-file fixes clear stale problems in one pass.
+      let targetFiles = files;
+      if (files) {
+        const seen = new Set<string>();
+        const merged: vscode.Uri[] = [];
+        for (const uri of [...files, ...existingProblemUris(problems, folder)]) {
+          if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
+            problems.delete(uri);
+            continue;
+          }
+          const norm = uriKey(uri.toString());
+          if (!seen.has(norm)) {
+            seen.add(norm);
+            merged.push(uri);
+          }
+        }
+        if (merged.length === 0) {
+          return 0;
+        }
+        targetFiles = merged;
+      }
       const command = toolCommand(folder, tool.section, tool.bin);
-      const args = tool.args((files ?? []).map(fromFolder));
+      const args = tool.args((targetFiles ?? []).map(fromFolder));
       log.info(`> ${[...command, ...args].join(' ')}`);
       const ran = await run(command, args, folder.uri.fsPath, undefined);
       const report = ran.failed ? undefined : tool.read(ran.stdout);
@@ -184,7 +250,7 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
         return undefined;
       }
       report.general.forEach((error) => log.warn(`${tool.name}: ${error}`));
-      const found = new Map<string, vscode.Diagnostic[]>();
+      const found = new Map<string, { uri: vscode.Uri; list: vscode.Diagnostic[] }>();
       for (const problem of report.problems) {
         const uri = localFile(problem.file, folder);
         if (!uri) {
@@ -197,16 +263,40 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
         const diagnostic = new vscode.Diagnostic(range, problem.message, SEVERITY[problem.severity]);
         diagnostic.source = tool.name;
         diagnostic.code = problem.identifier;
-        found.set(uri.toString(), [...found.get(uri.toString()) ?? [], diagnostic]);
+        const norm = uriKey(uri.toString());
+        const entry = found.get(norm);
+        if (entry) {
+          entry.list.push(diagnostic);
+        } else {
+          found.set(norm, { uri, list: [diagnostic] });
+        }
       }
-      // The files analysed lose the problems they no longer have; a whole-project run settles every file.
-      const settled = new Set(files ? files.map((uri) => uri.toString()) : [...problems].map(([uri]) => uri.toString()));
-      for (const uri of settled) {
-        problems.set(vscode.Uri.parse(uri), found.get(uri) ?? []);
+      // The files analysed lose the problems they no longer have; a whole-project run settles every file in this folder.
+      const settled = new Map<string, vscode.Uri>();
+      if (targetFiles) {
+        for (const uri of targetFiles) {
+          settled.set(uriKey(uri.toString()), uri);
+        }
+      } else {
+        const folderPrefix = `${uriKey(folder.uri.toString())}/`;
+        for (const [uri] of problems) {
+          const norm = uriKey(uri.toString());
+          if (norm.startsWith(folderPrefix)) {
+            settled.set(norm, uri);
+          }
+        }
       }
-      for (const [uri, list] of found) {
-        if (!settled.has(uri)) {
-          problems.set(vscode.Uri.parse(uri), list);
+      for (const [norm, uri] of settled) {
+        const hit = found.get(norm);
+        if (hit && hit.list.length > 0) {
+          problems.set(uri, hit.list);
+        } else {
+          problems.delete(uri);
+        }
+      }
+      for (const [norm, { uri, list }] of found) {
+        if (!settled.has(norm)) {
+          problems.set(uri, list);
         }
       }
       return report.problems.length;
@@ -250,36 +340,89 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
     return edits.map((edit) => vscode.TextEdit.replace(new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)), edit.text));
   };
 
+  const recentSaves = new Map<string, number>();
+  const diskPending = new Map<string, { folder: vscode.WorkspaceFolder; uris: Map<string, vscode.Uri>; timer: NodeJS.Timeout }>();
+
+  const runOnSave = (tool: Analyzer, folder: vscode.WorkspaceFolder, uris: vscode.Uri[]): void => {
+    void analyse(tool, folder, uris).then((count) => {
+      const key = `${tool.section} ${folder.uri.toString()}`;
+      if (count === undefined && !told.has(key)) {
+        told.add(key);
+        const show = vscode.l10n.t('Show Log');
+        void vscode.window.showWarningMessage(vscode.l10n.t('{0} gave no report. The log says what it printed.', tool.name), show)
+          .then((chosen) => chosen === show && log.show());
+      }
+    });
+  };
+
   const onSave = (document: vscode.TextDocument): void => {
     const folder = vscode.workspace.getWorkspaceFolder(document.uri);
     if (document.languageId !== 'php' || document.uri.scheme !== 'file' || !folder) {
       return;
     }
+    recentSaves.set(uriKey(document.uri.toString()), Date.now());
     for (const tool of ANALYZERS) {
       if (vscode.workspace.isTrusted && hasAnalyzer(folder, tool)
         && vscode.workspace.getConfiguration(`openphp.${tool.section}`, document).get<string>('run', 'onSave') === 'onSave') {
-        // A tool set up that gives no report says so once for the folder, not at every save.
-        void analyse(tool, folder, [document.uri]).then((count) => {
-          const key = `${tool.section} ${folder.uri.toString()}`;
-          if (count === undefined && !told.has(key)) {
-            told.add(key);
-            const show = vscode.l10n.t('Show Log');
-            void vscode.window.showWarningMessage(vscode.l10n.t('{0} gave no report. The log says what it printed.', tool.name), show)
-              .then((chosen) => chosen === show && log.show());
-          }
-        });
+        runOnSave(tool, folder, [document.uri]);
       }
     }
+  };
+
+  // External edits (such as AI agents or git writing PHP files directly to disk) do not always fire onDidSaveTextDocument.
+  // When any analyzer currently holds diagnostics in that folder, re-analyse the changed file and existing problem files.
+  const phpWatcher = vscode.workspace.createFileSystemWatcher('**/*.php');
+  const onDiskChange = (uri: vscode.Uri): void => {
+    if (uri.scheme !== 'file') {
+      return;
+    }
+    const norm = uriKey(uri.toString());
+    const savedAt = recentSaves.get(norm);
+    if (savedAt !== undefined && Date.now() - savedAt < RECENT_SAVE_MS) {
+      return;
+    }
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    if (!folder || !vscode.workspace.isTrusted) {
+      return;
+    }
+    const hasPendingProblems = ANALYZERS.some((tool) => existingProblemUris(collections.get(tool)!, folder, 1).length > 0);
+    if (!hasPendingProblems) {
+      return;
+    }
+    const fKey = uriKey(folder.uri.toString());
+    const batch = diskPending.get(fKey);
+    if (batch) {
+      clearTimeout(batch.timer);
+      batch.uris.set(norm, uri);
+    }
+    const uris = batch?.uris ?? new Map([[norm, uri]]);
+    const timer = setTimeout(() => {
+      diskPending.delete(fKey);
+      const changed = [...uris.values()];
+      for (const tool of ANALYZERS) {
+        if (hasAnalyzer(folder, tool)
+          && vscode.workspace.getConfiguration(`openphp.${tool.section}`, folder).get<string>('run', 'onSave') === 'onSave'
+          && existingProblemUris(collections.get(tool)!, folder, 1).length > 0) {
+          runOnSave(tool, folder, changed);
+        }
+      }
+    }, DISK_DEBOUNCE_MS);
+    diskPending.set(fKey, { folder, uris, timer });
   };
 
   return {
     format,
     disposables: [
       ...collections.values(),
+      phpWatcher,
+      phpWatcher.onDidChange(onDiskChange),
+      phpWatcher.onDidCreate(onDiskChange),
+      phpWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri))),
+      { dispose: () => diskPending.forEach((batch) => clearTimeout(batch.timer)) },
       vscode.workspace.onDidSaveTextDocument(onSave),
-      // A file gone, or moved, takes its problems with it; the next save of the moved file brings them back.
-      vscode.workspace.onDidDeleteFiles((event) => event.files.forEach((uri) => collections.forEach((problems) => problems.delete(uri)))),
-      vscode.workspace.onDidRenameFiles((event) => event.files.forEach(({ oldUri }) => collections.forEach((problems) => problems.delete(oldUri)))),
+      // A file or folder gone, or moved, takes its problems with it; the next save of the moved file brings them back.
+      vscode.workspace.onDidDeleteFiles((event) => event.files.forEach((uri) => collections.forEach((problems) => deleteTree(problems, uri)))),
+      vscode.workspace.onDidRenameFiles((event) => event.files.forEach(({ oldUri }) => collections.forEach((problems) => deleteTree(problems, oldUri)))),
       vscode.commands.registerCommand('openphp.analyseWorkspace', async () => {
         const runs = (vscode.workspace.workspaceFolders ?? []).flatMap((folder) => ANALYZERS.filter((tool) => hasAnalyzer(folder, tool)).map((tool) => ({ tool, folder })));
         if (runs.length === 0) {
