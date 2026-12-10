@@ -23,6 +23,7 @@ type When = 'prompt' | 'always' | 'never';
 type Setting = 'updateNamespaces' | 'renameClass' | 'moveWithNamespace';
 
 const setting = (uri: vscode.Uri, name: Setting): When => vscode.workspace.getConfiguration('openphp.files', uri).get<When>(name, 'prompt');
+const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
 const isPhp = (uri: vscode.Uri): boolean => /\.php$/i.test(uri.path) && !/\.blade\.php$/i.test(uri.path);
 /** A file's folder, as the file system names it: the editor may report one drive letter in either case. */
 const parent = (uri: vscode.Uri): string => vscode.Uri.joinPath(uri, '..').fsPath;
@@ -75,6 +76,16 @@ Promise<{ edit: vscode.WorkspaceEdit; classes: number; files: number } | undefin
       docs.set(doc.uri, doc);
     }
   });
+  // A recently moved or deleted file may still be in the index while its rename event is in flight.
+  const movedUris = new Set(moves.map(({ doc }) => doc.uri));
+  await Promise.all([...docs.keys()].map(async (uri) => {
+    if (!movedUris.has(uri)) {
+      const parsed = vscode.Uri.parse(uri);
+      if (parsed.scheme === 'file' && !(await exists(parsed))) {
+        docs.delete(uri);
+      }
+    }
+  }));
   const edits = moveEdits(moves, [...docs.values()], (kind, fqn) => workspace.index.lookup(kind, fqn).length > 0);
   if (!edits) {
     return undefined;
@@ -112,7 +123,6 @@ export async function namespaceRenamed(workspace: Workspace, at: vscode.Uri, was
   }
   const under = (namespace: string): boolean => namespace.toLowerCase() === was.toLowerCase() || namespace.toLowerCase().startsWith(`${was.toLowerCase()}\\`);
   workspace.flush();
-  const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
   const moves: Moved[] = [];
   for (const [uri, info] of [...workspace.index.files]) {
     if (workspace.isFixed(uri) || !info.contexts.some((context) => under(context.namespace))) {
