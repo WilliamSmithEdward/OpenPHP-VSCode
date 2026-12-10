@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- **Fix stale PHPStan/Psalm/PHP_CodeSniffer problems after external or cross-file edits (`src/tools.ts`):**
-  re-check files currently holding diagnostics alongside saved or disk-modified PHP
-  files (so cross-file fixes and direct disk edits by AI agents or `git` clear stale
-  problems automatically), canonicalize Windows file paths to prevent case-mismatch
-  orphans, and clear diagnostics recursively when a folder is deleted or renamed.
+## 1.1.2
+
+- **Fix stale PHPStan/Psalm/PHP_CodeSniffer problems after external or cross-file edits (`src/tools.ts`, `src/core/tools.ts`, `src/providers.ts`):**
+  - Re-check files currently holding diagnostics alongside saved or disk-modified PHP files so cross-file fixes and direct disk edits by AI agents or `git` clear stale problems automatically.
+  - Accept empty `files: []` JSON reports from PHPStan 1.x / PHPCS (when `totals` is present) and trailing `[]` after leading stdout noise in Psalm so clean runs always clear stale diagnostics.
+  - Canonicalize Windows file paths via `realpathSync.native` to prevent case-mismatch orphans, clear diagnostics recursively on file or folder deletes/renames (including external disk folder deletes), prune expired save timestamps, reset tool warning state on config changes, and cancel pending diagnostic timers on tab close.
 
 ## 1.1.1
 
