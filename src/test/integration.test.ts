@@ -2612,6 +2612,11 @@ suite('OpenPHP project tools', () => {
       assert.deepEqual(returned.map((diagnostic) => [diagnostic.code, diagnostic.range.start.line]), [['return.type', 5]]);
       assert.ok(vscode.languages.getDiagnostics(uri).some((diagnostic) => diagnostic.code === 'method.notFound'), 'the saved file keeps its problem');
 
+      // Fixing a file directly on disk (without an editor save, as an external tool or agent does) clears its stale PHPStan problem.
+      await vscode.workspace.fs.writeFile(other, Buffer.from('<?php\n\nnamespace App\\Analysed;\n\nfunction unsaved(): int\n{\n    return 1;\n}\n'));
+      await until(() => vscode.languages.getDiagnostics(other).filter((diagnostic) => diagnostic.source === 'PHPStan').length === 0 ? true : undefined,
+        'fixing the file on disk should clear its stale PHPStan problem', 150000);
+
       // With PHP CS Fixer chosen, formatting gives its changes, made to the text in the editor.
       await format.update('engine', 'phpCsFixer', vscode.ConfigurationTarget.Workspace);
       const edits = await vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', uri, { tabSize: 4, insertSpaces: true });

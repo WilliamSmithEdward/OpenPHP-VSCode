@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fix stale PHPStan/Psalm/PHP_CodeSniffer problems after external or cross-file edits (`src/tools.ts`):**
+  re-check files currently holding diagnostics alongside saved or disk-modified PHP
+  files (so cross-file fixes and direct disk edits by AI agents or `git` clear stale
+  problems automatically), canonicalize Windows file paths to prevent case-mismatch
+  orphans, and clear diagnostics recursively when a folder is deleted or renamed.
+
 ## 1.1.1
 
 - **Dedicated OpenPHP Settings page (`src/settings.ts`, `src/core/settings.ts`):**
