@@ -6,6 +6,7 @@
 
 import * as assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { utimesSync } from 'node:fs';
 import * as net from 'node:net';
 import * as vscode from 'vscode';
 import type { Profile } from '../core/profile';
@@ -2753,6 +2754,39 @@ suite('OpenPHP settings page', () => {
     } finally {
       provider.dispose();
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+  });
+
+  test('keeps vendor symbols indexed when a package folder is replaced with older zip timestamps', async function () {
+    this.timeout(30000);
+    const vendor = fileUri('vendor');
+    const pkgDir = fileUri('vendor/symfony/zipdemo');
+    const pkgFile = fileUri('vendor/symfony/zipdemo/ZipComponent.php');
+    const installed = fileUri('vendor/composer/installed.json');
+    const consumer = fileUri('src/UsesZipComponent.php');
+    await vscode.workspace.fs.writeFile(pkgFile, Buffer.from('<?php\nnamespace Symfony\\Component\\ZipDemo;\nclass ZipComponent { public function v1(): void {} }\n'));
+    await vscode.workspace.fs.writeFile(installed, Buffer.from('{"packages":[{"name":"symfony/zipdemo","version":"1.0.0"}]}'));
+    await vscode.workspace.fs.writeFile(consumer, Buffer.from('<?php\nnamespace App;\nuse Symfony\\Component\\ZipDemo\\ZipComponent;\nfunction runZip(ZipComponent $c): void { $c->v2(); }\n'));
+    try {
+      const doc = await vscode.workspace.openTextDocument(consumer);
+      await vscode.window.showTextDocument(doc);
+      // Simulate `composer update`: delete the package directory, recreate it with an older zip mtime, and rewrite installed.json.
+      await vscode.workspace.fs.delete(pkgDir, { recursive: true });
+      await vscode.workspace.fs.writeFile(pkgFile, Buffer.from('<?php\nnamespace Symfony\\Component\\ZipDemo;\nclass ZipComponent { public function v2(): void {} }\n'));
+      const older = new Date('2020-01-01T00:00:00Z');
+      utimesSync(pkgFile.fsPath, older, older);
+      await vscode.workspace.fs.writeFile(installed, Buffer.from('{"packages":[{"name":"symfony/zipdemo","version":"2.0.0"}]}'));
+      await until(async () => {
+        const hover = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', consumer, at(doc, 'v2();'));
+        return hover.length > 0 ? hover : undefined;
+      }, 'method from replaced vendor package with older zip timestamp should resolve on hover', 15000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const diags = vscode.languages.getDiagnostics(consumer).filter((d) => d.source === 'OpenPHP');
+      assert.deepEqual(diags, [], 'replaced vendor package should leave no OpenPHP diagnostics');
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(consumer);
+      await vscode.workspace.fs.delete(vendor, { recursive: true });
     }
   });
 });
