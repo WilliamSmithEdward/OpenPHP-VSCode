@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.3
+
 - **Fix dropped `vendor/` symbols after `composer update` (`src/workspace.ts`):**
   re-scan directories that still exist on disk after a delete+recreate burst in
   `settled()` (using direct `readdir` traversal so gitignored `vendor/` folders
