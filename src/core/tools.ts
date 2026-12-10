@@ -50,22 +50,24 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
  */
 export function phpstanReport(output: string): ToolReport | undefined {
   const report = json(output, '{"totals"');
-  if (!record(report) || !record(report.files)) {
+  if (!record(report) || !record(report.totals) || (!record(report.files) && !(Array.isArray(report.files) && report.files.length === 0))) {
     return undefined;
   }
   const problems: ToolProblem[] = [];
-  for (const [file, entry] of Object.entries(report.files)) {
-    const messages = record(entry) && Array.isArray(entry.messages) ? entry.messages : [];
-    for (const each of messages) {
-      if (record(each) && typeof each.message === 'string') {
-        const tip = typeof each.tip === 'string' ? `\n${each.tip.replace(/<\/?(?:fg=[a-z]+|options=[a-z,]+)?>/g, '')}` : '';
-        problems.push({
-          file,
-          line: typeof each.line === 'number' && each.line > 0 ? each.line : 0,
-          message: each.message + tip,
-          severity: 'error',
-          identifier: typeof each.identifier === 'string' ? each.identifier : undefined,
-        });
+  if (record(report.files)) {
+    for (const [file, entry] of Object.entries(report.files)) {
+      const messages = record(entry) && Array.isArray(entry.messages) ? entry.messages : [];
+      for (const each of messages) {
+        if (record(each) && typeof each.message === 'string') {
+          const tip = typeof each.tip === 'string' ? `\n${each.tip.replace(/<\/?(?:fg=[a-z]+|options=[a-z,]+)?>/g, '')}` : '';
+          problems.push({
+            file,
+            line: typeof each.line === 'number' && each.line > 0 ? each.line : 0,
+            message: each.message + tip,
+            severity: 'error',
+            identifier: typeof each.identifier === 'string' ? each.identifier : undefined,
+          });
+        }
       }
     }
   }
@@ -77,7 +79,13 @@ const positive = (value: unknown): number | undefined => (typeof value === 'numb
 
 /** Psalm's report: a list of issues, each an error or, below the project's error level, information. */
 export function psalmReport(output: string): ToolReport | undefined {
-  const report = json(output, '[{"link"');
+  let report = json(output, '[{"link"');
+  if (report === undefined) {
+    const emptyAt = output.lastIndexOf('[]');
+    if (emptyAt >= 0 && output.slice(emptyAt).trim() === '[]') {
+      report = [];
+    }
+  }
   if (!Array.isArray(report)) {
     return undefined;
   }
@@ -95,21 +103,23 @@ export function psalmReport(output: string): ToolReport | undefined {
 /** PHP_CodeSniffer's report: the errors and warnings of each file, by the sniff that found each. */
 export function phpcsReport(output: string): ToolReport | undefined {
   const report = json(output, '{"totals"');
-  if (!record(report) || !record(report.files)) {
+  if (!record(report) || !record(report.totals) || (!record(report.files) && !(Array.isArray(report.files) && report.files.length === 0))) {
     return undefined;
   }
   const problems: ToolProblem[] = [];
-  for (const [file, entry] of Object.entries(report.files)) {
-    for (const each of record(entry) && Array.isArray(entry.messages) ? entry.messages : []) {
-      if (record(each) && typeof each.message === 'string') {
-        problems.push({
-          file,
-          line: positive(each.line) ?? 0,
-          column: positive(each.column),
-          message: each.message,
-          severity: each.type === 'ERROR' ? 'error' : 'warning',
-          identifier: typeof each.source === 'string' ? each.source : undefined,
-        });
+  if (record(report.files)) {
+    for (const [file, entry] of Object.entries(report.files)) {
+      for (const each of record(entry) && Array.isArray(entry.messages) ? entry.messages : []) {
+        if (record(each) && typeof each.message === 'string') {
+          problems.push({
+            file,
+            line: positive(each.line) ?? 0,
+            column: positive(each.column),
+            message: each.message,
+            severity: each.type === 'ERROR' ? 'error' : 'warning',
+            identifier: typeof each.source === 'string' ? each.source : undefined,
+          });
+        }
       }
     }
   }

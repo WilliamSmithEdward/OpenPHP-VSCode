@@ -360,7 +360,13 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
     if (document.languageId !== 'php' || document.uri.scheme !== 'file' || !folder) {
       return;
     }
-    recentSaves.set(uriKey(document.uri.toString()), Date.now());
+    const now = Date.now();
+    recentSaves.set(uriKey(document.uri.toString()), now);
+    for (const [k, ts] of recentSaves) {
+      if (now - ts >= RECENT_SAVE_MS) {
+        recentSaves.delete(k);
+      }
+    }
     for (const tool of ANALYZERS) {
       if (vscode.workspace.isTrusted && hasAnalyzer(folder, tool)
         && vscode.workspace.getConfiguration(`openphp.${tool.section}`, document).get<string>('run', 'onSave') === 'onSave') {
@@ -371,7 +377,9 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
 
   // External edits (such as AI agents or git writing PHP files directly to disk) do not always fire onDidSaveTextDocument.
   // When any analyzer currently holds diagnostics in that folder, re-analyse the changed file and existing problem files.
+  // Watch both PHP file changes and external folder deletions (git, AI agents, terminal).
   const phpWatcher = vscode.workspace.createFileSystemWatcher('**/*.php');
+  const deleteWatcher = vscode.workspace.createFileSystemWatcher('**', true, true, false);
   const onDiskChange = (uri: vscode.Uri): void => {
     if (uri.scheme !== 'file') {
       return;
@@ -418,6 +426,14 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       phpWatcher.onDidChange(onDiskChange),
       phpWatcher.onDidCreate(onDiskChange),
       phpWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri))),
+      deleteWatcher,
+      deleteWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri))),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (ANALYZERS.some((tool) => event.affectsConfiguration(`openphp.${tool.section}`))
+          || Object.values(FORMATTERS).some((tool) => event.affectsConfiguration(`openphp.${tool.section}`))) {
+          told.clear();
+        }
+      }),
       { dispose: () => diskPending.forEach((batch) => clearTimeout(batch.timer)) },
       vscode.workspace.onDidSaveTextDocument(onSave),
       // A file or folder gone, or moved, takes its problems with it; the next save of the moved file brings them back.
