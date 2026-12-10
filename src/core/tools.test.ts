@@ -38,6 +38,9 @@ test("says nothing of output that is not PHPStan's report", () => {
   expect(phpstanReport('Path /app/src/Nope.php does not exist')).toBeUndefined();
   expect(phpstanReport('')).toBeUndefined();
   expect(phpstanReport('{"files":[]}')).toBeUndefined();
+  // PHPStan 1.x serializes an empty files list as `[]` alongside `totals`; clean runs must clear diagnostics.
+  expect(phpstanReport('{"totals":{"errors":0,"file_errors":0},"files":[],"errors":[]}')).toEqual({ problems: [], general: [] });
+  expect(phpstanReport('{"totals":{"errors":0,"file_errors":0},"files":{},"errors":[]}')).toEqual({ problems: [], general: [] });
 });
 
 test("reads Psalm's issues, two of them from what Psalm 7.23 printed for src/Bad.php, and an issue below the error level", () => {
@@ -52,6 +55,7 @@ test("reads Psalm's issues, two of them from what Psalm 7.23 printed for src/Bad
     { file: '/app/src/Bad.php', line: 3, column: undefined, message: 'Method has no return type', severity: 'information', identifier: 'MissingReturnType' },
   ]);
   expect(psalmReport('[]')?.problems).toEqual([]);
+  expect(psalmReport('Deprecated: something\n[]\n')?.problems).toEqual([]);
   expect(psalmReport('Could not locate a config XML file')).toBeUndefined();
 });
 

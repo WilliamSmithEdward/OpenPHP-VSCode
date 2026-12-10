@@ -657,6 +657,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
     // A closed file keeps its problems only when the whole workspace is checked, from what is on disk.
     vscode.workspace.onDidCloseTextDocument((document) => {
+      const key = document.uri.toString();
+      clearTimeout(timers.get(key));
+      timers.delete(key);
       diagnostics.delete(document.uri);
       checkWorkspaceSoon();
     }),
