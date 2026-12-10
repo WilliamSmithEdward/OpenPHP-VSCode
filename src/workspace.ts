@@ -178,20 +178,29 @@ export class Workspace implements vscode.Disposable {
     const settled = async (): Promise<void> => {
       const gone = new Set(deleted);
       deleted.clear();
+      const uris = new Set(created);
+      created.clear();
       for (const key of [...this.index.files.keys()]) {
         if (within(gone, key) && !this.open.has(key)) {
           this.forget(key);
         }
       }
-      const uris = new Set(created);
-      created.clear();
+      // If a deleted folder already exists again on disk (for example `composer update` replacing a vendor
+      // package in place), re-scan it even if the OS watcher coalesced or dropped its create event.
+      for (const text of gone) {
+        if (!text.startsWith(`${PHAR}:`)) {
+          uris.add(text);
+        }
+      }
       // A folder inside another new one is searched with it.
       for (const uri of [...uris].filter((text) => !within(uris, text)).map((text) => vscode.Uri.parse(text))) {
         const stat = await Promise.resolve(vscode.workspace.fs.stat(uri)).catch(() => undefined);
         if (stat && stat.type & vscode.FileType.Directory) {
           const maxSize = this.maxFileSize(uri);
-          const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, INDEXED), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
-          await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
+          const files = uri.scheme === 'file'
+            ? (await this.walkLocalFiles(uri.fsPath)).filter((file) => !this.open.has(file.toString()))
+            : (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, INDEXED), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
+          await this.indexLocalWithWorkers(files, maxSize);
           for (const archive of await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.phar'), this.excludeGlob())) {
             await this.indexArchive(archive, maxSize).catch(() => undefined);
           }
@@ -203,9 +212,30 @@ export class Workspace implements vscode.Disposable {
       clearTimeout(settle);
       settle = setTimeout(() => void settled().catch((error) => this.log.debug(`Folders not updated: ${String(error)}`)), FOLDER_SETTLE_MS);
     };
+    // Composer writes vendor/composer/installed.json at the end of install, update, require and remove.
+    // Reconciling vendor/ here catches packages replaced from zip archives (including older zip mtimes
+    // and burst watcher drops on Windows/Linux).
+    const composerWatcher = vscode.workspace.createFileSystemWatcher('**/composer/installed.json');
+    const pendingVendors = new Map<string, ReturnType<typeof setTimeout>>();
+    const reconcileComposer = (installedUri: vscode.Uri): void => {
+      if (installedUri.scheme !== 'file') {
+        return;
+      }
+      const vendorUri = vscode.Uri.joinPath(installedUri, '..', '..');
+      const key = vendorUri.toString();
+      clearTimeout(pendingVendors.get(key));
+      pendingVendors.set(key, setTimeout(() => {
+        pendingVendors.delete(key);
+        void this.reconcileFolder(vendorUri).catch((error) => this.log.debug(`Vendor reconcile failed: ${String(error)}`));
+      }, 800));
+    };
     const anyWatcher = vscode.workspace.createFileSystemWatcher('**', false, true, false);
     this.disposables.push(
       anyWatcher,
+      composerWatcher,
+      composerWatcher.onDidCreate(reconcileComposer),
+      composerWatcher.onDidChange(reconcileComposer),
+      { dispose: () => pendingVendors.forEach((t) => clearTimeout(t)) },
       anyWatcher.onDidCreate((uri) => {
         if (!/\.(php|phar)$/i.test(uri.path) && !this.excluded(uri)) {
           created.add(uri.toString());
@@ -314,6 +344,78 @@ export class Workspace implements vscode.Disposable {
     return vscode.workspace.getConfiguration('openphp.index', scope).get<number>('maxFileSize', 10_000_000);
   }
 
+  /** Recursively collects local PHP and Magento XML files under `dir`, respecting `openphp.index.exclude`. */
+  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0): Promise<vscode.Uri[]> {
+    const found: vscode.Uri[] = [];
+    if (depth > 32) {
+      return found;
+    }
+    const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const item of items) {
+      if (item.name === '.git' || item.name === 'node_modules') {
+        continue;
+      }
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        found.push(...await this.walkLocalFiles(full, seen, depth + 1));
+      } else if (item.isFile() && (item.name.toLowerCase().endsWith('.php') || isMagentoXml(full))) {
+        const uri = vscode.Uri.file(full);
+        const key = uri.toString();
+        if (!seen.has(key) && !this.excluded(uri)) {
+          seen.add(key);
+          found.push(uri);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Reconciles a local folder (such as `vendor/` after `composer update`) against the index, handling older zip mtimes. */
+  private async reconcileFolder(folderUri: vscode.Uri): Promise<void> {
+    if (folderUri.scheme !== 'file') {
+      return;
+    }
+    const prefix = `${folderUri.toString()}/`;
+    const maxSize = this.maxFileSize(folderUri);
+    const onDisk = await this.walkLocalFiles(folderUri.fsPath);
+    const diskKeys = new Set(onDisk.map((uri) => uri.toString()));
+    let changed = false;
+    for (const key of [...this.index.files.keys()]) {
+      if (key.startsWith(prefix) && !this.open.has(key) && !diskKeys.has(key)) {
+        this.forget(key);
+        changed = true;
+      }
+    }
+    const toIndex: vscode.Uri[] = [];
+    await runPool(onDisk, CONCURRENCY, async (uri) => {
+      const key = uri.toString();
+      if (this.open.has(key)) {
+        return;
+      }
+      const st = await stat(uri.fsPath).catch(() => undefined);
+      if (!st || st.size > maxSize) {
+        if (this.index.files.has(key)) {
+          this.forget(key);
+          changed = true;
+        }
+        return;
+      }
+      const prev = this.fileStats.get(key);
+      // Use strict inequality so files extracted from a zip with older timestamps are always re-indexed.
+      if (!this.index.files.has(key) || !prev || prev.mtimeMs !== st.mtimeMs || prev.size !== st.size) {
+        toIndex.push(uri);
+      }
+    });
+    if (toIndex.length > 0) {
+      await this.indexLocalWithWorkers(toIndex, maxSize);
+      changed = true;
+    }
+    if (changed) {
+      this.changed.fire();
+      void this.saveWorkspaceCache();
+    }
+  }
+
   /** Collects PHP files from extra folders or files listed in `openphp.index.include`. */
   private async includedFiles(): Promise<vscode.Uri[]> {
     const entries = vscode.workspace.getConfiguration('openphp.index').get<string[]>('include', []);
@@ -323,28 +425,6 @@ export class Workspace implements vscode.Disposable {
     const base = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const found: vscode.Uri[] = [];
     const seen = new Set<string>();
-    const walkDir = async (dir: string, depth: number): Promise<void> => {
-      if (depth > 32) {
-        return;
-      }
-      const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
-      for (const item of items) {
-        if (item.name === '.git' || item.name === 'node_modules') {
-          continue;
-        }
-        const full = path.join(dir, item.name);
-        if (item.isDirectory()) {
-          await walkDir(full, depth + 1);
-        } else if (item.isFile() && item.name.toLowerCase().endsWith('.php')) {
-          const uri = vscode.Uri.file(full);
-          const key = uri.toString();
-          if (!seen.has(key) && !this.excluded(uri)) {
-            seen.add(key);
-            found.push(uri);
-          }
-        }
-      }
-    };
     for (const raw of entries) {
       const trimmed = raw.trim();
       if (!trimmed) {
@@ -356,7 +436,7 @@ export class Workspace implements vscode.Disposable {
       }
       const st = await stat(resolved).catch(() => undefined);
       if (st?.isDirectory()) {
-        await walkDir(resolved, 0);
+        found.push(...await this.walkLocalFiles(resolved, seen));
       } else if (st?.isFile() && resolved.toLowerCase().endsWith('.php')) {
         const uri = vscode.Uri.file(resolved);
         const key = uri.toString();

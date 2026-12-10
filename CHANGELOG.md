@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fix dropped `vendor/` symbols after `composer update` (`src/workspace.ts`):**
+  re-scan directories that still exist on disk after a delete+recreate burst in
+  `settled()` (using direct `readdir` traversal so gitignored `vendor/` folders
+  are never skipped), and reconcile `vendor/` whenever `composer/installed.json`
+  changes using strict `mtimeMs`/`size` inequality so packages extracted from ZIP
+  archives with older timestamps are always re-indexed.
+
 ## 1.1.2
 
 - **Fix stale PHPStan/Psalm/PHP_CodeSniffer problems after external or cross-file edits (`src/tools.ts`, `src/core/tools.ts`, `src/providers.ts`):**
