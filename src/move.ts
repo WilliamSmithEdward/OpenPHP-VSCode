@@ -112,20 +112,27 @@ export async function namespaceRenamed(workspace: Workspace, at: vscode.Uri, was
   }
   const under = (namespace: string): boolean => namespace.toLowerCase() === was.toLowerCase() || namespace.toLowerCase().startsWith(`${was.toLowerCase()}\\`);
   workspace.flush();
+  const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
   const moves: Moved[] = [];
   for (const [uri, info] of [...workspace.index.files]) {
-    const doc = !workspace.isFixed(uri) && info.contexts.some((context) => under(context.namespace)) ? await workspace.docAt(uri) : undefined;
+    if (workspace.isFixed(uri) || !info.contexts.some((context) => under(context.namespace))) {
+      continue;
+    }
+    const parsed = vscode.Uri.parse(uri);
+    if (parsed.scheme === 'file' && !(await exists(parsed))) {
+      continue;
+    }
+    const doc = await workspace.docAt(uri);
     if (doc) {
       const declared = movable(doc);
       if (declared === undefined || !under(declared)) {
-        throw new Error(vscode.l10n.t('{0} declares more than classes under one namespace, so the namespace cannot be renamed with a plain edit.', vscode.workspace.asRelativePath(vscode.Uri.parse(uri))));
+        throw new Error(vscode.l10n.t('{0} declares more than classes under one namespace, so the namespace cannot be renamed with a plain edit.', vscode.workspace.asRelativePath(parsed)));
       }
       moves.push({ doc, namespace: will + declared.slice(was.length) });
     }
   }
 
   // The folders the map gives the old name and the new: the files move when each is where the map says.
-  const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
   // A folder is cut off a name by its length, as above: the drive letter may be in either case.
   const inside = (root: vscode.Uri, uri: string): boolean => uri.toLowerCase().startsWith(`${root.toString().toLowerCase()}/`);
   const [oldRoot, newRoot] = await Promise.all([folderOf(vscode.Uri.joinPath(at, '..'), was), folderOf(vscode.Uri.joinPath(at, '..'), will)]);
