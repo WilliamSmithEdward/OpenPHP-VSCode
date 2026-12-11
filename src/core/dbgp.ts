@@ -128,33 +128,82 @@ export function textOf(node: Xml): string {
   return node.attrs.encoding === 'base64' ? Buffer.from(node.text, 'base64').toString('utf8') : node.text;
 }
 
+/** Cap buffered DBGp packet size to prevent unbounded memory growth from malformed streams. */
+const MAX_PACKET_BYTES = 64 * 1024 * 1024;
+
 /**
  * Splits the engine's byte stream into packets. Each one is its length in
  * decimal, a NUL, that many bytes of XML, and a NUL; a packet may arrive in
  * pieces or several at once.
  */
 export class PacketReader {
-  private pending: Buffer = Buffer.alloc(0);
+  private chunks: Buffer[] = [];
+  private total = 0;
+  private needed = 0;
 
   push(chunk: Uint8Array): string[] {
-    this.pending = Buffer.concat([this.pending, chunk]);
+    if (chunk.byteLength > 0) {
+      this.chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+      this.total += chunk.byteLength;
+    }
+    if (this.total > MAX_PACKET_BYTES) {
+      this.chunks = [];
+      this.total = 0;
+      this.needed = 0;
+      throw new Error('DBGp packet exceeds maximum size');
+    }
+    if (this.needed > 0 && this.total < this.needed) {
+      return [];
+    }
+    if (this.total === 0) {
+      return [];
+    }
+    const buf = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.total);
     const packets: string[] = [];
+    let pos = 0;
     for (;;) {
-      const nul = this.pending.indexOf(0);
-      if (nul < 0) {
-        return packets;
+      if (pos >= buf.length) {
+        this.needed = 0;
+        break;
       }
-      const length = Number(this.pending.toString('latin1', 0, nul));
-      if (!Number.isInteger(length) || length < 0) {
+      const nul = buf.indexOf(0, pos);
+      if (nul < 0) {
+        if (buf.length - pos > 32) {
+          this.chunks = [];
+          this.total = 0;
+          this.needed = 0;
+          throw new Error('Malformed DBGp packet length');
+        }
+        this.needed = 0;
+        break;
+      }
+      const length = Number(buf.toString('latin1', pos, nul));
+      if (!Number.isInteger(length) || length < 0 || length > MAX_PACKET_BYTES) {
+        this.chunks = [];
+        this.total = 0;
+        this.needed = 0;
         throw new Error('Malformed DBGp packet length');
       }
       const end = nul + 1 + length;
-      if (this.pending.length <= end) {
-        return packets;
+      if (buf.length <= end) {
+        this.needed = end + 1 - pos;
+        break;
       }
-      packets.push(this.pending.toString('utf8', nul + 1, end));
-      this.pending = this.pending.subarray(end + 1);
+      packets.push(buf.toString('utf8', nul + 1, end));
+      pos = end + 1;
+      this.needed = 0;
     }
+    const remaining = buf.length - pos;
+    if (remaining === 0) {
+      this.chunks = [];
+      this.total = 0;
+    } else {
+      const tail = buf.subarray(pos);
+      // Copy a small remainder so a large multi-chunk buffer is not pinned by a subarray view.
+      this.chunks = [pos > 0 && remaining < 64 * 1024 && buf.byteLength > 256 * 1024 ? Buffer.from(tail) : tail];
+      this.total = remaining;
+    }
+    return packets;
   }
 }
 

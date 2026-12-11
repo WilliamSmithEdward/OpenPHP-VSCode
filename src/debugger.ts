@@ -252,8 +252,11 @@ class Session implements vscode.DebugAdapter {
       this.event('initialized');
     },
     setBreakpoints: async (args) => {
-      const file: string = args.source.path;
+      const file: string | undefined = args.source?.path;
       const wanted: SourceBreakpoint[] = args.breakpoints ?? [];
+      if (!file) {
+        return { breakpoints: wanted.map((breakpoint) => ({ verified: false, line: breakpoint.line })) };
+      }
       // A hit count the engine cannot count is not set at all, rather than set to pause on every hit.
       const counted = (breakpoint: SourceBreakpoint): boolean => !breakpoint.hitCondition || hitCondition(breakpoint.hitCondition) !== undefined;
       this.breakpoints.set(file, wanted.filter(counted));
@@ -441,7 +444,11 @@ class Session implements vscode.DebugAdapter {
 
   /** How many children Xdebug sends with a value at once: its `max_children`, as the launch configuration sets it. */
   private pageSize(): number {
-    return Number(this.args.xdebugSettings?.max_children) || PAGE;
+    const value = Number(this.args.xdebugSettings?.max_children);
+    if (!Number.isFinite(value) || value === 0) {
+      return PAGE;
+    }
+    return value < 0 ? Number.MAX_SAFE_INTEGER : Math.floor(value);
   }
 
   /** Globs as `skipFiles` and `ignoreExceptions` write them, with `\` read as `/` so a namespace is a folder. */
@@ -594,7 +601,7 @@ class Session implements vscode.DebugAdapter {
 
   /** Replaces the engine's breakpoints in one file with the editor's. */
   private syncFile(engine: Engine, file: string): Promise<unknown> {
-    engine.queue = engine.queue.then(async () => {
+    engine.queue = engine.queue.catch(() => undefined).then(async () => {
       for (const id of engine.breakpoints.get(file) ?? []) {
         await engine.send('breakpoint_remove', { d: id });
       }
@@ -620,7 +627,7 @@ class Session implements vscode.DebugAdapter {
   }
 
   private syncExceptions(engine: Engine): Promise<unknown> {
-    engine.queue = engine.queue.then(async () => {
+    engine.queue = engine.queue.catch(() => undefined).then(async () => {
       if (this.breakOnExceptions && !engine.exceptionBreakpoint) {
         engine.exceptionBreakpoint = (await engine.send('breakpoint_set', { t: 'exception', x: '*' })).attrs.id;
       } else if (!this.breakOnExceptions && engine.exceptionBreakpoint) {

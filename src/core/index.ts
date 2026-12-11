@@ -27,6 +27,8 @@ export class Index {
   private readonly tables: Record<NameKind, Map<string, Sym[]>> = { class: new Map(), function: new Map(), const: new Map() };
   /** A class's members with inherited ones, kept until any file changes. */
   private readonly memberCache = new Map<string, Sym[]>();
+  /** Whether `memberCache` currently contains shallow-copied facade/alias members whose offsets are not updated by `syncOffsets`. */
+  private hasCopiedMembers = false;
   /** The classes whose members are being worked out through a `@mixin`, so a cycle of mixins ends. */
   private readonly mixing = new Set<string>();
   private lineages = new Map<Sym, Lineage>();
@@ -138,6 +140,7 @@ export class Index {
     if (this.memberCache.size > 0) {
       this.memberCache.clear();
     }
+    this.hasCopiedMembers = false;
     if (this.lineages.size > 0) {
       this.lineages.clear();
     }
@@ -179,6 +182,14 @@ export class Index {
       info.symbols = previous.symbols;
       info.byStart = byStart;
       this.files.set(info.uri, info);
+      // Invalidate caches that store shallow copies of Sym objects whose offsets are not updated by syncOffsets.
+      if (this.generatedClasses.size > 0) {
+        this.generatedClasses.clear();
+      }
+      if (this.hasCopiedMembers) {
+        this.memberCache.clear();
+        this.hasCopiedMembers = false;
+      }
       return false;
     }
     this.delete(info.uri);
@@ -571,7 +582,12 @@ export class Index {
             if (!seen.has(memberKey(member)) && !member.modifiers.some((modifier) => modifier === 'private' || modifier === 'protected')
               && (mixin !== facade || member.kind === 'method')) {
               seen.add(memberKey(member));
-              out.push(mixin !== facade || member.modifiers.includes('static') ? member : { ...member, modifiers: [...member.modifiers, 'static'] });
+              if (mixin !== facade || member.modifiers.includes('static')) {
+                out.push(member);
+              } else {
+                this.hasCopiedMembers = true;
+                out.push({ ...member, modifiers: [...member.modifiers, 'static'] });
+              }
             }
           }
         }
@@ -660,6 +676,7 @@ export class Index {
     const visibility = /^(public|protected|private)$/;
     const replaces = alias.modifiers.some((modifier) => visibility.test(modifier));
     const modifiers = [...alias.modifiers, ...source.modifiers.filter((modifier) => !alias.modifiers.includes(modifier) && !(replaces && visibility.test(modifier)))];
+    this.hasCopiedMembers = true;
     return { ...alias, params: source.params, type: source.type, summary: source.summary, deprecated: source.deprecated, modifiers };
   }
 

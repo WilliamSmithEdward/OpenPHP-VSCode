@@ -3,7 +3,6 @@
  * like any other: `phar:/path/to/tool.phar/src/File.php`. The workspace index
  * reads them through `archives` too, so a definition in a PHAR opens there.
  */
-import { stat } from 'node:fs/promises';
 import * as vscode from 'vscode';
 import { pharContent, pharEntries, type PharEntry } from './core/phar';
 
@@ -26,26 +25,46 @@ interface Archive {
   entries: Map<string, PharEntry>;
 }
 
-/** Archives read from disk, kept while they are unchanged there. */
+/** Total raw PHAR bytes kept in memory across recently opened archives. */
+const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+
+/** Archives read from disk, kept while they are unchanged there up to an LRU byte cap. */
 class Archives {
   private readonly cache = new Map<string, Archive>();
+  private cachedBytes = 0;
 
   /** The archive, read again when it changed on disk; undefined when it is not a PHAR this can read. */
   async open(archive: vscode.Uri): Promise<Archive | undefined> {
-    const key = archive.fsPath;
-    const { mtimeMs } = await stat(key);
+    const key = archive.toString();
+    const { mtime } = await vscode.workspace.fs.stat(archive);
     const cached = this.cache.get(key);
-    if (cached?.mtime === mtimeMs) {
+    if (cached?.mtime === mtime) {
+      this.cache.delete(key);
+      this.cache.set(key, cached);
       return cached;
     }
-    const bytes = new Uint8Array(await vscode.workspace.fs.readFile(archive));
+    if (cached) {
+      this.cache.delete(key);
+      this.cachedBytes -= cached.bytes.byteLength;
+    }
+    const bytes = await vscode.workspace.fs.readFile(archive);
     const entries = pharEntries(bytes);
     if (!entries) {
-      this.cache.delete(key);
       return undefined;
     }
-    const opened = { mtime: mtimeMs, bytes, entries: new Map(entries.map((entry) => [entry.name, entry])) };
-    this.cache.set(key, opened);
+    const opened = { mtime, bytes, entries: new Map(entries.map((entry) => [entry.name, entry])) };
+    if (bytes.byteLength <= MAX_CACHE_BYTES) {
+      this.cache.set(key, opened);
+      this.cachedBytes += bytes.byteLength;
+      while (this.cachedBytes > MAX_CACHE_BYTES) {
+        const oldest = this.cache.entries().next().value;
+        if (!oldest) {
+          break;
+        }
+        this.cache.delete(oldest[0]);
+        this.cachedBytes -= oldest[1].bytes.byteLength;
+      }
+    }
     return opened;
   }
 
@@ -71,7 +90,12 @@ class Archives {
   }
 
   forget(archive: vscode.Uri): void {
-    this.cache.delete(archive.fsPath);
+    const key = archive.toString();
+    const cached = this.cache.get(key);
+    if (cached) {
+      this.cache.delete(key);
+      this.cachedBytes -= cached.bytes.byteLength;
+    }
   }
 
   /** What is at a path inside an archive: a file, a folder (a prefix of some file's path), or nothing. */

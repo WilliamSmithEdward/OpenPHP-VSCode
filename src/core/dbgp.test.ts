@@ -115,3 +115,15 @@ test('parseXml fails cleanly on unclosed comments and ignores prototype entity n
   expect(() => parseXml('<root><!-- unclosed')).toThrow(/Malformed XML/);
   expect(parseXml('<root>&toString;&amp;&#99999999;</root>').text).toBe('&toString;&&#99999999;');
 });
+
+test('PacketReader handles multi-chunk frames and rejects malformed length floods', () => {
+  const reader = new PacketReader();
+  const payload = '<response command="status" status="break"/>';
+  const frame = Buffer.from(`${Buffer.byteLength(payload)}\0${payload}\0`, 'utf8');
+  const got: string[] = [];
+  for (let i = 0; i < frame.length; i += 3) {
+    got.push(...reader.push(frame.subarray(i, i + 3)));
+  }
+  expect(got).toEqual([payload]);
+  expect(() => reader.push(Buffer.from('9'.repeat(40), 'latin1'))).toThrow(/Malformed DBGp packet length/);
+});

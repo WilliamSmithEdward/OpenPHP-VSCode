@@ -17,10 +17,18 @@ type Row =
 
 type Order = 'inclusive' | 'self';
 
+/** Cap uncompressed profile size to prevent OOM on malformed or bomb `.gz` files. */
+const MAX_PROFILE_BYTES = 128 * 1024 * 1024;
+
 /** Reads a profile file, gzip or not. */
 async function readProfile(uri: vscode.Uri): Promise<Profile> {
   const bytes = await vscode.workspace.fs.readFile(uri);
-  const plain = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes;
+  const plain = bytes[0] === 0x1f && bytes[1] === 0x8b
+    ? gunzipSync(bytes, { maxOutputLength: MAX_PROFILE_BYTES })
+    : bytes;
+  if (plain.byteLength > MAX_PROFILE_BYTES) {
+    throw new Error(`Profile exceeds ${MAX_PROFILE_BYTES} bytes`);
+  }
   return parseProfile(new TextDecoder().decode(plain));
 }
 

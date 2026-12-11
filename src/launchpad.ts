@@ -177,6 +177,9 @@ export function phpFileOf(resource?: vscode.Uri): vscode.Uri | undefined {
 }
 
 async function runFile(resource?: vscode.Uri): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    return;
+  }
   const uri = phpFileOf(resource);
   if (!uri) {
     void vscode.window.showWarningMessage(vscode.l10n.t('Open a PHP file to run it.'));
@@ -194,6 +197,9 @@ async function runFile(resource?: vscode.Uri): Promise<void> {
 }
 
 async function startServer(): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    return;
+  }
   const folder = activeFolder();
   if (!folder) {
     void vscode.window.showWarningMessage(vscode.l10n.t('Open a folder to serve it.'));
@@ -225,6 +231,9 @@ export async function offerBrowser(message: string, address: string): Promise<vo
  * asks for the package, and `run-script` for the script when none is given.
  */
 async function composer(subcommand?: string, script?: string, manifest?: vscode.Uri): Promise<void> {
+  if (!vscode.workspace.isTrusted) {
+    return;
+  }
   const chosen = subcommand ?? (await vscode.window.showQuickPick(composerCommands(), {
     title: vscode.l10n.t('Run Composer Command'), placeHolder: vscode.l10n.t('Composer command to run'),
   }))?.command;
@@ -671,19 +680,39 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
         return undefined;
       }
       const { composerDir, installed } = install;
+      const safeWebUrl = (raw: string | undefined): string | undefined => {
+        if (!raw) {
+          return undefined;
+        }
+        try {
+          const parsed = new URL(raw);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return undefined;
+          }
+          return parsed.href.replace(/[()]/g, (ch) => encodeURIComponent(ch));
+        } catch {
+          return undefined;
+        }
+      };
       const found = installedPackage(installed, key.name);
-      const markdown = new vscode.MarkdownString(`**${key.name}**`);
-      markdown.isTrusted = { enabledCommands: ['openphp.composer', 'revealInExplorer'] };
+      const markdown = new vscode.MarkdownString();
+      markdown.appendMarkdown('**').appendText(key.name).appendMarkdown('**');
+      markdown.isTrusted = { enabledCommands: vscode.workspace.isTrusted ? ['openphp.composer', 'revealInExplorer'] : ['revealInExplorer'] };
       if (!found) {
-        markdown.appendMarkdown(` ${vscode.l10n.t('is not installed.')} [${vscode.l10n.t('Run Composer Install')}](command:openphp.composer?${encodeURIComponent(JSON.stringify(['install', undefined, document.uri]))})`);
+        markdown.appendText(` ${vscode.l10n.t('is not installed.')}`);
+        if (vscode.workspace.isTrusted) {
+          markdown.appendMarkdown(` [${vscode.l10n.t('Run Composer Install')}](command:openphp.composer?${encodeURIComponent(JSON.stringify(['install', undefined, document.uri]))})`);
+        }
       } else {
-        markdown.appendMarkdown(` ${vscode.l10n.t('{0} is installed.', found.version)}`);
+        markdown.appendText(` ${vscode.l10n.t('{0} is installed.', found.version)}`);
         if (found.description) {
           markdown.appendMarkdown('\n\n').appendText(found.description);
         }
+        const homepage = safeWebUrl(found.homepage);
+        const source = safeWebUrl(found.source);
         const links = [
-          found.homepage && `[${vscode.l10n.t('Home page')}](${found.homepage})`,
-          found.source && found.source !== found.homepage && `[${vscode.l10n.t('Source')}](${found.source})`,
+          homepage && `[${vscode.l10n.t('Home page')}](${homepage})`,
+          source && source !== homepage && `[${vscode.l10n.t('Source')}](${source})`,
           found.installPath && `[${vscode.l10n.t('Show in Explorer')}](command:revealInExplorer?${encodeURIComponent(JSON.stringify([vscode.Uri.joinPath(composerDir, found.installPath)]))})`,
         ].filter(Boolean);
         if (links.length > 0) {

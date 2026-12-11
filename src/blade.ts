@@ -577,7 +577,15 @@ export function registerBlade(workspace: Workspace): vscode.Disposable[] {
     vscode.languages.registerHoverProvider([{ language: 'blade' }, { language: 'php' }], {
       async provideHover(document, position) {
         const offset = document.offsetAt(position);
-        const ref = namedReferences(document.getText()).find((r) => (r.kind === 'config' || r.kind === 'lang') && r.start <= offset && offset <= r.end);
+        const startLine = Math.max(0, position.line - 1);
+        const windowStart = document.offsetAt(new vscode.Position(startLine, 0));
+        const windowEnd = document.offsetAt(document.lineAt(position.line).range.end);
+        const snippet = document.getText(new vscode.Range(document.positionAt(windowStart), document.positionAt(windowEnd)));
+        if (!/['"]/.test(snippet) || !/(?:config|Config::|__|trans|trans_choice|Lang::|@lang|@choice)/.test(snippet)) {
+          return undefined;
+        }
+        const localOffset = offset - windowStart;
+        const ref = namedReferences(snippet).find((r) => (r.kind === 'config' || r.kind === 'lang') && r.start <= localOffset && localOffset <= r.end);
         if (!ref) {
           return undefined;
         }
@@ -608,7 +616,7 @@ export function registerBlade(workspace: Workspace): vscode.Disposable[] {
           md.appendMarkdown(` = \`${entry.value}\``);
         }
         md.appendMarkdown(`\n\n*${vscode.workspace.asRelativePath(file)}*`);
-        return new vscode.Hover(md, new vscode.Range(document.positionAt(ref.start), document.positionAt(ref.end)));
+        return new vscode.Hover(md, new vscode.Range(document.positionAt(windowStart + ref.start), document.positionAt(windowStart + ref.end)));
       },
     }),
     vscode.languages.registerDocumentLinkProvider([{ language: 'blade' }, { language: 'php' }], { provideDocumentLinks: (document) => laravelLinks(workspace, document) }),

@@ -376,6 +376,18 @@ class Compiler {
   private lineStarts?: number[];
   /** The built-in constants looked up so far. */
   private readonly builtins = new Map<string, Folded | undefined>();
+  /** Per-class first declaration of each class constant, for O(1) lookup in `runtimeClassConstant`. */
+  private readonly classConstItems = new Map<ClassDecl, Map<string, { declStart: number; value: Expr }>>();
+  /** Memo tables so chained boolean/ternary/coalescing expressions stay linear instead of quadratic. */
+  private readonly fixedCache = new Map<Expr, boolean>();
+  private readonly truthCache = new Map<Expr, boolean | undefined>();
+  private readonly compiledConstCache = new Map<Expr, boolean>();
+  private readonly foldedConstCache = new Map<Expr, boolean>();
+  private readonly foldCache: Record<Fold, Map<Expr, Folded | undefined>> = {
+    [Fold.All]: new Map(),
+    [Fold.Default]: new Map(),
+    [Fold.Operand]: new Map(),
+  };
 
   /** Classes declared at the top of this file whose parent is one of PHP's own, which PHP links as it compiles: the parent by full name. */
   private readonly nativeParents = new Map<string, string | undefined>();
@@ -1535,6 +1547,16 @@ class Compiler {
 
   /** The value PHP works out for an expression while it compiles, or undefined where it leaves the work for when the code runs. */
   private fold(expr: Expr, how: Fold): Folded | undefined {
+    const cache = this.foldCache[how];
+    if (cache.has(expr)) {
+      return cache.get(expr);
+    }
+    const result = this.computeFold(expr, how);
+    cache.set(expr, result);
+    return result;
+  }
+
+  private computeFold(expr: Expr, how: Fold): Folded | undefined {
     if (how === Fold.Operand && (expr.kind === 'Ternary' || expr.kind === 'Index' || expr.kind === 'Cast' || (expr.kind === 'Binary' && expr.op === '??'))) {
       return undefined;
     }
@@ -1707,9 +1729,23 @@ class Compiler {
       return false;
     }
     const name = node.member.name;
-    const above = this.within.members.find((member) => member.kind === 'Const' && member.start < node.start && member.items.some((item) => item.name.name === name));
-    const value = above?.kind === 'Const' ? above.items.find((item) => item.name.name === name)?.value : undefined;
-    return !above || (value?.kind === 'Name' && this.runtimeConstant(value));
+    let items = this.classConstItems.get(this.within);
+    if (!items) {
+      items = new Map();
+      for (const member of this.within.members) {
+        if (member.kind === 'Const') {
+          for (const item of member.items) {
+            if (!items.has(item.name.name)) {
+              items.set(item.name.name, { declStart: member.start, value: item.value });
+            }
+          }
+        }
+      }
+      this.classConstItems.set(this.within, items);
+    }
+    const found = items.get(name);
+    const above = found && found.declStart < node.start ? found : undefined;
+    return !above || (above.value.kind === 'Name' && this.runtimeConstant(above.value));
   }
 
   /** The class a name stands for, where it is the one being compiled or one PHP has already linked in this file. */
@@ -1766,6 +1802,16 @@ class Compiler {
 
   /** Whether an expression holds nothing but literals, constants and operators, which PHP may work out as it compiles. */
   private fixed(expr: Expr): boolean {
+    const cached = this.fixedCache.get(expr);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const result = this.computeFixed(expr);
+    this.fixedCache.set(expr, result);
+    return result;
+  }
+
+  private computeFixed(expr: Expr): boolean {
     switch (expr.kind) {
       case 'Literal':
         // A command in backticks is run, not known.
@@ -1828,6 +1874,15 @@ class Compiler {
 
   /** Whether a plain literal counts as true, or undefined for anything else. */
   private truth(expr: Expr): boolean | undefined {
+    if (this.truthCache.has(expr)) {
+      return this.truthCache.get(expr);
+    }
+    const result = this.computeTruth(expr);
+    this.truthCache.set(expr, result);
+    return result;
+  }
+
+  private computeTruth(expr: Expr): boolean | undefined {
     if (expr.kind === 'Binary' && SHORT_CIRCUITS.has(lower(expr.op))) {
       const left = this.truth(expr.left);
       const and = /^(?:&&|and)$/i.test(expr.op);
@@ -2479,6 +2534,16 @@ class Compiler {
 
   /** Whether PHP compiles an expression to a constant in code that runs: literals, its own constants, and operators on them. */
   private compiledConstant(expr: Expr): boolean {
+    const cached = this.compiledConstCache.get(expr);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const result = this.computeCompiledConstant(expr);
+    this.compiledConstCache.set(expr, result);
+    return result;
+  }
+
+  private computeCompiledConstant(expr: Expr): boolean {
     switch (expr.kind) {
       case 'Literal':
         return !expr.parts?.length && this.src[expr.start] !== '`';
@@ -2506,15 +2571,23 @@ class Compiler {
     // Whether an expression is made of nothing PHP must wait to run for: literals, constants and operators on them.
     const runtime = (node: Name): boolean => this.runtimeConstant(node);
     // A command in backticks is run, and `@` is not folded here.
-    const constant =(node: Expr): boolean => (node.kind === 'Literal' ? !node.parts?.length && this.src[node.start] !== '`'
-      : node.kind === 'Name' ? node.as === 'const' && !runtime(node)
-      : node.kind === 'Static' ? node.member.kind === 'Ident' && node.class.kind === 'Name'
-      : node.kind === 'Unary' ? node.operand !== undefined && CONSTANT_UNARY.has(node.op) && constant(node.operand)
-      : node.kind === 'Binary' ? constant(node.left) && constant(node.right)
-      : node.kind === 'Ternary' ? constant(node.cond) && (!node.then || constant(node.then)) && constant(node.else)
-      : node.kind === 'Array' ? node.items.every((item) => !item.byRef && (!item.key || constant(item.key)) && constant(item.value))
-      : node.kind === 'Cast' ? constant(node.expr)
-      : node.kind === 'Index' ? constant(node.object) && (!node.index || constant(node.index)) : false);
+    const constant = (node: Expr): boolean => {
+      const cached = this.foldedConstCache.get(node);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const result = node.kind === 'Literal' ? !node.parts?.length && this.src[node.start] !== '`'
+        : node.kind === 'Name' ? node.as === 'const' && !runtime(node)
+        : node.kind === 'Static' ? node.member.kind === 'Ident' && node.class.kind === 'Name'
+        : node.kind === 'Unary' ? node.operand !== undefined && CONSTANT_UNARY.has(node.op) && constant(node.operand)
+        : node.kind === 'Binary' ? constant(node.left) && constant(node.right)
+        : node.kind === 'Ternary' ? constant(node.cond) && (!node.then || constant(node.then)) && constant(node.else)
+        : node.kind === 'Array' ? node.items.every((item) => !item.byRef && (!item.key || constant(item.key)) && constant(item.value))
+        : node.kind === 'Cast' ? constant(node.expr)
+        : node.kind === 'Index' ? constant(node.object) && (!node.index || constant(node.index)) : false;
+      this.foldedConstCache.set(node, result);
+      return result;
+    };
     // True or false where PHP knows the condition, null where it surely does not, undefined where this cannot tell.
     const known = (node: Expr): boolean | null | undefined => (!constant(node) ? null : this.fixed(node) ? this.truth(node) : undefined);
     switch (expr.kind) {
