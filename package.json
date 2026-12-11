@@ -553,6 +553,11 @@
         "icon": "$(gear)"
       },
       {
+        "command": "openphp.selectPhpVersion",
+        "title": "%commands.selectPhpVersion.title%",
+        "category": "OpenPHP"
+      },
+      {
         "command": "openphp.showLog",
         "title": "%commands.showLog.title%",
         "category": "OpenPHP"
@@ -952,7 +957,8 @@
                 "psr4",
                 "php-version",
                 "unreachable",
-                "unused-private"
+                "unused-private",
+                "match-enum"
               ]
             },
             "additionalProperties": {

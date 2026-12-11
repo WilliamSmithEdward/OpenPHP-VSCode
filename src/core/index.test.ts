@@ -163,3 +163,18 @@ describe('a generated file', () => {
     });
   }
 });
+
+test('editing a .phpstorm.meta.php file updates Index.metaTable and Index.hasMeta', () => {
+  const index = new Index();
+  expect(index.hasMeta).toBe(false);
+  const uri = 'file:///workspace/.phpstorm.meta.php';
+  const v1 = openDoc(uri, "<?php\nnamespace PHPSTORM_META {\n    override(\\Container::get(0), map(['a' => \\Alpha::class]));\n}\n");
+  expect(index.set(v1.info)).toBe(true);
+  expect(index.hasMeta).toBe(true);
+  expect(index.metaOverrides('Container::get')).toHaveLength(1);
+  const v2 = openDoc(uri, "<?php\nnamespace PHPSTORM_META {\n    override(\\Container::get(0), map(['a' => \\Alpha::class, 'b' => \\Beta::class]));\n}\n");
+  expect(index.set(v2.info)).toBe(true);
+  const rules = index.metaOverrides('Container::get');
+  expect(rules).toHaveLength(1);
+  expect(Object.keys(rules[0].map ?? {})).toEqual(['a', 'b']);
+});

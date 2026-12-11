@@ -923,6 +923,9 @@ export class Service {
 
   /** Evaluates `.phpstorm.meta.php` `override(...)` rules for a function or method call. */
   private metaReturnType(doc: Doc, call: Call, sym: Sym, depth: number): string | undefined {
+    if (!this.index.hasMeta) {
+      return undefined;
+    }
     const keys: string[] = [];
     if (sym.container) {
       keys.push(`${sym.container}::${sym.name}`);
@@ -1505,14 +1508,27 @@ export class Service {
    */
   implemented(sym: Sym): boolean {
     if (sym.kind !== 'method' || !sym.container) {
-      return sym.members !== undefined && !sym.container && this.index.subtypes(sym.fqn).length > 0;
+      return sym.members !== undefined && !sym.container
+        && (this.index.subtypes(sym.fqn).length > 0
+          || this.index.preferences(sym.fqn).some((pref) => this.index.lookup('class', pref.type).length > 0));
     }
     const wanted = sym.name.toLowerCase();
     const declares = (cls: Sym): boolean => (cls.members ?? []).some((member) =>
       member.kind === 'method' && !member.magic && !member.modifiers.includes('abstract') && member.name.toLowerCase() === wanted);
+    const plugins = this.index.pluginsFor(sym.container);
+    if (plugins.length > 0) {
+      const pluginNames = new Set([`before${wanted}`, `after${wanted}`, `around${wanted}`]);
+      if (plugins.some((plugin) => this.index.lookup('class', plugin.plugin).some((cls) =>
+        (cls.members ?? []).some((member) => member.kind === 'method' && !member.magic && pluginNames.has(member.name.toLowerCase()))))) {
+        return true;
+      }
+    }
     // Most method names are declared once, and then there is nothing below to look for.
     if (!this.namedElsewhere(sym)) {
       return false;
+    }
+    if (this.index.preferences(sym.container).some((pref) => this.index.lookup('class', pref.type).some(declares))) {
+      return true;
     }
     const seen = new Set([sym.container.toLowerCase()]);
     const queue = [sym.container];

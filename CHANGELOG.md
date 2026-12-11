@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Developer experience and quality-of-life improvements (`src/testing.ts`, `src/providers.ts`, `src/tools.ts`, `src/launchpad.ts`, `src/core/actions.ts`):**
+  - Show PHPUnit and Pest gutter Run/Debug icons immediately when opening a test file without needing to expand it in the Testing sidebar first.
+  - Add one-click inline ignore Quick Fixes for `PHPStan` (`@phpstan-ignore`), `Psalm` (`@psalm-suppress`), and `PHP_CodeSniffer` (`phpcs:ignore`) diagnostics.
+  - Mark unambiguous Quick Fixes as `isPreferred` so VS Code's Auto Fix (`Alt+Shift+.`) works for single-match class imports, unused imports, missing interface methods, missing enum cases, and `$this->`/`self::` method typos.
+  - Add a live Language Status Bar item for project analyzers (`PHPStan`, `Psalm`, `PHP_CodeSniffer`) showing running progress, active tools, and failure links to the log.
+  - Replace the PHP Version status bar link with an interactive `OpenPHP: Select PHP Version` QuickPick (also fixing standalone PHP files outside a workspace folder), and route `Open Settings` warning buttons to the OpenPHP Settings page.
+  - Surface `Change signature...` in the `Ctrl+.` Refactor menu, add cancellable progress and `{ isRefactoring: true }` metadata, and include subclass `new` calls and `parent::__construct()` when updating constructors.
+  - Add a file-wide `source.addMissingImports` Source Action to import unambiguous missing classes from anywhere in a file, and add `match-enum` to `openphp.diagnostics.severity` schema.
+- **Bug fixes and performance improvements (`src/workspace.ts`, `src/core/index.ts`, `src/core/service.ts`, `src/providers.ts`, `src/tools.ts`, `src/debugger.ts`, `src/blade.ts`):**
+  - Fix Windows `walkLocalFiles` skipping Magento XML files, fix `walkLocalFiles` directory-pruning sentinel, stop `onDidRenameFiles` from indexing arbitrary `.xml` files as PHP, serialize concurrent `saveWorkspaceCache()` writes, and re-check `open` after `stat()` in `restoreCachedFile()`.
+  - Refresh `Index.metaTable` when `.phpstorm.meta.php` files are edited, include Magento DI preferences and plugins in `Service.implemented()`, and short-circuit `Service.metaReturnType()` when no `.phpstorm.meta.php` rules are indexed.
+  - Avoid opening every referencing document in VS Code during `provideRenameEdits`, memoize `bladeView()` and `embedded()` per document version, clear diagnostic debounce timers on dispose, fix workspace-relative paths in `localFile()`, fix Windows drive-letter comparison in `blade.ts:nearest()`, and fix Xdebug socket close/proxy/dispose leaks in `src/debugger.ts`.
 - **Fix CodeLens reference counts in diff views and reduce background work (`src/providers.ts`, `src/workspace.ts`, `src/tools.ts`):**
   - Exclude indexed working-tree declarations when resolving reference CodeLenses on virtual diff/snapshot documents (`git:`, chat-editing snapshots) so counts are no longer inflated by +1, and note VS Code's `diffEditor.codeLens` setting in `openphp.codeLens.references`.
   - Fast-path `private` class/enum member reference lookups to their declaring file(s) instead of scanning the entire workspace.

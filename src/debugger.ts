@@ -185,6 +185,10 @@ class Engine {
     });
   }
 
+  get closed(): boolean {
+    return this.socket.destroyed;
+  }
+
   /** Ends the script and the connection. */
   stop(): void {
     this.socket.end(encodeCommand('stop', this.next++));
@@ -230,7 +234,13 @@ class Session implements vscode.DebugAdapter {
       this.port = await this.listen(args.port ?? 9003, args.hostname ?? '127.0.0.1');
       if (args.proxy) {
         // -m 1: this session takes more than one connection at a time.
-        const reply = await this.toProxy(`proxyinit -p ${this.port} -k ${this.proxyKey()} -m 1`);
+        let reply: NonNullable<ReturnType<typeof proxyReply>>;
+        try {
+          reply = await this.toProxy(`proxyinit -p ${this.port} -k ${this.proxyKey()} -m 1`);
+        } catch (error) {
+          this.server?.close();
+          throw error;
+        }
         if (!reply.ok) {
           this.server?.close();
           throw new Error(reply.message ? vscode.l10n.t("The DBGp proxy refused the key '{0}': {1}", this.proxyKey(), reply.message)
@@ -411,6 +421,8 @@ class Session implements vscode.DebugAdapter {
     for (const engine of this.engines.values()) {
       engine.stop();
     }
+    this.engines.clear();
+    this.refs.clear();
     this.server?.close();
     this.child?.kill();
   }
@@ -557,6 +569,9 @@ class Session implements vscode.DebugAdapter {
     }
     // Breakpoints reach the adapter before configurationDone; the script must not start ahead of them.
     await this.configured;
+    if (engine.closed) {
+      return;
+    }
     this.engines.set(engine.id, engine);
     for (const [feature, value] of Object.entries({ max_children: PAGE, max_data: 2048, max_depth: 1, ...this.args.xdebugSettings })) {
       const set = await engine.send('feature_set', { n: feature, v: value });

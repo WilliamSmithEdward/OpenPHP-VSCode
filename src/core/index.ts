@@ -63,6 +63,11 @@ export class Index {
   /** Return-type overrides from `.phpstorm.meta.php` files, keyed by lowercase `class::method` or `function`. */
   private readonly metaTable = new Map<string, { uri: string; rule: MetaOverride }[]>();
 
+  /** Whether any `.phpstorm.meta.php` override rules are currently indexed. */
+  get hasMeta(): boolean {
+    return this.metaTable.size > 0;
+  }
+
   /** `.phpstorm.meta.php` return-type overrides matching `callee` (`class::method` or `function`, any case). */
   metaOverrides(callee: string): readonly MetaOverride[] {
     const entries = this.metaTable.get(callee.toLowerCase());
@@ -876,7 +881,8 @@ function sameFileDeclarations(a: FileInfo, b: FileInfo): boolean {
     && ((a.columns?.length ?? 0) === 0 && (b.columns?.length ?? 0) === 0 || sameJson(a.columns, b.columns))
     && ((a.extensions?.length ?? 0) === 0 && (b.extensions?.length ?? 0) === 0 || sameJson(a.extensions, b.extensions))
     && ((a.preferences?.length ?? 0) === 0 && (b.preferences?.length ?? 0) === 0 || sameJson(a.preferences, b.preferences))
-    && ((a.plugins?.length ?? 0) === 0 && (b.plugins?.length ?? 0) === 0 || sameJson(a.plugins, b.plugins));
+    && ((a.plugins?.length ?? 0) === 0 && (b.plugins?.length ?? 0) === 0 || sameJson(a.plugins, b.plugins))
+    && ((a.meta?.length ?? 0) === 0 && (b.meta?.length ?? 0) === 0 || sameJson(a.meta, b.meta));
 }
 
 function syncOffsets(into: Sym[], from: Sym[]): void {

@@ -21,6 +21,8 @@ const SELECTOR: vscode.DocumentSelector = { language: 'blade' };
 const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
 
 /** The nearest folder at or above the document, within its workspace folder, that holds `inside`: Laravel's `resources/views` or `config`. */
+const sameUriPath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
 async function nearest(document: vscode.TextDocument, ...inside: string[]): Promise<vscode.Uri | undefined> {
   const top = vscode.workspace.getWorkspaceFolder(document.uri)?.uri;
   for (let at = vscode.Uri.joinPath(document.uri, '..'); top; at = vscode.Uri.joinPath(at, '..')) {
@@ -28,7 +30,7 @@ async function nearest(document: vscode.TextDocument, ...inside: string[]): Prom
     if (await exists(found)) {
       return found;
     }
-    if (at.path === top.path || at.path === vscode.Uri.joinPath(at, '..').path) {
+    if (sameUriPath(at.path, top.path) || sameUriPath(at.path, vscode.Uri.joinPath(at, '..').path)) {
       return undefined;
     }
   }

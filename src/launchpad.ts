@@ -159,7 +159,7 @@ function phpFound(scope?: vscode.Uri): Promise<boolean> {
       const open = vscode.l10n.t('Open Settings');
       void vscode.window.showWarningMessage(
         vscode.l10n.t("PHP was not found at '{0}'. Set openphp.php.executable to the PHP to run, or to a command that runs PHP in a container.", executable), open,
-      ).then((chosen) => chosen === open && vscode.commands.executeCommand('workbench.action.openSettings', 'openphp.php.executable'));
+      ).then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', 'openphp.php.executable'));
       resolve(false);
     });
   });
@@ -465,7 +465,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
   });
   probe();
 
-  const setExecutable: Action = { label: 'Set openphp.php.executable', icon: 'gear', command: 'workbench.action.openSettings', args: ['openphp.php.executable'] };
+  const setExecutable: Action = { label: 'Set openphp.php.executable', icon: 'gear', command: 'openphp.openSettings', args: ['openphp.php.executable'] };
   const manageTrust: Action = { label: 'Manage Workspace Trust', icon: 'shield', command: 'workbench.trust.manage' };
   /** The PHP file the editor shows, which the current-file actions run. */
   const currentFile = (): string | undefined => {
@@ -541,15 +541,17 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
   // Beside the language name in the status bar: the PHP version the open file is checked against, and the index.
   const versionStatus = vscode.languages.createLanguageStatusItem('openphp.version', { language: 'php' });
   versionStatus.name = vscode.l10n.t('PHP Version');
-  versionStatus.command = { title: vscode.l10n.t('Set'), command: 'workbench.action.openSettings', arguments: ['openphp.php.version'] };
+  versionStatus.command = { title: vscode.l10n.t('Select'), command: 'openphp.selectPhpVersion' };
   const indexStatus = vscode.languages.createLanguageStatusItem('openphp.index', { language: 'php' });
   indexStatus.name = vscode.l10n.t('OpenPHP Index');
   indexStatus.command = { title: vscode.l10n.t('Reindex'), command: 'openphp.reindex' };
   const showVersion = async (): Promise<void> => {
     const uri = vscode.window.activeTextEditor?.document.uri;
-    const version = uri && vscode.workspace.getWorkspaceFolder(uri) ? await phpVersionOf(vscode.Uri.joinPath(uri, '..')) : undefined;
+    const configured = vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', '').trim();
+    const fromSetting = /^\d+\.\d+$/.test(configured);
+    const version = fromSetting ? configured
+      : uri && vscode.workspace.getWorkspaceFolder(uri) ? await phpVersionOf(vscode.Uri.joinPath(uri, '..')) : undefined;
     versionStatus.text = version ? `PHP ${version}` : vscode.l10n.t('PHP version not set');
-    const fromSetting = uri && /^\d+\.\d+$/.test(vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', ''));
     versionStatus.detail = !version ? vscode.l10n.t('From openphp.php.version or composer.json')
       : vscode.l10n.t('From {0}; syntax a later PHP added is reported', fromSetting ? 'openphp.php.version' : 'composer.json');
   };
@@ -681,6 +683,25 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     vscode.commands.registerCommand('openphp.newFile', newFile),
     vscode.commands.registerCommand('openphp.goToTest', goToTest),
     vscode.commands.registerCommand('openphp.reindex', () => vscode.window.withProgress({ location: { viewId: 'openphp.launchpad' } }, () => workspace.scan())),
+    vscode.commands.registerCommand('openphp.selectPhpVersion', async () => {
+      const uri = vscode.window.activeTextEditor?.document.uri;
+      const current = vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', '').trim();
+      const picks: (vscode.QuickPickItem & { value: string })[] = [
+        { label: vscode.l10n.t('Auto (from composer.json)'), description: current === '' ? vscode.l10n.t('current') : undefined, value: '' },
+        ...['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4'].map((ver) => ({
+          label: `PHP ${ver}`,
+          description: current === ver ? vscode.l10n.t('current') : undefined,
+          value: ver,
+        })),
+      ];
+      const chosen = await vscode.window.showQuickPick(picks, { placeHolder: vscode.l10n.t('Select the target PHP version for diagnostics and formatting') });
+      if (!chosen) {
+        return;
+      }
+      const target = vscode.workspace.workspaceFolders?.length ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+      await vscode.workspace.getConfiguration('openphp.php', uri).update('version', chosen.value, target);
+      await showVersion();
+    }),
     vscode.commands.registerCommand('openphp.showLog', () => log.show()),
   ];
 }

@@ -45,7 +45,7 @@ export function localFile(name: string, folder: vscode.WorkspaceFolder): vscode.
     return canonicalUri(name);
   }
   const parts = name.split(/[\\/]/).filter(Boolean);
-  const found = parts.map((_, n) => vscode.Uri.joinPath(folder.uri, ...parts.slice(n + 1))).find((candidate, n) => n < parts.length - 1 && existsSync(candidate.fsPath));
+  const found = parts.map((_, n) => vscode.Uri.joinPath(folder.uri, ...parts.slice(n))).find((candidate) => existsSync(candidate.fsPath));
   return found && canonicalUri(found.fsPath);
 }
 
@@ -197,6 +197,46 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
   const running = new Map<string, Set<string> | undefined>();
   /** Tools and folders already told a formatter or analyzer did not run, so a save does not say it every time. */
   const told = new Set<string>();
+  /** Tools and folders whose last run failed to produce a report. */
+  const failedRuns = new Set<string>();
+  /** Currently running analyzer display names, for the Language Status Bar. */
+  const runningNames = new Map<string, string>();
+
+  const status = vscode.languages.createLanguageStatusItem('openphp.analyzers', { language: 'php' });
+  status.name = vscode.l10n.t('OpenPHP Analyzers');
+  const updateStatus = (): void => {
+    if (runningNames.size > 0) {
+      const names = [...new Set(runningNames.values())];
+      status.busy = true;
+      status.severity = vscode.LanguageStatusSeverity.Information;
+      status.text = vscode.l10n.t('Running {0}...', names.join(', '));
+      status.detail = undefined;
+      status.command = { title: vscode.l10n.t('Show Log'), command: 'openphp.showLog' };
+      return;
+    }
+    status.busy = false;
+    const uri = vscode.window.activeTextEditor?.document.uri;
+    const folder = (uri && vscode.workspace.getWorkspaceFolder(uri)) ?? vscode.workspace.workspaceFolders?.[0];
+    const active = folder ? ANALYZERS.filter((tool) => hasAnalyzer(folder, tool)) : [];
+    const broken = folder ? active.filter((tool) => failedRuns.has(`${tool.section} ${folder.uri.toString()}`)) : [];
+    if (broken.length > 0) {
+      status.severity = vscode.LanguageStatusSeverity.Warning;
+      status.text = vscode.l10n.t('{0} failed', broken.map((tool) => tool.name).join(', '));
+      status.detail = vscode.l10n.t('Check the OpenPHP output log');
+      status.command = { title: vscode.l10n.t('Show Log'), command: 'openphp.showLog' };
+    } else if (active.length > 0) {
+      status.severity = vscode.LanguageStatusSeverity.Information;
+      status.text = active.map((tool) => tool.name).join(', ');
+      status.detail = vscode.l10n.t('Project analyzers');
+      status.command = { title: vscode.l10n.t('Analyse'), command: 'openphp.analyseWorkspace' };
+    } else {
+      status.severity = vscode.LanguageStatusSeverity.Information;
+      status.text = vscode.l10n.t('No analyzers');
+      status.detail = vscode.l10n.t('PHPStan, Psalm, or PHP_CodeSniffer');
+      status.command = { title: vscode.l10n.t('Settings'), command: 'openphp.openSettings', arguments: ['phpstan'] };
+    }
+  };
+  updateStatus();
 
   /** Analyses files, or the whole project when none are given, and says how many problems the tool reported. */
   const analyse = async (tool: Analyzer, folder: vscode.WorkspaceFolder, files?: vscode.Uri[]): Promise<number | undefined> => {
@@ -217,6 +257,8 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       return 0;
     }
     running.set(key, new Set());
+    runningNames.set(key, tool.name);
+    updateStatus();
     const problems = collections.get(tool)!;
     try {
       // Include files in this folder that currently hold diagnostics so cross-file fixes clear stale problems in one pass.
@@ -246,9 +288,11 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       const ran = await run(command, args, folder.uri.fsPath, undefined);
       const report = ran.failed ? undefined : tool.read(ran.stdout);
       if (!report) {
+        failedRuns.add(key);
         log.warn(`${tool.name} gave no report${ran.failed ? `: ${ran.failed}` : ''}. ${ran.stderr.trim()} ${ran.stdout.trim()}`.trim());
         return undefined;
       }
+      failedRuns.delete(key);
       report.general.forEach((error) => log.warn(`${tool.name}: ${error}`));
       const found = new Map<string, { uri: vscode.Uri; list: vscode.Diagnostic[] }>();
       for (const problem of report.problems) {
@@ -303,6 +347,8 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
     } finally {
       const queued = running.get(key);
       running.delete(key);
+      runningNames.delete(key);
+      updateStatus();
       if (queued === undefined) {
         void analyse(tool, folder);
       } else if (queued.size > 0) {
@@ -333,7 +379,7 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
         told.add(`${tool.section} ${folder.uri.toString()}`);
         const open = vscode.l10n.t('Open Settings');
         void vscode.window.showWarningMessage(vscode.l10n.t('{0} did not format the file with {1}. Set openphp.{2}.command to the command that runs it; the log says what it printed.', tool.name, command.join(' '), tool.section), open)
-          .then((chosen) => chosen === open && vscode.commands.executeCommand('workbench.action.openSettings', `openphp.${tool.section}.command`));
+          .then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', `openphp.${tool.section}.command`));
       }
       return [];
     }
@@ -439,7 +485,9 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
   return {
     format,
     disposables: [
+      status,
       ...collections.values(),
+      vscode.window.onDidChangeActiveTextEditor(updateStatus),
       phpWatcher,
       phpWatcher.onDidChange(onDiskChange),
       phpWatcher.onDidCreate(onDiskChange),
@@ -450,6 +498,8 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
         if (ANALYZERS.some((tool) => event.affectsConfiguration(`openphp.${tool.section}`))
           || Object.values(FORMATTERS).some((tool) => event.affectsConfiguration(`openphp.${tool.section}`))) {
           told.clear();
+          failedRuns.clear();
+          updateStatus();
         }
       }),
       { dispose: () => diskPending.forEach((batch) => clearTimeout(batch.timer)) },
