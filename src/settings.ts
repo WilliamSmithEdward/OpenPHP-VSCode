@@ -4,6 +4,7 @@
  * stays in sync automatically, with native VS Code theme variables and zero
  * third-party runtime dependencies.
  */
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { PROBLEM_CODES } from './core/checks';
@@ -200,6 +201,45 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
             await vscode.env.clipboard.writeText(msg.key);
           }
           break;
+        case 'browseExecutable': {
+          const schema = typeof msg.key === 'string' ? byKey.get(msg.key) : undefined;
+          if (!schema || (schema.key !== 'openphp.php.executable' && schema.key !== 'openphp.composer.executable')) {
+            return;
+          }
+          const picked = await vscode.window.showOpenDialog({
+            canSelectMany: false,
+            canSelectFiles: true,
+            openLabel: vscode.l10n.t('Select Executable'),
+          });
+          if (picked?.[0]) {
+            await vscode.workspace.getConfiguration('openphp').update(schema.subKey, picked[0].fsPath, targetFor(scope));
+            void panel?.webview.postMessage({ type: 'saved', key: schema.key, ok: true });
+            postState();
+          }
+          break;
+        }
+        case 'testExecutable': {
+          const schema = typeof msg.key === 'string' ? byKey.get(msg.key) : undefined;
+          if (!schema || (schema.key !== 'openphp.php.executable' && schema.key !== 'openphp.composer.executable')) {
+            return;
+          }
+          if (!vscode.workspace.isTrusted) {
+            void panel?.webview.postMessage({ type: 'tested', key: schema.key, ok: false, output: vscode.l10n.t('Trust the workspace to test executables.') });
+            return;
+          }
+          const exe = (typeof msg.value === 'string' ? msg.value : '').trim() || String(schema.defaultValue ?? '');
+          execFile(exe, ['--version'], { timeout: 5000 }, (error, stdout, stderr) => {
+            const firstLine = (stdout || stderr || '').split(/\r?\n/).find((line) => line.trim().length > 0)?.trim();
+            if (error) {
+              const code = (error as NodeJS.ErrnoException).code;
+              const out = code === 'ENOENT' ? vscode.l10n.t("'{0}' was not found", exe) : (firstLine || error.message);
+              void panel?.webview.postMessage({ type: 'tested', key: schema.key, ok: false, output: out });
+            } else {
+              void panel?.webview.postMessage({ type: 'tested', key: schema.key, ok: true, output: firstLine || vscode.l10n.t('Executable ran successfully.') });
+            }
+          });
+          break;
+        }
       }
     });
 
@@ -1180,6 +1220,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
   }
 
   const debounceTimers = new Map();
+  const testResults = Object.create(null);
   function sendUpdate(key, value, immediate) {
     delete state.errors[key];
     if (immediate) {
@@ -1304,7 +1345,38 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       });
       input.addEventListener('blur', () => sendUpdate(schema.key, input.value, true));
       wrap.appendChild(input);
+      if (schema.key === 'openphp.php.executable' || schema.key === 'openphp.composer.executable') {
+        const browse = document.createElement('button');
+        browse.type = 'button';
+        browse.className = 'btn';
+        browse.textContent = 'Browse...';
+        browse.addEventListener('click', () => vscode.postMessage({ type: 'browseExecutable', key: schema.key }));
+        const test = document.createElement('button');
+        test.type = 'button';
+        test.className = 'btn';
+        test.textContent = 'Test';
+        test.addEventListener('click', () => {
+          testResults[schema.key] = { pending: true };
+          render();
+          vscode.postMessage({ type: 'testExecutable', key: schema.key, value: input.value });
+        });
+        wrap.appendChild(browse);
+        wrap.appendChild(test);
+      }
       cardBody.appendChild(wrap);
+      const tested = testResults[schema.key];
+      if (tested) {
+        const note = document.createElement('div');
+        note.className = 'default-hint';
+        note.style.marginTop = '6px';
+        if (tested.pending) {
+          note.textContent = 'Testing...';
+        } else {
+          note.style.color = tested.ok ? 'var(--vscode-testing-iconPassed, var(--vscode-charts-green))' : 'var(--vscode-errorForeground)';
+          note.textContent = (tested.ok ? '✓ ' : '✗ ') + (tested.output || '');
+        }
+        cardBody.appendChild(note);
+      }
       return;
     }
 
@@ -1763,6 +1835,9 @@ function renderHtml(webview: vscode.Webview, version: string): string {
         els.searchInput.value = msg.query;
         state.activeSection = 'all';
       }
+      render();
+    } else if (msg.type === 'tested' && msg.key) {
+      testResults[msg.key] = { ok: !!msg.ok, output: msg.output || '' };
       render();
     } else if (msg.type === 'saved') {
       if (msg.ok) {

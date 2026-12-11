@@ -121,12 +121,14 @@ export function registerTesting(workspace: Workspace): Testing {
         add(cls.fqn, cls.name, vscode.Uri.parse(cls.uri), cls.fqn.slice(0, Math.max(cls.fqn.lastIndexOf('\\'), 0)), info);
       }
       // Pest's tests are calls in a file named like a test that declares no class.
-      const uri = vscode.Uri.parse(info.uri);
-      const folder = /Test\.php$/i.test(uri.path) && !info.symbols.some((sym) => sym.members) ? vscode.workspace.getWorkspaceFolder(uri) : undefined;
-      if (folder && (pest.get(folder) ?? pest.set(folder, usesPest(folder)).get(folder))) {
-        const path = vscode.workspace.asRelativePath(uri, false);
-        pestFiles.add(path);
-        add(path, path.slice(path.lastIndexOf('/') + 1), uri, path.slice(0, Math.max(path.lastIndexOf('/'), 0)), info);
+      if (/Test\.php$/i.test(info.uri) && !info.symbols.some((sym) => sym.members)) {
+        const uri = vscode.Uri.parse(info.uri);
+        const folder = vscode.workspace.getWorkspaceFolder(uri);
+        if (folder && (pest.get(folder) ?? pest.set(folder, usesPest(folder)).get(folder))) {
+          const path = vscode.workspace.asRelativePath(uri, false);
+          pestFiles.add(path);
+          add(path, path.slice(path.lastIndexOf('/') + 1), uri, path.slice(0, Math.max(path.lastIndexOf('/'), 0)), info);
+        }
       }
     }
     controller.items.forEach((item) => {

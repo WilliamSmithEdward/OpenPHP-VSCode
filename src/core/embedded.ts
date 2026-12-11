@@ -40,11 +40,21 @@ export function embedded(src: string, blade = false): Embedded {
     };
   }
   // In a Blade template, the echoes, comments and directives are not HTML either.
-  let html = buildHtml();
-  const spans = bladeSpans(html);
+  const baseHtml = buildHtml();
+  const spans = bladeSpans(baseHtml);
+  let html = '';
+  let cursor = 0;
   for (const { start, end } of spans) {
-    html = html.slice(0, start) + html.slice(start, end).replace(/[^\r\n]/g, ' ') + html.slice(end);
+    if (start > cursor) {
+      html += baseHtml.slice(cursor, start);
+    }
+    const from = Math.max(start, cursor);
+    if (end > from) {
+      html += baseHtml.slice(from, end).replace(/[^\r\n]/g, ' ');
+      cursor = end;
+    }
   }
+  html += baseHtml.slice(cursor);
   return { html, covers: (offset) => inHtml(offset) && !spans.some(({ start, end }) => start < offset && offset < end) };
 }
 
@@ -266,7 +276,7 @@ export function bladeView(src: string): { code: string; regions: { start: number
       }
       continue;
     }
-    const loop = ({ foreach: 'foreach', forelse: 'foreach', for: 'for', while: 'while' } as Record<string, string>)[name];
+    const loop = Object.hasOwn(BLADE_LOOPS, name) ? BLADE_LOOPS[name] : undefined;
     put(start, `;${loop ?? ''}`);
     const open = text.indexOf('(', name.length + 1);
     if (open > 0) {
@@ -282,6 +292,8 @@ export function bladeView(src: string): { code: string; regions: { start: number
   return { code: out.join(''), regions: regions.sort((a, b) => a.start - b.start) };
 }
 
+const BLADE_LOOPS: Record<string, string> = { foreach: 'foreach', forelse: 'foreach', for: 'for', while: 'while' };
+
 /** The at-rules of CSS, and of Tailwind's, none of which is a directive of Blade's. */
 const CSS_AT_RULES = /^@(media|supports|import|charset|keyframes|font-face|font-feature-values|page|namespace|layer|container|property|counter-style|starting-style|scope|tailwind|apply|screen|theme|source|plugin|config|utility|variant|custom-variant)\b(?!-)/;
 
@@ -289,7 +301,7 @@ const CSS_AT_RULES = /^@(media|supports|import|charset|keyframes|font-face|font-
 function bladeSpans(text: string): { start: number; end: number }[] {
   const spans: { start: number; end: number }[] = [];
   const pattern = /\{\{--[\s\S]*?(?:--\}\}|$)|(?<!@)\{!![\s\S]*?(?:!!\}|$)|(?<!@)\{\{[\s\S]*?(?:\}\}|$)|(?<![\w@])@php\b(?!\s*\()[\s\S]*?(?:@endphp\b|$)|(?<![\w@.])@\w+/g;
-  for (const match of text.matchAll(pattern)) {
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     let end = match.index + match[0].length;
     // `@media (min-width: 640px)` in a template's style sheet is CSS, which Blade leaves as it is.
     if (CSS_AT_RULES.test(text.slice(match.index, match.index + 24))) {

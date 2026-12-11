@@ -21,13 +21,19 @@ export function ideSources(document: { uri: vscode.Uri }): Promise<IdeSource[]> 
   }
   const key = top.uri.toString();
   if (!read.has(key)) {
-    read.set(key, Promise.resolve(vscode.workspace.findFiles(new vscode.RelativePattern(top, '{ide.json,vendor/*/*/ide.json}'), undefined, 500)).then((files) =>
+    const pending = Promise.resolve(vscode.workspace.findFiles(new vscode.RelativePattern(top, '{ide.json,vendor/*/*/ide.json}'), undefined, 500)).then((files) =>
       Promise.all(files.map(async (file) => {
         const bytes = await vscode.workspace.fs.readFile(file).then((data) => data, () => undefined);
         // A file past a megabyte is no description of completions.
         const parsed = bytes && bytes.length < 1 << 20 ? readIdeJson(new TextDecoder().decode(bytes)) : { completions: [], directives: [] };
         return { ...parsed, folder: vscode.Uri.joinPath(file, '..') };
-      }))));
+      }))).catch(() => {
+      if (read.get(key) === pending) {
+        read.delete(key);
+      }
+      return [] as IdeSource[];
+    });
+    read.set(key, pending);
   }
   return read.get(key)!;
 }

@@ -10,6 +10,7 @@
  */
 import * as vscode from 'vscode';
 import { namesUsed, pasteImports } from './core/paste';
+import { openDoc } from './core/service';
 import type { Workspace } from './workspace';
 
 /** The class names a copy writes, and the text copied with them, on the copy's data transfer. */
@@ -72,21 +73,52 @@ export function registerPaste(workspace: Workspace): PasteImports {
       async provideDocumentPasteEdits(document, ranges, data) {
         const noted = await data.get(MIME)?.asString();
         const text = await data.get('text/plain')?.asString();
-        if (!noted || text === undefined || ranges.length !== 1 || !enabled(document.uri)) {
+        if (text === undefined || ranges.length !== 1 || !enabled(document.uri)) {
           return undefined;
         }
-        // Another extension could put anything under this type: what does not read as a copy's names is ignored.
-        let copied: { text?: unknown; names?: unknown };
-        try {
-          copied = JSON.parse(noted) as { text?: unknown; names?: unknown };
-        } catch {
+        let names: Record<string, string> | undefined;
+        if (noted) {
+          // Another extension could put anything under this type: what does not read as a copy's names is ignored.
+          let copied: { text?: unknown; names?: unknown };
+          try {
+            copied = JSON.parse(noted) as { text?: unknown; names?: unknown };
+          } catch {
+            return undefined;
+          }
+          // What is pasted must be what was copied, line endings aside.
+          if (typeof copied.text !== 'string' || copied.text.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n') || !copied.names || typeof copied.names !== 'object') {
+            return undefined;
+          }
+          names = copied.names as Record<string, string>;
+        } else if (text.length <= 20_000 && /[A-Z]/.test(text)) {
+          // External snippet (from docs, browser, PR, or another editor): only import names that resolve uniquely in the index.
+          const snippet = /^\s*<\?php\b/i.test(text) ? text : `<?php\n${text}`;
+          const parsed = openDoc('file:///openphp-paste.php', snippet);
+          if (parsed.errors.length === 0 && !parsed.program.body.some((stmt) => stmt.kind === 'Namespace')) {
+            const used = namesUsed(parsed, 0, parsed.src.length);
+            const resolved: Record<string, string> = {};
+            for (const short of Object.keys(used)) {
+              const wanted = short.toLowerCase();
+              const fqns = new Set<string>();
+              workspace.index.each('class', (sym) => {
+                if (sym.name.toLowerCase() === wanted) {
+                  fqns.add(sym.fqn);
+                }
+                return fqns.size < 2;
+              });
+              if (fqns.size === 1) {
+                resolved[short] = [...fqns][0];
+              }
+            }
+            if (Object.keys(resolved).length > 0) {
+              names = resolved;
+            }
+          }
+        }
+        if (!names) {
           return undefined;
         }
-        // What is pasted must be what was copied, line endings aside.
-        if (typeof copied.text !== 'string' || copied.text.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n') || !copied.names || typeof copied.names !== 'object') {
-          return undefined;
-        }
-        const additionalEdit = imports(copied.names as Record<string, string>, document, ranges[0].start);
+        const additionalEdit = imports(names, document, ranges[0].start);
         if (!additionalEdit) {
           return undefined;
         }
@@ -94,7 +126,7 @@ export function registerPaste(workspace: Workspace): PasteImports {
         paste.additionalEdit = additionalEdit;
         return [paste];
       },
-    }, { providedPasteEditKinds: [kind], copyMimeTypes: [MIME], pasteMimeTypes: [MIME] }));
+    }, { providedPasteEditKinds: [kind], copyMimeTypes: [MIME], pasteMimeTypes: [MIME, 'text/plain'] }));
   }
   return { disposables, imports: (from, range, to, at) => imports(copy(from, range), to, at) };
 }

@@ -14,7 +14,7 @@ export function namespaceFor(folder: string, composerJson: unknown): string | un
   for (const section of ['autoload', 'autoload-dev']) {
     const map = (composerJson as Record<string, { 'psr-4'?: Record<string, string | string[]> } | undefined> | null)?.[section]?.['psr-4'];
     for (const [prefix, paths] of Object.entries(map ?? {})) {
-      for (const base of [paths].flat().map(clean)) {
+      for (const base of [paths].flat().filter((p): p is string => typeof p === 'string').map(clean)) {
         const inside = base === '' || target === base || target.startsWith(`${base}/`);
         if (inside && (!best || base.length > best.base.length)) {
           best = { base, prefix };

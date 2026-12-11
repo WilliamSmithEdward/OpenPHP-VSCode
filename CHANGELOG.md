@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Pass-3 DX/QoL, bug fixes, and performance optimizations (`src/providers.ts`, `src/paste.ts`, `src/profiler.ts`, `src/launchpad.ts`, `src/move.ts`, `src/codegen.ts`, `src/settings.ts`, `src/testing.ts`, `src/idejson.ts`, `src/core/actions.ts`, `src/core/dbgp.ts`, `src/core/embedded.ts`, `src/core/service.ts`, `src/core/twig.ts`, `src/core/magento.ts`, `src/core/psr4.ts`, `src/core/fold.ts`, `src/core/versions.ts`):**
+  - Show inline namespace descriptions on auto-import completion rows and `SymbolTag.Deprecated` strike-through in Outline and Workspace Symbols.
+  - Extend Paste with Imports to external `text/plain` PHP snippets (importing only uniquely resolved classes).
+  - Sync Xdebug Profiler inline editor heat decorations with the active Self/Inclusive sort order.
+  - Add Quick Fixes for `unreachable` (`Remove unreachable code`, preferred), `unused-private`, and did-you-mean typos on `undefined-variable`, `undefined-method`, and `undefined-constant`.
+  - Add command previews and `scripts-descriptions` to Composer `Run Script...` QuickPick plus a missing-binary guard, add a `Never` option and singular grammar to PSR-4 move prompts, flush open docs in `codegen.ts`, and add inline `Browse...` and `Test` buttons for PHP and Composer executables in OpenPHP Settings.
+  - Fix infinite loop/OOM on unclosed XML comments and prototype/out-of-range entity handling in `dbgp.ts`, fix dead `pattern.lastIndex` with `matchAll` and prototype lookup + `O(N*L)` masking in `embedded.ts`, fix `controlFlowHighlights` on multi-modifier methods in `service.ts`, fix short block/macro `nameStart` offsets in `twig.ts`, guard `Object.hasOwn` in `magento.ts`, filter non-string PSR-4 entries in `psr4.ts`, stop caching rejected `findFiles` promises in `idejson.ts`, skip per-file `Uri.parse` in `testing.ts:sync()`, eliminate `O(N^2)` slicing in `fold.ts:unquote()`, precompute `sinceNum` in `versions.ts`, and fix Linux inotify flake in Magento integration test.
 - **Developer experience and quality-of-life improvements (`src/testing.ts`, `src/providers.ts`, `src/tools.ts`, `src/launchpad.ts`, `src/core/actions.ts`):**
   - Show PHPUnit and Pest gutter Run/Debug icons immediately when opening a test file without needing to expand it in the Testing sidebar first.
   - Add one-click inline ignore Quick Fixes for `PHPStan` (`@phpstan-ignore`), `Psalm` (`@psalm-suppress`), and `PHP_CodeSniffer` (`phpcs:ignore`) diagnostics.

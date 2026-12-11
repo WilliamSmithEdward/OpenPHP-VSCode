@@ -168,7 +168,9 @@ export function extensionAttributes(uri: string, xml: string): FileInfo {
       const written = /\stype\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)((?:\[\])?)\1/.exec(tag[0]);
       if (code && written) {
         const start = inner + tag.index + code.index + code[0].length - 1 - code[2].length;
-        info.extensions.push({ for: block[2], code: code[2], type: `${SCALARS[written[2].toLowerCase()] ?? `\\${written[2]}`}${written[3]}`, uri, start, end: start + code[2].length });
+        const key = written[2].toLowerCase();
+        const resolved = Object.hasOwn(SCALARS, key) ? SCALARS[key] : `\\${written[2]}`;
+        info.extensions.push({ for: block[2], code: code[2], type: `${resolved}${written[3]}`, uri, start, end: start + code[2].length });
       }
     }
   }

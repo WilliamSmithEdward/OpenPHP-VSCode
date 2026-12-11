@@ -148,8 +148,8 @@ function phpVersion(): Promise<string | undefined> {
  * to fail in the terminal with the shell's own message. Anything else, a
  * wrapper that does not take `--version` among them, is left to the task.
  */
-function phpFound(scope?: vscode.Uri): Promise<boolean> {
-  const executable = setting<string>('php.executable', scope);
+function executableFound(key: 'php.executable' | 'composer.executable', name: string, scope?: vscode.Uri): Promise<boolean> {
+  const executable = setting<string>(key, scope);
   return new Promise((resolve) => {
     execFile(executable, ['--version'], { timeout: 5000 }, (error) => {
       if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
@@ -158,11 +158,15 @@ function phpFound(scope?: vscode.Uri): Promise<boolean> {
       }
       const open = vscode.l10n.t('Open Settings');
       void vscode.window.showWarningMessage(
-        vscode.l10n.t("PHP was not found at '{0}'. Set openphp.php.executable to the PHP to run, or to a command that runs PHP in a container.", executable), open,
-      ).then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', 'openphp.php.executable'));
+        vscode.l10n.t("{0} was not found at '{1}'. Set openphp.{2} to the {0} to run, or to a command that runs {0} in a container.", name, executable, key), open,
+      ).then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', `openphp.${key}`));
       resolve(false);
     });
   });
+}
+
+function phpFound(scope?: vscode.Uri): Promise<boolean> {
+  return executableFound('php.executable', 'PHP', scope);
 }
 
 /** The file to run, debug or profile: the one the Explorer passes, else the active editor's when it holds PHP on disk. */
@@ -253,14 +257,33 @@ async function composer(subcommand?: string, script?: string, manifest?: vscode.
     }
     args.push(...name.trim().split(/\s+/));
   } else if (chosen === 'run-script') {
-    const names = json && await exists(json) ? composerScripts(new TextDecoder().decode(await vscode.workspace.fs.readFile(json))).map((found) => found.name) : [];
-    const name = script ?? (names.length > 0
-      ? await vscode.window.showQuickPick(names, { title: vscode.l10n.t('Composer: Run Script'), placeHolder: vscode.l10n.t('Script to run') })
+    const raw = json && await exists(json) ? new TextDecoder().decode(await vscode.workspace.fs.readFile(json)) : '';
+    const names = raw ? composerScripts(raw).map((found) => found.name) : [];
+    let parsed: { scripts?: Record<string, string | string[]>; 'scripts-descriptions'?: Record<string, string> } | undefined;
+    try {
+      parsed = raw ? JSON.parse(raw) as typeof parsed : undefined;
+    } catch {
+      parsed = undefined;
+    }
+    const preview = (value: string | string[] | undefined): string | undefined => {
+      const text = Array.isArray(value) ? value.join(' && ') : typeof value === 'string' ? value : undefined;
+      return text && text.length > 80 ? `${text.slice(0, 77)}...` : text;
+    };
+    const items = names.map((label) => ({
+      label,
+      description: preview(parsed?.scripts?.[label]),
+      detail: typeof parsed?.['scripts-descriptions']?.[label] === 'string' ? parsed['scripts-descriptions'][label] : undefined,
+    }));
+    const picked = script ? { label: script } : (items.length > 0
+      ? await vscode.window.showQuickPick(items, { title: vscode.l10n.t('Composer: Run Script'), placeHolder: vscode.l10n.t('Script to run'), matchOnDescription: true })
       : void vscode.window.showInformationMessage(vscode.l10n.t('composer.json declares no scripts.')));
-    if (!name) {
+    if (!picked) {
       return;
     }
-    args.push(name);
+    args.push(picked.label);
+  }
+  if (!(await executableFound('composer.executable', 'Composer', folder?.uri))) {
+    return;
   }
   // A composer.json below the workspace folder is run where it is.
   const cwd = json && vscode.Uri.joinPath(json, '..');

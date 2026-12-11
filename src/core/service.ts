@@ -2419,8 +2419,8 @@ export class Service {
    */
   controlFlowHighlights(doc: Doc, offset: number): Span[] {
     const path = pathAt(doc.program, offset);
-    const keywordSpan = (start: number, expected: RegExp): Span | undefined => {
-      const match = expected.exec(doc.src.slice(start, start + 16));
+    const keywordSpan = (start: number, expected: RegExp, limit = 16): Span | undefined => {
+      const match = expected.exec(doc.src.slice(start, start + limit));
       return match ? { start, end: start + match[0].length } : undefined;
     };
     const inSpan = (span: Span | undefined): boolean => span !== undefined && offset >= span.start && offset <= span.end;
@@ -2436,7 +2436,7 @@ export class Service {
         } else if (node.kind === 'Unary' && (node.op === 'throw' || node.op === 'yield' || node.op === 'yield from')
           && inSpan(keywordSpan(node.start, /^(throw|yield(?:\s+from)?)\b/i))) {
           onFnExit = true;
-        } else if (node.kind === 'Function' && inSpan(keywordSpan(node.start, /^(?:(?:public|protected|private|static|abstract|final)\s+)*(function|fn)\b/i))) {
+        } else if (node.kind === 'Function' && inSpan(keywordSpan(node.start, /^(?:(?:public|protected|private|static|abstract|final)\s+)*(function|fn)\b/i, 64))) {
           const fnWord = /\b(function|fn)\b/i.exec(doc.src.slice(node.start, Math.min(node.end, node.start + 64)));
           if (fnWord && offset >= node.start + fnWord.index && offset <= node.start + fnWord.index + fnWord[0].length) {
             onFnExit = true;

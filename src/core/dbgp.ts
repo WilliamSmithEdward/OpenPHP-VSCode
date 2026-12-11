@@ -13,9 +13,13 @@ export interface Xml {
 }
 
 const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
-const unescape = (text: string): string => text.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (whole, entity: string) =>
-  entity[0] !== '#' ? ENTITIES[entity] ?? whole
-    : String.fromCodePoint(entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10)));
+const unescape = (text: string): string => text.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (whole, entity: string) => {
+  if (entity[0] !== '#') {
+    return Object.hasOwn(ENTITIES, entity) ? ENTITIES[entity] : whole;
+  }
+  const code = entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+  return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+});
 
 /**
  * Parses the XML an engine sends: one root element, attributes, text and
@@ -63,7 +67,8 @@ export function parseXml(src: string): Xml {
         node.text += src.slice(at + 9, end < 0 ? fail() : end);
         at = end + 3;
       } else if (src.startsWith('<!--', at)) {
-        at = src.indexOf('-->', at) + 3 || fail();
+        const end = src.indexOf('-->', at + 4);
+        at = end < 0 ? fail() : end + 3;
       } else if (src[at] === '<') {
         node.children.push(element());
       } else {

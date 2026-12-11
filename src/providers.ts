@@ -400,7 +400,11 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
 
   const completionItem = (ctx: CompletionContext, completion: Completion): vscode.CompletionItem => {
     const kind = completion.snippet !== undefined ? vscode.CompletionItemKind.Snippet : KINDS[completion.kind][1];
-    const item = new vscode.CompletionItem(completion.label, kind);
+    const cut = completion.importEdit && completion.detail ? completion.detail.lastIndexOf('\\') : -1;
+    const label: string | vscode.CompletionItemLabel = cut > 0
+      ? { label: completion.label, description: completion.detail!.slice(0, cut) }
+      : completion.label;
+    const item = new vscode.CompletionItem(label, kind);
     item.detail = completion.detail;
     if (completion.snippet !== undefined) {
       item.sortText = `z_${completion.label}`;
@@ -454,6 +458,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
 
   const documentSymbol = (doc: Doc, sym: Sym): vscode.DocumentSymbol => {
     const made = new vscode.DocumentSymbol(sym.name, sym.type ?? '', KINDS[sym.kind][0], rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+    if (sym.deprecated) {
+      made.tags = [vscode.SymbolTag.Deprecated];
+    }
     // Members a class only documents have no place of their own in the file, and one still being typed has no name yet.
     made.children = (sym.members ?? []).filter((member) => member.nameStart !== sym.nameStart && member.name !== '').map((member) => documentSymbol(doc, member));
     return made;
@@ -1615,6 +1622,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         return index.search(query, 200, (uri) => workspace.isStub(uri)).map((sym) => {
           const container = sym.container ?? sym.fqn.slice(0, Math.max(0, sym.fqn.length - sym.name.length - 1));
           const symbol = new vscode.SymbolInformation(sym.name, KINDS[sym.kind][0], container, new vscode.Location(vscode.Uri.parse(sym.uri), new vscode.Position(0, 0)));
+          if (sym.deprecated) {
+            symbol.tags = [vscode.SymbolTag.Deprecated];
+          }
           searched.set(symbol, sym);
           return symbol;
         });

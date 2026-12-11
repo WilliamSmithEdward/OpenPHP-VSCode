@@ -91,20 +91,32 @@ function unquote(text: string): string | undefined {
       continue;
     }
     const next = body[i + 1];
-    const octal = /^[0-7]{1,3}/.exec(body.slice(i + 1));
-    const hex = /^x([0-9A-Fa-f]{1,2})/.exec(body.slice(i + 1));
-    const unicode = /^u\{([0-9A-Fa-f]+)\}/.exec(body.slice(i + 1));
-    if (ESCAPES[next] !== undefined) {
+    if (Object.hasOwn(ESCAPES, next)) {
       out += ESCAPES[next];
       i++;
-    } else if (octal) {
+      continue;
+    }
+    const octalRe = /[0-7]{1,3}/y;
+    octalRe.lastIndex = i + 1;
+    const octal = octalRe.exec(body);
+    if (octal) {
       // Past 0377 the value wraps to a byte, as PHP does.
       out += String.fromCharCode(parseInt(octal[0], 8) & 0xff);
       i += octal[0].length;
-    } else if (hex) {
+      continue;
+    }
+    const hexRe = /x([0-9A-Fa-f]{1,2})/y;
+    hexRe.lastIndex = i + 1;
+    const hex = hexRe.exec(body);
+    if (hex) {
       out += String.fromCharCode(parseInt(hex[1], 16));
       i += hex[0].length;
-    } else if (unicode) {
+      continue;
+    }
+    const unicodeRe = /u\{([0-9A-Fa-f]+)\}/y;
+    unicodeRe.lastIndex = i + 1;
+    const unicode = unicodeRe.exec(body);
+    if (unicode) {
       const point = parseInt(unicode[1], 16);
       if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) {
         return undefined;
