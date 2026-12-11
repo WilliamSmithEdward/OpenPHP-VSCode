@@ -13,6 +13,10 @@
   - Fix single-space PHPDoc type completion (`@param Foo`, `@return Foo`, `@var Foo`) and prune the AST walk for `@param $var` completions.
   - Fix unclosed multi-line Twig quotes crashing `position.translate()` and prevent plain HTML/JS `include()`/`path()` calls from triggering Twig completions.
   - Normalize tabs in `phpdoc.ts:leadingType()` so tab-aligned `@param string\t$foo` tags parse cleanly, guard `pharContent()` against corrupted/zip-bomb deflate streams with `try/catch` and `maxOutputLength`, and pass `windowsHide: true` to `execFile` in `settings.ts:testExecutable`.
+- **Pass-6 security, bug, and performance fixes (`src/core/codegen.ts`, `src/codegen.ts`, `src/testing.ts`, `src/core/profile.ts`, `src/workspace.ts`, `src/core/phpunit.ts`, `src/tools.ts`, `src/launchpad.ts`):**
+  - Reject path-traversal (`..`, `\`, `:`) in `ide.json` stub paths and enforce workspace-root containment in `codegen.ts:stubAt()`.
+  - Fix Windows Pest test matching for relative backslash paths, guard `parseClover()` against `num="0"` lines, and pass `windowsHide: true` to `spawn`/`execFile` in `testing.ts`, `tools.ts`, and `launchpad.ts`.
+  - Eliminate `O(N*K)` linear edge scans in `profile.ts` Callgrind parsing with a `WeakMap` index, and track completed URIs in `workspace.ts:indexLocalWithWorkers()` so worker fallbacks do not skip modified files already in the index.
 - **Pass-3 DX/QoL, bug fixes, and performance optimizations (`src/providers.ts`, `src/paste.ts`, `src/profiler.ts`, `src/launchpad.ts`, `src/move.ts`, `src/codegen.ts`, `src/settings.ts`, `src/testing.ts`, `src/idejson.ts`, `src/core/actions.ts`, `src/core/dbgp.ts`, `src/core/embedded.ts`, `src/core/service.ts`, `src/core/twig.ts`, `src/core/magento.ts`, `src/core/psr4.ts`, `src/core/fold.ts`, `src/core/versions.ts`):**
   - Show inline namespace descriptions on auto-import completion rows and `SymbolTag.Deprecated` strike-through in Outline and Workspace Symbols.
   - Extend Paste with Imports to external `text/plain` PHP snippets (importing only uniquely resolved classes).

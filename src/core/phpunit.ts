@@ -100,7 +100,10 @@ export function parseClover(xml: string): Map<string, Map<number, number>> {
       const lines = files.get(node.attrs.name) ?? new Map<number, number>();
       for (const line of node.children) {
         if (line.name === 'line' && line.attrs.type === 'stmt') {
-          lines.set(Number(line.attrs.num), Number(line.attrs.count));
+          const num = Number(line.attrs.num);
+          if (Number.isInteger(num) && num > 0) {
+            lines.set(num, Number(line.attrs.count));
+          }
         }
       }
       files.set(node.attrs.name, lines);

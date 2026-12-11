@@ -136,7 +136,7 @@ function phpVersion(): Promise<string | undefined> {
     return Promise.resolve(undefined);
   }
   return new Promise((resolve) => {
-    execFile(setting<string>('php.executable'), ['--version'], { timeout: 5000 }, (error, stdout) => {
+    execFile(setting<string>('php.executable'), ['--version'], { timeout: 5000, windowsHide: true }, (error, stdout) => {
       resolve(error ? undefined : /^PHP (\S+)/.exec(stdout)?.[1]);
     });
   });
@@ -151,7 +151,7 @@ function phpVersion(): Promise<string | undefined> {
 function executableFound(key: 'php.executable' | 'composer.executable', name: string, scope?: vscode.Uri): Promise<boolean> {
   const executable = setting<string>(key, scope);
   return new Promise((resolve) => {
-    execFile(executable, ['--version'], { timeout: 5000 }, (error) => {
+    execFile(executable, ['--version'], { timeout: 5000, windowsHide: true }, (error) => {
       if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
         resolve(true);
         return;

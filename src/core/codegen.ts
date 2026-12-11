@@ -99,11 +99,14 @@ export function readGenerations(value: unknown): Generation[] {
       }
       const template = record(file.template);
       const map = record(template?.parameters);
+      const safeStubPath = (value: string | undefined): string | undefined =>
+        value && !value.includes('\\') && !value.includes(':') && !value.split('/').includes('..') ? value : undefined;
+      const stubPath = safeStubPath(text(template?.path));
       return [{
         name: text(file.name), directory: text(file.directory), appNamespace: text(file.appNamespace),
         baseClass: text(file.baseClass), fallbackBaseClass: text(file.fallbackBaseClass),
-        stub: text(template?.path) ? {
-          path: text(template!.path)!, fallbackPath: text(template!.fallbackPath),
+        stub: stubPath ? {
+          path: stubPath, fallbackPath: safeStubPath(text(template!.fallbackPath)),
           parameters: Object.fromEntries(Object.entries(map ?? {}).filter(([, expression]) => typeof expression === 'string')) as Record<string, string>,
         } : undefined,
       }];

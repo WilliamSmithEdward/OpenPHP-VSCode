@@ -72,11 +72,18 @@ export function parseProfile(text: string): Profile {
       into[n] = (into[n] ?? 0) + value;
     });
   };
+  const edgeIndex = new WeakMap<ProfiledCall[], Map<string, ProfiledCall>>();
   const edge = (list: ProfiledCall[], name: string, calls: number, cost: number[]): void => {
-    let found = list.find((call) => call.name === name);
+    let byName = edgeIndex.get(list);
+    if (!byName) {
+      byName = new Map();
+      edgeIndex.set(list, byName);
+    }
+    let found = byName.get(name);
     if (!found) {
       found = { name, calls: 0, cost: [] };
       list.push(found);
+      byName.set(name, found);
     }
     found.calls += calls;
     add(found.cost, cost);

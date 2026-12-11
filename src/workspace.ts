@@ -775,6 +775,7 @@ export class Workspace implements vscode.Disposable {
         }),
         maxSize,
       };
+      const completed = new Set<string>();
       try {
         await new Promise<void>((resolve, reject) => {
           const worker = new Worker(this.workerPath!, { workerData: input });
@@ -793,6 +794,7 @@ export class Workspace implements vscode.Disposable {
           worker.on('message', (msg: WorkerMessage) => {
             if (msg.type === 'batch') {
               for (const item of msg.items) {
+                completed.add(item.uri);
                 if (this.open.has(item.uri) || this.reads.get(item.uri) !== expectedReads.get(item.uri)) {
                   continue;
                 }
@@ -817,7 +819,7 @@ export class Workspace implements vscode.Disposable {
         });
       } catch (error) {
         this.log.debug(`Worker indexing fallback: ${String(error)}`);
-        const remaining = bucket.filter((uri) => !this.open.has(uri.toString()) && !this.index.files.has(uri.toString()));
+        const remaining = bucket.filter((uri) => !this.open.has(uri.toString()) && !completed.has(uri.toString()));
         await runPool(remaining, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
       }
     }));
