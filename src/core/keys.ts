@@ -49,7 +49,7 @@ const AUTHORIZES = /^(authorize|authorizeForUser)$/i;
 /** A policy's methods that are no ability: Laravel calls `before` and `after` around every check. */
 const NOT_ABILITIES = /^(before|after|__\w+)$/i;
 /** What a file has to mention to have a key at all, which spares a walk of most files. */
-const MENTIONS = /_action|_filter|Route|app\b|App::|resolve\(|getFacadeAccessor|Gate::|authorize|Policy\b|->\s*dispatch\s*\(/i;
+const MENTIONS = /_action|_filter|Route|generateUrl|app\b|App::|resolve\(|getFacadeAccessor|Gate::|authorize|Policy\b|->\s*dispatch\s*\(/i;
 
 /** Whether an expression is Laravel's container as code reaches it: `$this->app`, `app()`, `App::` (checked by the caller). */
 function isContainer(node: Node): boolean {

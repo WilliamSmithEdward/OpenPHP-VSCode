@@ -117,7 +117,7 @@ async function laravelLinks(workspace: Workspace, document: vscode.TextDocument)
       for (const match of text.matchAll(/(?<![\w$>:])env\s*\(\s*(['"])([A-Z][A-Z0-9_]*)\1/g)) {
         const key = match[2];
         const keyStart = match.index + match[0].lastIndexOf(key);
-        const keyLine = new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=`, 'm').exec(envText);
+        const keyLine = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*=`, 'm').exec(envText);
         if (keyLine) {
           const lineNo = envText.slice(0, keyLine.index).split('\n').length;
           link(keyStart, keyStart + key.length, envFile.with({ fragment: `L${lineNo}` }), envFile);

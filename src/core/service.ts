@@ -474,7 +474,7 @@ export function describe(sym: Sym): string {
       break;
     }
     default:
-      text = `${sym.modifiers.filter((modifier) => modifier === 'abstract' || modifier === 'final' || modifier === 'readonly').map((modifier) => `${modifier} `).join('')}${sym.kind} ${shown(sym.fqn)}`;
+      text = `${sym.modifiers.filter((modifier) => modifier === 'abstract' || modifier === 'final' || modifier === 'readonly').map((modifier) => `${modifier} `).join('')}${sym.kind} ${shown(sym.fqn)}${sym.kind === 'enum' && sym.type ? `: ${sym.type}` : ''}`;
   }
   descriptions.set(sym, text);
   return text;
@@ -810,6 +810,9 @@ export class Service {
         return member?.type;
       }
       const { bound, own, owner } = binding;
+      if (owner.kind === 'enum' && member.container === 'UnitEnum' && member.name.toLowerCase() === 'cases') {
+        return `\\${owner.fqn}[]`;
+      }
       const returned = call ? this.returned(call.doc, call.node, member, call.depth, bound, own) : bind(member.type, bound, own);
       return returned?.replace(/\bstatic\b/g, () => `\\${owner.fqn}`);
     }));
@@ -2165,6 +2168,67 @@ export class Service {
         }
       }
     }
+    // In a doc comment: `@` tags, `@param <type> $var`, `@throws`, and class/type names with auto-import.
+    const docComment = doc.src.lastIndexOf('/**', offset);
+    if (docComment >= 0 && doc.src.lastIndexOf('*/', offset) < docComment) {
+      const tag = /(?:^|\s)@(\w*)$/.exec(before);
+      if (tag) {
+        return DOC_TAGS.filter((name) => name.toLowerCase().startsWith(tag[1].toLowerCase())).map((name) => ({ label: `@${name}`, insert: name, kind: 'keyword' as const }));
+      }
+      if (/@param\b[^\n]*\$\w*$/.test(before)) {
+        const close = doc.src.indexOf('*/', offset);
+        if (close >= 0) {
+          let nextFn: FunctionDecl | undefined;
+          walk(doc.program, (node) => {
+            if (node.kind === 'Function' && node.start > close && (!nextFn || node.start < nextFn.start)) {
+              nextFn = node;
+            }
+            return true;
+          });
+          if (nextFn) {
+            return nextFn.params.map((param) => ({ label: param.name.name, kind: 'variable' as const, detail: param.type?.text }));
+          }
+        }
+        return [];
+      }
+      const docWord = /[A-Za-z_\\][\w\\]*$/.exec(before)?.[0];
+      const docPrior = before.slice(0, before.length - (docWord?.length ?? 0));
+      if (docWord && /@throws\s+(?:[\w\\]+\s*\|\s*)*$/.test(docPrior)) {
+        return this.throwables(scope, docWord, item);
+      }
+      if (docWord && /@(?:param|return|var|property(?:-read|-write)?|method|extends|implements|use|mixin|see|(?:phpstan|psalm)-[\w-]+)\s+[^\n$]*?(?:^|[\s|&?<,{:(])$/.test(docPrior)) {
+        const qualified = docWord.includes('\\');
+        const needle = docWord.replace(/^\\/, '').toLowerCase();
+        const { context } = scope;
+        const out: Completion[] = [];
+        let count = 0;
+        const visit = (sym: Sym): boolean => {
+          if (qualified ? sym.fqn.toLowerCase().startsWith(needle) : fuzzy(sym.name, needle)) {
+            if (qualified) {
+              out.push(item(sym, { label: sym.fqn, insert: (docWord.startsWith('\\') ? '\\' : '') + sym.fqn }));
+            } else if (resolveName(context, sym.name, 'class').toLowerCase() === sym.fqn.toLowerCase()) {
+              out.push(item(sym, { detail: sym.fqn }));
+            } else {
+              out.push(this.importable(context, sym)
+                ? item(sym, { detail: sym.fqn, importEdit: importEdit(context, sym.fqn) })
+                : item(sym, { detail: sym.fqn, insert: `\\${sym.fqn}` }));
+            }
+            count++;
+          }
+          return count < MAX_ITEMS;
+        };
+        const rootCut = qualified ? needle.indexOf('\\') : -1;
+        if (!qualified && needle.length > 0) {
+          this.index.eachInitial('class', needle.charCodeAt(0), visit);
+        } else if (rootCut > 0) {
+          this.index.eachRoot('class', needle.slice(0, rootCut), visit);
+        } else {
+          this.index.each('class', visit);
+        }
+        return out;
+      }
+      return [];
+    }
     if (/\$\w*$/.test(before)) {
       const names = this.eventsOf(scope).filter((event) => event.at <= offset).map((event) => event.name);
       // A variable of the function says what it is as its hover does; a superglobal is not one.
@@ -2200,15 +2264,6 @@ export class Service {
     }
     const word = /[A-Za-z_\\][\w\\]*$/.exec(before)?.[0];
     const prior = before.slice(0, before.length - (word?.length ?? 0));
-    // In a doc comment: its tags after `@`, and after `@throws` the classes that can be thrown.
-    const comment = doc.src.lastIndexOf('/**', offset);
-    if (comment >= 0 && doc.src.lastIndexOf('*/', offset) < comment) {
-      const tag = /(?:^|\s)@(\w*)$/.exec(before);
-      if (tag) {
-        return DOC_TAGS.filter((name) => name.toLowerCase().startsWith(tag[1].toLowerCase())).map((name) => ({ label: `@${name}`, insert: name, kind: 'keyword' as const }));
-      }
-      return word && /@throws\s+(?:[\w\\]+\s*\|\s*)*$/.test(prior) ? this.throwables(scope, word, item) : [];
-    }
     // After `function` in a class body, the methods it inherits and may declare again, with their signatures.
     if (/\bfunction\s+&?$/i.test(prior)) {
       return this.overridable(doc, offset, word ?? '', item);

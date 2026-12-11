@@ -1815,14 +1815,14 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
     if (dead) {
       out.push({ title: 'Remove unreachable code', edits: [cut(doc.src, dead)], fixes: 'unreachable', preferred: true });
     }
-    // Remove an unused private method, single property, or single constant.
+    // Remove an unused private method, single property, or single constant (never a promoted parameter's constructor).
     const deadPrivate = unusedPrivates(doc).find(touches);
     if (deadPrivate) {
       const decl = path.findLast((candidate): candidate is FunctionDecl | Property | Extract<Node, { kind: 'Const' }> =>
-        (candidate.kind === 'Function' && candidate.modifiers.includes('private'))
-        || (candidate.kind === 'Property' && candidate.modifiers.includes('private') && candidate.items.length === 1)
-        || (candidate.kind === 'Const' && candidate.modifiers.includes('private') && candidate.items.length === 1));
-      if (decl && decl.start <= deadPrivate.start && deadPrivate.end <= decl.end) {
+        (candidate.kind === 'Function' && candidate.modifiers.includes('private') && candidate.name?.start === deadPrivate.start)
+        || (candidate.kind === 'Property' && candidate.modifiers.includes('private') && candidate.items.length === 1 && candidate.items[0].name.start === deadPrivate.start)
+        || (candidate.kind === 'Const' && candidate.modifiers.includes('private') && candidate.items.length === 1 && candidate.items[0].name.start === deadPrivate.start));
+      if (decl) {
         const label = decl.kind === 'Function' ? `method '${decl.name?.name ?? ''}'`
           : decl.kind === 'Property' ? `property '${decl.items[0].name.name}'` : `constant '${decl.items[0].name.name}'`;
         out.push({ title: `Remove unused private ${label}`, edits: [cut(doc.src, decl)], fixes: 'unused-private' });
@@ -1854,13 +1854,26 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
     if (node.kind === 'Ident' && (above?.kind === 'Member' || (above?.kind === 'Static' && !above.braced)) && !service.resolve(doc, path)) {
       const grand = path[path.length - 3];
       const called = grand?.kind === 'Call' && grand.callee === above && !above.paren;
-      const receiverType = above.kind === 'Member' ? service.typeOf(doc, above.object)
-        : above.class.kind === 'Name' ? `\\${resolveName(contextAt(doc.info, above.start), above.class.name, 'class')}` : service.typeOf(doc, above.class);
+      const staticRef = above.kind === 'Static' && above.class.kind === 'Name' ? above.class.name.toLowerCase() : undefined;
+      const isSelfRef = staticRef === 'self' || staticRef === 'static' || staticRef === 'parent';
+      let receiverType: string | undefined;
+      if (above.kind === 'Member') {
+        receiverType = service.typeOf(doc, above.object);
+      } else if (isSelfRef) {
+        const ownerDecl = path.findLast((candidate): candidate is ClassDecl => candidate.kind === 'Class');
+        const ownerSym = ownerDecl?.name ? doc.info.byStart.get(ownerDecl.name.start) : undefined;
+        const targetFqn = staticRef === 'parent' ? ownerSym?.extends?.[0] : ownerSym?.fqn;
+        receiverType = targetFqn ? `\\${targetFqn}` : undefined;
+      } else if (above.class.kind === 'Name') {
+        receiverType = `\\${resolveName(contextAt(doc.info, above.start), above.class.name, 'class')}`;
+      } else {
+        receiverType = service.typeOf(doc, above.class);
+      }
       const clsName = receiverType && /^\\[\w\\]+$/.test(receiverType) ? receiverType.slice(1) : undefined;
       if (clsName) {
         const members = service.index.members(clsName);
         if (called) {
-          const methods = members.filter((m) => m.kind === 'method' && (above.kind !== 'Static' || m.modifiers.includes('static')));
+          const methods = members.filter((m) => m.kind === 'method' && (above.kind !== 'Static' || isSelfRef || m.modifiers.includes('static')));
           for (const sym of closest(node.name, methods, (m) => m.name)) {
             out.push({ title: `Change to '${sym.name}()'`, edits: [{ start: node.start, end: node.end, text: sym.name }], fixes: 'undefined-method', guess: true });
           }

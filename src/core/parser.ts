@@ -923,6 +923,7 @@ class Parser {
     this.expect('(');
     while (!this.is(')') && !this.eof) {
       const start = this.t.start;
+      const doc = this.t.doc;
       const attrs = this.attrs();
       const modifiers = this.modifiers(MEMBER_MODIFIERS);
       const type = this.t.kind === 'var' || this.is('&') || this.is('...') ? undefined : this.type();
@@ -935,7 +936,7 @@ class Parser {
       const name = this.variable();
       const fallback = this.eat('=') ? this.expr() : undefined;
       const hooks = this.is('{') ? this.hooks() : undefined;
-      list.push(this.node('Param', start, { name, type, default: fallback, variadic, byRef, modifiers, hooks, attrs: attrs.length > 0 ? attrs : undefined }));
+      list.push(this.node('Param', start, { name, type, default: fallback, variadic, byRef, modifiers, hooks, doc, attrs: attrs.length > 0 ? attrs : undefined }));
       if (!this.eat(',')) {
         break;
       }

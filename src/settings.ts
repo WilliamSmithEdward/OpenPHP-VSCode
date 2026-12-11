@@ -1149,11 +1149,19 @@ function renderHtml(webview: vscode.Webview, version: string): string {
   }
 
   function highlightText(text) {
-    const safe = esc(text);
+    const raw = String(text ?? '');
     const terms = state.query.trim().split(/\\s+/).filter(Boolean);
-    if (terms.length === 0) return safe;
+    if (terms.length === 0) return esc(raw);
     const pattern = terms.map((t) => t.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')).join('|');
-    return safe.replace(new RegExp('(' + pattern + ')', 'gi'), '<mark class="hl">$1</mark>');
+    const re = new RegExp(pattern, 'gi');
+    let out = '';
+    let last = 0;
+    for (let m = re.exec(raw); m; m = re.exec(raw)) {
+      if (m[0].length === 0) break;
+      out += esc(raw.slice(last, m.index)) + '<mark class="hl">' + esc(m[0]) + '</mark>';
+      last = m.index + m[0].length;
+    }
+    return out + esc(raw.slice(last));
   }
 
   function formatIntHint(schema, value) {
@@ -1216,7 +1224,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     const q = state.query.trim().toLowerCase();
     if (!q) return true;
     const hay = (item.title + ' ' + item.key + ' ' + item.description + ' ' + section.title).toLowerCase();
-    return q.split(/\s+/).every((part) => hay.includes(part));
+    return q.split(/\\s+/).every((part) => hay.includes(part));
   }
 
   const debounceTimers = new Map();

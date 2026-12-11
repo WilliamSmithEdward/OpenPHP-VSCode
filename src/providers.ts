@@ -910,7 +910,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         chosen.get(item)?.();
         return item;
       },
-    }, '>', ':', '$', '\\', '\'', '"', '.'),
+    }, '>', ':', '$', '\\', '\'', '"', '.', '@'),
 
     // `/**` above a declaration offers its doc comment: a summary to type, and the parameters, return type and throws it has.
     vscode.languages.registerCompletionItemProvider(SELECTOR, {

@@ -100,7 +100,7 @@ export function registerPaste(workspace: Workspace): PasteImports {
             for (const short of Object.keys(used)) {
               const wanted = short.toLowerCase();
               const fqns = new Set<string>();
-              workspace.index.each('class', (sym) => {
+              workspace.index.eachInitial('class', wanted.charCodeAt(0), (sym) => {
                 if (sym.name.toLowerCase() === wanted) {
                   fqns.add(sym.fqn);
                 }

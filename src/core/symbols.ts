@@ -195,12 +195,31 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
   let context = newContext(0, '', openTag ? openTag.index + openTag[0].length : 0);
   const info: FileInfo = { uri, length: src.length, symbols: [], contexts: [context], byStart: new Map(), keys: [] };
 
-  const sym = (kind: SymKind, name: string, node: Node, nameNode: Node, doc: DocInfo, rest: Partial<Sym>, container?: Sym): Sym => {
+  const deprecatedAttr = (attrs: readonly { name: { name: string }; args: { name?: { name: string }; value?: Node }[] }[] | undefined): { deprecated: true; note?: string } | undefined => {
+    const attr = attrs?.find((candidate) => resolveName(context, candidate.name.name, 'class').toLowerCase() === 'deprecated');
+    if (!attr) {
+      return undefined;
+    }
+    const strArg = (pos: number, label: string): string | undefined => {
+      const arg = attr.args.find((a) => a.name?.name === label) ?? (!attr.args[pos]?.name ? attr.args[pos] : undefined);
+      const val = arg?.value;
+      const folded = val?.kind === 'Literal' && val.type === 'string' && !val.parts ? foldLiteral('string', src.slice(val.start, val.end))?.value : undefined;
+      return typeof folded === 'string' && folded.trim() !== '' ? folded.trim() : undefined;
+    };
+    const message = strArg(0, 'message');
+    const since = strArg(1, 'since');
+    const note = since && message ? `since ${since}: ${message}` : since ? `since ${since}` : message;
+    return { deprecated: true, note };
+  };
+
+  const sym = (kind: SymKind, name: string, node: Node, nameNode: Node, doc: DocInfo, rest: Partial<Sym>, container?: Sym, attrs?: readonly { name: { name: string }; args: { name?: { name: string }; value?: Node }[] }[]): Sym => {
+    const attrDep = deprecatedAttr(attrs ?? ('attrs' in node ? (node as { attrs?: { name: { name: string }; args: { name?: { name: string }; value?: Node }[] }[] }).attrs : undefined));
+    const notes = attrDep?.note && !doc.notes.deprecated ? { ...doc.notes, deprecated: attrDep.note } : doc.notes;
     const made: Sym = {
       kind, name, uri, start: node.start, end: node.end, nameStart: nameNode.start, nameEnd: nameNode.end,
       fqn: container ? `${container.fqn}::${name}` : join(context.namespace, name),
-      container: container?.fqn, modifiers: [], summary: doc.summary || undefined, deprecated: doc.deprecated || undefined,
-      ...(Object.keys(doc.notes).length > 0 ? { notes: doc.notes } : {}), ...rest,
+      container: container?.fqn, modifiers: [], summary: doc.summary || undefined, deprecated: (doc.deprecated || attrDep?.deprecated) || undefined,
+      ...(Object.keys(notes).length > 0 ? { notes } : {}), ...rest,
     };
     (container ? container.members! : info.symbols).push(made);
     if (!indexed && !info.byStart.has(made.nameStart)) {
@@ -238,7 +257,12 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
     for (const param of container ? node.params : []) {
       if (param.modifiers.length > 0) {
         const promoted = params.find((made) => made.name === param.name.name)!;
-        sym('property', param.name.name.slice(1), param, param.name, parseDoc(undefined), { type: promoted.type, modifiers: param.modifiers }, container);
+        const paramDoc = parseDoc(param.doc);
+        const propType = resolveType(expand(paramDoc.variable?.type, container), context, self, templates) ?? promoted.type;
+        const summary = paramDoc.summary || doc.notes.params?.[param.name.name] || undefined;
+        sym('property', param.name.name.slice(1), param, param.name, paramDoc, {
+          type: propType, modifiers: param.modifiers, value: promoted.default, ...(summary ? { summary } : {}),
+        }, container, param.attrs);
       }
     }
   };
@@ -246,7 +270,7 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
   const constSyms = (node: ConstDecl, container?: Sym): void => {
     for (const item of node.items) {
       const type = resolveType(node.type?.text, context, container?.fqn);
-      sym(container ? 'classConst' : 'const', item.name.name, item, item.name, parseDoc(node.doc), { type, value: excerpt(src, item.value), modifiers: node.modifiers }, container);
+      sym(container ? 'classConst' : 'const', item.name.name, item, item.name, parseDoc(node.doc), { type, value: excerpt(src, item.value), modifiers: node.modifiers }, container, node.attrs);
     }
   };
 
@@ -272,10 +296,12 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
   const classSym = (node: ClassDecl): void => {
     const doc = parseDoc(node.doc);
     const names = (list: { name: string }[]): string[] => list.map((name) => resolveName(context, name.name, 'class'));
+    const backing = node.classKind === 'enum' ? node.backing?.text.trim().toLowerCase() : undefined;
     const made = sym(node.classKind, node.name!.name, node, node.name!, doc, {
       modifiers: node.modifiers, members: [], traits: [], ...templated(doc),
+      ...(backing ? { type: backing } : {}),
       extends: names(node.extends),
-      implements: [...names(node.implements), ...(node.classKind === 'enum' ? ['BackedEnum'] : [])],
+      implements: [...names(node.implements), ...(node.classKind === 'enum' ? [backing ? 'BackedEnum' : 'UnitEnum'] : [])],
       // `@mixin Builder<TModel>` names Builder; what it is bound to is not followed.
       ...supplied(doc, context, node.name!.name),
       ...(doc.mixins.length > 0 ? { mixins: doc.mixins.map((type) => resolveName(context, type.replace(/<.*$/s, ''), 'class')) } : {}),
@@ -338,7 +364,7 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
         case 'Property':
           for (const item of member.items) {
             const type = resolveType(expand(memberDoc.variable?.type, made) ?? member.type?.text, context, made.fqn, made.templates);
-            sym('property', item.name.name.slice(1), item, item.name, memberDoc, { type, modifiers: member.modifiers, value: excerpt(src, item.default) }, made);
+            sym('property', item.name.name.slice(1), item, item.name, memberDoc, { type, modifiers: member.modifiers, value: excerpt(src, item.default) }, made, member.attrs);
             // An Eloquent model's table and casts, which give it its columns as properties.
             if (item.name.name === '$table' && item.default?.kind === 'Literal' && item.default.type === 'string' && !item.default.parts) {
               const table = foldLiteral('string', src.slice(item.default.start, item.default.end))?.value;
@@ -369,7 +395,9 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
     }
     if (node.classKind === 'enum') {
       sym('property', 'name', node, node.name!, none, { type: 'string', modifiers: ['public', 'readonly'] }, made);
-      sym('property', 'value', node, node.name!, none, { type: 'int|string', modifiers: ['public', 'readonly'] }, made);
+      if (backing) {
+        sym('property', 'value', node, node.name!, none, { type: backing, modifiers: ['public', 'readonly'] }, made);
+      }
     }
   };
 

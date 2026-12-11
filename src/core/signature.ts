@@ -4,6 +4,7 @@
  * the workspace, including named arguments and local parameter renames.
  */
 import { pathAt, walk, type Call, type FunctionDecl, type New, type Node } from './ast';
+import { lex } from './lexer';
 import { parse } from './parser';
 import type { Doc, Service } from './service';
 import type { Sym } from './symbols';
@@ -84,7 +85,16 @@ export function paramListSpan(src: string, fn: FunctionDecl): { open: number; cl
     return undefined;
   }
   const limit = fn.returnType?.start ?? fn.body?.[0]?.start ?? fn.expr?.start ?? fn.end;
-  const close = src.lastIndexOf(')', limit);
+  let depth = 0;
+  let close = -1;
+  for (const token of lex(src, open, limit, true)) {
+    if (token.kind === 'op' && token.text === '(') {
+      depth++;
+    } else if (token.kind === 'op' && token.text === ')' && --depth === 0) {
+      close = token.start;
+      break;
+    }
+  }
   if (close <= open) {
     return undefined;
   }
@@ -173,7 +183,7 @@ export function changeSignatureEdits(
         }
         return false;
       });
-      if (!callNode || callNode.argsStart === undefined || callNode.args.some((arg) => arg.spread)) {
+      if (!callNode || callNode.argsStart === undefined || callNode.args.some((arg) => arg.spread || !arg.value)) {
         continue;
       }
       const callKey = `${callDoc.uri}:${callNode.start}`;
