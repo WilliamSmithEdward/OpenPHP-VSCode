@@ -142,7 +142,7 @@
   "configuration.Formatting.files.moveWithNamespace.enumDescriptions.2": "Rename the namespace and leave the files where they are.",
   "configuration.Formatting.format.wrapAt.markdownDescription": "Put each argument, array item or parameter of a list on a line of its own when the line holding the list is wider than this many columns; the outermost list on a line is broken first. `0` leaves lines as they are. Short lines are never joined.",
   "configuration.CodeLensandInlayHints.title": "Code Lens and Inlay Hints",
-  "configuration.CodeLensandInlayHints.codeLens.references.description": "Show the number of references above each class, function and method. Each is counted when it scrolls into view, and files that cannot mention the name are skipped.",
+  "configuration.CodeLensandInlayHints.codeLens.references.description": "Show the number of references above each class, function and method. Each is counted when it scrolls into view, and files that cannot mention the name are skipped. To show code lenses in side-by-side diff views, also enable VS Code's diffEditor.codeLens setting.",
   "configuration.CodeLensandInlayHints.codeLens.implementations.description": "Show the number of implementations above each interface, abstract class and trait and their methods, and above any class or method that something below it extends or overrides.",
   "configuration.CodeLensandInlayHints.codeLens.overrides.description": "Show the method a method overrides or implements above it, and go to it on a click.",
   "configuration.CodeLensandInlayHints.inlayHints.parameterNames.enumDescriptions.0": "Show no parameter names.",

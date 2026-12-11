@@ -9,7 +9,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 import type { Edit } from './core/actions';
 import { openDoc } from './core/service';
@@ -357,7 +357,25 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
 
   const onSave = (document: vscode.TextDocument): void => {
     const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-    if (document.languageId !== 'php' || document.uri.scheme !== 'file' || !folder) {
+    if (document.uri.scheme !== 'file' || !folder) {
+      return;
+    }
+    if (document.languageId !== 'php') {
+      // Saving an analyzer's config file (e.g. changing PHPStan's level in phpstan.neon) re-checks open PHP files
+      // and existing problem files in that folder so the new rules take effect right away.
+      const file = basename(document.uri.fsPath);
+      const openPhp = vscode.workspace.textDocuments
+        .filter((open) => open.languageId === 'php' && open.uri.scheme === 'file' && vscode.workspace.getWorkspaceFolder(open.uri) === folder)
+        .map((open) => open.uri);
+      for (const tool of ANALYZERS) {
+        if (tool.configs.includes(file) && vscode.workspace.isTrusted && hasAnalyzer(folder, tool)
+          && vscode.workspace.getConfiguration(`openphp.${tool.section}`, folder).get<string>('run', 'onSave') === 'onSave') {
+          const targets = openPhp.length > 0 ? openPhp : existingProblemUris(collections.get(tool)!, folder);
+          if (targets.length > 0) {
+            runOnSave(tool, folder, targets);
+          }
+        }
+      }
       return;
     }
     const now = Date.now();

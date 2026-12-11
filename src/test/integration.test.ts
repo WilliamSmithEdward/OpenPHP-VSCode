@@ -2757,6 +2757,27 @@ suite('OpenPHP settings page', () => {
     }
   });
 
+  test('code lens reference counts on virtual diff snapshots do not double-count the working-tree declaration', async () => {
+    const scheme = 'openphp-test-diff-lens';
+    const working = await open('src/Service/Greeter.php');
+    const workingLenses = (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', working.uri, 100))
+      .map((lens) => `${working.getText(lens.range)}: ${lens.command?.title}`);
+    const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
+      provideTextDocumentContent: () => working.getText(),
+    });
+    const diffUri = vscode.Uri.from({ scheme, path: '/Greeter.php' });
+    try {
+      const diffDoc = await vscode.workspace.openTextDocument(diffUri);
+      await vscode.languages.setTextDocumentLanguage(diffDoc, 'php');
+      const diffLenses = (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', diffUri, 100))
+        .map((lens) => `${diffDoc.getText(lens.range)}: ${lens.command?.title}`);
+      assert.deepEqual(diffLenses, workingLenses);
+    } finally {
+      provider.dispose();
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    }
+  });
+
   test('keeps vendor symbols indexed when a package folder is replaced with older zip timestamps', async function () {
     this.timeout(30000);
     const vendor = fileUri('vendor');
