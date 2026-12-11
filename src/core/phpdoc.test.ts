@@ -55,4 +55,11 @@ describe('prose', () => {
     expect(parsed.deprecated).toBe(true);
     expect(parsed.notes.deprecated).toBe('use bar');
   });
+
+  it('reads tab-aligned @param and @return tags', () => {
+    const parsed = parseDoc('/**\n * @param string\t$name\tUser name\n * @return int\tCount\n */');
+    expect(parsed.params.get('$name')).toBe('string');
+    expect(parsed.notes.params?.['$name']).toBe('User name');
+    expect(parsed.returns).toBe('int');
+  });
 });

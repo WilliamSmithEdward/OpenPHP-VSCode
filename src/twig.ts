@@ -72,7 +72,7 @@ export function registerTwig(workspace: Workspace): vscode.Disposable[] {
           }
           const seen = new Set<string>();
           const items: vscode.CompletionItem[] = [];
-          const range = new vscode.Range(position.translate(0, -ctx.prefix.length), position);
+          const range = new vscode.Range(document.positionAt(Math.max(0, offset - ctx.prefix.length)), position);
           for (const root of TEMPLATE_ROOTS) {
             const rootUri = vscode.Uri.joinPath(folder.uri, root);
             const files = await vscode.workspace.findFiles(new vscode.RelativePattern(rootUri, '**/*.twig'), undefined, 200);

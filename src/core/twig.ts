@@ -150,16 +150,6 @@ export function twigCompletionContext(src: string, offset: number): { kind: Twig
   if (lastComment >= 0 && before.lastIndexOf('#}') < lastComment) {
     return { kind: 'none', prefix: '' };
   }
-  // Inside `path('...')` or `url('...')`
-  const route = /\b(?:path|url)\s*\(\s*['"]([\w.-]*)$/.exec(before);
-  if (route) {
-    return { kind: 'route', prefix: route[1] };
-  }
-  // Inside `{% extends '...' %}`, `{% include '...' %}`, `{% embed '...' %}`, `{% from '...' %}`, `{% import '...' %}`, or `include('...')`/`source('...')`
-  const template = /(?:\{%-?\s*(?:extends|include|embed|from|import)\s+|\b(?:include|source)\s*\(\s*)['"]([^'"{}]*)$/.exec(before);
-  if (template) {
-    return { kind: 'template', prefix: template[1] };
-  }
   // Must be inside an open `{{` or `{%` delimiter.
   const openTag = before.lastIndexOf('{%');
   const closeTag = before.lastIndexOf('%}');
@@ -169,6 +159,16 @@ export function twigCompletionContext(src: string, offset: number): { kind: Twig
   const inOut = openOut >= 0 && closeOut < openOut;
   if (!inTag && !inOut) {
     return { kind: 'none', prefix: '' };
+  }
+  // Inside `path('...')` or `url('...')`
+  const route = /\b(?:path|url)\s*\(\s*['"]([\w.-]*)$/.exec(before);
+  if (route) {
+    return { kind: 'route', prefix: route[1] };
+  }
+  // Inside `{% extends '...' %}`, `{% include '...' %}`, `{% embed '...' %}`, `{% from '...' %}`, `{% import '...' %}`, or `include('...')`/`source('...')`
+  const template = /(?:\{%-?\s*(?:extends|include|embed|from|import)\s+|\b(?:include|source)\s*\(\s*)['"]([^'"{}\r\n]*)$/.exec(before);
+  if (template) {
+    return { kind: 'template', prefix: template[1] };
   }
   if (inTag) {
     const tagWord = /\{%-?\s*([A-Za-z_]*)$/.exec(before.slice(openTag));

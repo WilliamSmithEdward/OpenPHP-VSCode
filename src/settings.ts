@@ -228,7 +228,7 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
             return;
           }
           const exe = (typeof msg.value === 'string' ? msg.value : '').trim() || String(schema.defaultValue ?? '');
-          execFile(exe, ['--version'], { timeout: 5000 }, (error, stdout, stderr) => {
+          execFile(exe, ['--version'], { timeout: 5000, windowsHide: true }, (error, stdout, stderr) => {
             const firstLine = (stdout || stderr || '').split(/\r?\n/).find((line) => line.trim().length > 0)?.trim();
             if (error) {
               const code = (error as NodeJS.ErrnoException).code;

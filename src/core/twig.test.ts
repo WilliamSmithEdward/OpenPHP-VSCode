@@ -37,5 +37,8 @@ describe('twig', () => {
     expect(at('{{ pa^')).toEqual({ kind: 'function', prefix: 'pa' });
     expect(at('{# bl^')).toEqual({ kind: 'none', prefix: '' });
     expect(at('<div>hello^</div>')).toEqual({ kind: 'none', prefix: '' });
+    expect(at("<script>include('foo^')</script>")).toEqual({ kind: 'none', prefix: '' });
+    expect(at("{% extends 'base\nbar^").kind).not.toBe('template');
+    expect(at("{% extends 'layout/ba^")).toEqual({ kind: 'template', prefix: 'layout/ba' });
   });
 });

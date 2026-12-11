@@ -2180,8 +2180,12 @@ export class Service {
         if (close >= 0) {
           let nextFn: FunctionDecl | undefined;
           walk(doc.program, (node) => {
-            if (node.kind === 'Function' && node.start > close && (!nextFn || node.start < nextFn.start)) {
+            if (node.end <= close || (nextFn && node.start >= nextFn.start)) {
+              return false;
+            }
+            if (node.kind === 'Function' && node.start > close) {
               nextFn = node;
+              return false;
             }
             return true;
           });
@@ -2196,7 +2200,7 @@ export class Service {
       if (docWord && /@throws\s+(?:[\w\\]+\s*\|\s*)*$/.test(docPrior)) {
         return this.throwables(scope, docWord, item);
       }
-      if (docWord && /@(?:param|return|var|property(?:-read|-write)?|method|extends|implements|use|mixin|see|(?:phpstan|psalm)-[\w-]+)\s+[^\n$]*?(?:^|[\s|&?<,{:(])$/.test(docPrior)) {
+      if (docWord && /@(?:param|return|var|property(?:-read|-write)?|method|extends|implements|use|mixin|see|(?:phpstan|psalm)-[\w-]+)[ \t]+(?:[^\r\n$]*?[ \t|&?<,{:(])?$/.test(docPrior)) {
         const qualified = docWord.includes('\\');
         const needle = docWord.replace(/^\\/, '').toLowerCase();
         const { context } = scope;
