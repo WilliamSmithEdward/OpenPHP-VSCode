@@ -268,9 +268,15 @@ export class Workspace implements vscode.Disposable {
       }),
       vscode.workspace.onDidCloseTextDocument((document) => {
         this.stale.delete(document);
-        // Unsaved edits are gone with the editor, so the index goes back to what is on disk.
-        if (this.open.delete(document.uri.toString())) {
-          fromDisk(document.uri);
+        const key = document.uri.toString();
+        // Unsaved edits are gone with the editor, so the index goes back to what is on disk (or drops untitled docs).
+        if (this.open.delete(key)) {
+          if (document.uri.scheme === 'untitled') {
+            this.forget(key);
+            this.changed.fire();
+          } else {
+            fromDisk(document.uri);
+          }
         }
       }),
       vscode.workspace.onDidDeleteFiles((event) => {
@@ -344,12 +350,24 @@ export class Workspace implements vscode.Disposable {
     return vscode.workspace.getConfiguration('openphp.index', scope).get<number>('maxFileSize', 10_000_000);
   }
 
+  /** Compiled exclude patterns for a scope, cached by pattern list. */
+  private excludePatterns(scope?: vscode.Uri): RegExp[] {
+    const globs = vscode.workspace.getConfiguration('openphp.index', scope).get<string[]>('exclude', []);
+    const key = globs.join('\n');
+    let compiled = this.excludes.get(key);
+    if (!compiled) {
+      this.excludes.set(key, compiled = globs.map(globToRegExp));
+    }
+    return compiled;
+  }
+
   /** Recursively collects local PHP and Magento XML files under `dir`, respecting `openphp.index.exclude`. */
-  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0): Promise<vscode.Uri[]> {
+  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0, exclude?: RegExp[]): Promise<vscode.Uri[]> {
     const found: vscode.Uri[] = [];
     if (depth > 32) {
       return found;
     }
+    const patterns = exclude ?? this.excludePatterns(vscode.Uri.file(dir));
     const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const item of items) {
       if (item.name === '.git' || item.name === 'node_modules') {
@@ -357,11 +375,17 @@ export class Workspace implements vscode.Disposable {
       }
       const full = path.join(dir, item.name);
       if (item.isDirectory()) {
-        found.push(...await this.walkLocalFiles(full, seen, depth + 1));
+        if (patterns.length > 0) {
+          const rel = vscode.workspace.asRelativePath(vscode.Uri.file(full), false);
+          if (matchesAny(rel, patterns) || matchesAny(`${rel}/a/b`, patterns)) {
+            continue;
+          }
+        }
+        found.push(...await this.walkLocalFiles(full, seen, depth + 1, patterns));
       } else if (item.isFile() && (item.name.toLowerCase().endsWith('.php') || isMagentoXml(full))) {
         const uri = vscode.Uri.file(full);
         const key = uri.toString();
-        if (!seen.has(key) && !this.excluded(uri)) {
+        if (!seen.has(key) && (patterns.length === 0 || !matchesAny(vscode.workspace.asRelativePath(uri, false), patterns))) {
           seen.add(key);
           found.push(uri);
         }
@@ -457,13 +481,7 @@ export class Workspace implements vscode.Disposable {
 
   /** Whether the `openphp.index.exclude` setting leaves a workspace file out. */
   private excluded(uri: vscode.Uri): boolean {
-    const globs = vscode.workspace.getConfiguration('openphp.index', uri).get<string[]>('exclude', []);
-    const key = globs.join('\n');
-    let compiled = this.excludes.get(key);
-    if (!compiled) {
-      this.excludes.set(key, compiled = globs.map(globToRegExp));
-    }
-    return matchesAny(vscode.workspace.asRelativePath(uri, false), compiled);
+    return matchesAny(vscode.workspace.asRelativePath(uri, false), this.excludePatterns(uri));
   }
 
   /** Reparses every open document edited since the last answer, so the index never lags behind an editor. */
@@ -491,9 +509,11 @@ export class Workspace implements vscode.Disposable {
     this.closedDocs.delete(key);
     const starts = lineStartsOf(doc.src);
     lineStarts.set(doc, starts);
-    this.lines.set(key, starts);
-    if (this.indexable(document.uri) && this.index.set(doc.info)) {
-      this.declarationsChanged.fire(key);
+    if (this.indexable(document.uri)) {
+      this.lines.set(key, starts);
+      if (this.index.set(doc.info)) {
+        this.declarationsChanged.fire(key);
+      }
     }
     return doc;
   }
@@ -742,8 +762,15 @@ export class Workspace implements vscode.Disposable {
       buckets[i % workerCount].push(files[i]);
     }
     await Promise.all(buckets.map(async (bucket) => {
+      const expectedReads = new Map<string, number>();
       const input: WorkerInput = {
-        files: bucket.map((uri) => ({ uri: uri.toString(), fsPath: uri.fsPath })),
+        files: bucket.map((uri) => {
+          const key = uri.toString();
+          const read = (this.reads.get(key) ?? 0) + 1;
+          this.reads.set(key, read);
+          expectedReads.set(key, read);
+          return { uri: key, fsPath: uri.fsPath };
+        }),
         maxSize,
       };
       try {
@@ -764,7 +791,7 @@ export class Workspace implements vscode.Disposable {
           worker.on('message', (msg: WorkerMessage) => {
             if (msg.type === 'batch') {
               for (const item of msg.items) {
-                if (this.open.has(item.uri)) {
+                if (this.open.has(item.uri) || this.reads.get(item.uri) !== expectedReads.get(item.uri)) {
                   continue;
                 }
                 this.index.set(item.info);

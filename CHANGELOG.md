@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fix CodeLens reference counts in diff views and reduce background work (`src/providers.ts`, `src/workspace.ts`, `src/tools.ts`):**
+  - Exclude indexed working-tree declarations when resolving reference CodeLenses on virtual diff/snapshot documents (`git:`, chat-editing snapshots) so counts are no longer inflated by +1, and note VS Code's `diffEditor.codeLens` setting in `openphp.codeLens.references`.
+  - Fast-path `private` class/enum member reference lookups to their declaring file(s) instead of scanning the entire workspace.
+  - Cache compiled `openphp.diagnostics.exclude` and `openphp.index.exclude` globs (including pruning excluded directory subtrees during `walkLocalFiles`), guard worker indexing batches against concurrent file deletes/edits via `reads` generations, and prevent `lines`, `htmlText`, and `todo` timer/map leaks on closed or non-PHP documents.
+  - Re-check open PHP files and existing problem files when an analyzer config (`phpstan.neon`, `psalm.xml`, `phpcs.xml`, etc.) is saved so level or rule changes take effect immediately.
+
 ## 1.1.3
 
 - **Fix dropped `vendor/` symbols after `composer update` (`src/workspace.ts`):**

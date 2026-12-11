@@ -305,6 +305,24 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     if (target.variable) {
       return inDoc(doc);
     }
+    // A private member of a class or enum (not a trait, which other files may use) can only be referenced in its declaring file.
+    if (target.syms.length > 0 && target.syms.every((sym) => {
+      if (!sym.container || !sym.modifiers.includes('private')) {
+        return false;
+      }
+      const owners = index.lookup('class', sym.container);
+      return owners.length > 0 && owners.every((owner) => owner.kind !== 'trait');
+    })) {
+      const files = [...new Set(target.syms.flatMap((sym) => index.lookup('class', sym.container!).map((owner) => owner.uri)))];
+      const found: vscode.Location[] = [];
+      for (const uri of files) {
+        const other = uri === doc.uri ? doc : await workspace.docAt(uri);
+        if (other) {
+          found.push(...inDoc(other));
+        }
+      }
+      return found;
+    }
     const found: vscode.Location[] = [];
     const includeStubs = target.syms.some((sym) => workspace.isStub(sym.uri));
     await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => void found.push(...inDoc(other)), includeStubs);
@@ -456,13 +474,23 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }
     return folders.get(folder) ?? Promise.resolve();
   };
+  const diagnosticExcludes = new Map<string, RegExp[]>();
   /** Whether a file's problems are shown at all: editable scheme, setting is on, and `openphp.diagnostics.exclude` does not leave it out. */
   const diagnosed = (uri: vscode.Uri): boolean => {
     if (!workspace.isEditable(uri)) {
       return false;
     }
     const config = vscode.workspace.getConfiguration('openphp.diagnostics', uri);
-    return config.get('enable', true) && !matchesAny(vscode.workspace.asRelativePath(uri, false), config.get<string[]>('exclude', []).map(globToRegExp));
+    if (!config.get('enable', true)) {
+      return false;
+    }
+    const globs = config.get<string[]>('exclude', []);
+    const key = globs.join('\n');
+    let compiled = diagnosticExcludes.get(key);
+    if (!compiled) {
+      diagnosticExcludes.set(key, compiled = globs.map(globToRegExp));
+    }
+    return !matchesAny(vscode.workspace.asRelativePath(uri, false), compiled);
   };
   const check = (document: vscode.TextDocument): void => {
     if (document.languageId !== 'php') {
@@ -846,7 +874,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     // The HTML around the PHP is the editor's to answer for: the same positions are asked of an HTML copy of the file.
     htmlChanged,
     vscode.workspace.registerTextDocumentContentProvider(HTML_SCHEME, { onDidChange: htmlChanged.event, provideTextDocumentContent: (uri) => htmlText.get(uri.toString()) ?? '' }),
-    vscode.workspace.onDidCloseTextDocument((document) => htmlText.delete(htmlUri(document).toString())),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      htmlText.delete(htmlUri(document).toString());
+      htmlText.delete(vscode.Uri.from({ scheme: HTML_SCHEME, path: `/${encodeURIComponent(document.uri.toString())}.format.html` }).toString());
+    }),
     vscode.languages.registerCompletionItemProvider(WITH_BLADE, {
       async provideCompletionItems(document, position, _token, context) {
         const uri = await htmlAt(document, position);
@@ -1035,10 +1066,23 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         }
         const doc = workspace.doc(document);
         const target = lens.counts === 'references' ? service.resolveAt(doc, document.offsetAt(lens.range.start)) : undefined;
-        // The declaration is a reference to itself, and it is not counted.
+        // The declaration is a reference to itself, and it is not counted. Also match indexed declarations of the same
+        // symbol so virtual diff documents (git:, snapshot) do not count the working-tree declaration.
+        const indexedDecls = lens.counts === 'references'
+          ? (lens.sym.container
+            ? index.lookup('class', lens.sym.container).flatMap((cls) => (cls.members ?? []).filter((m) => m.kind === lens.sym.kind && m.fqn.toLowerCase() === lens.sym.fqn.toLowerCase()))
+            : lens.sym.members ? index.lookup('class', lens.sym.fqn)
+              : lens.sym.kind === 'function' ? index.lookup('function', lens.sym.fqn) : [])
+          : [];
+        const decls = indexedDecls.map((sym) => ({ uri: sym.uri, range: workspace.rangeAt(sym.uri, { start: sym.nameStart, end: sym.nameEnd }) }));
+        const isDeclaration = (location: vscode.Location): boolean => {
+          const uri = location.uri.toString();
+          return (uri === doc.uri && location.range.isEqual(lens.range))
+            || decls.some((decl) => decl.uri === uri && decl.range?.isEqual(location.range));
+        };
         const found = lens.counts === 'implementations'
           ? (await Promise.all(service.implementationsOf(lens.sym).map(locationOf))).filter((location) => location !== undefined)
-          : target ? (await referencesTo(doc, target, token)).filter((location) => !(location.uri.toString() === doc.uri && location.range.isEqual(lens.range))) : undefined;
+          : target ? (await referencesTo(doc, target, token)).filter((location) => !isDeclaration(location)) : undefined;
         const n = found?.length ?? 0;
         lens.command = found ? {
           title: lens.counts === 'references'
@@ -1505,12 +1549,21 @@ export function registerTodos(): { disposables: vscode.Disposable[]; shown: Read
       vscode.workspace.onDidChangeConfiguration((event) => (event.affectsConfiguration('openphp.todo') ? markAll() : undefined)),
       // Typing moves the marks with the text until the pause after it, when they are worked out again.
       vscode.workspace.onDidChangeTextDocument(({ document }) => {
+        if (document.languageId !== 'php') {
+          return;
+        }
         const key = document.uri.toString();
         clearTimeout(timers.get(key));
         timers.set(key, setTimeout(() => {
           timers.delete(key);
           vscode.window.visibleTextEditors.filter((editor) => editor.document === document).forEach(mark);
         }, DIAGNOSTIC_DELAY_MS));
+      }),
+      vscode.workspace.onDidCloseTextDocument((document) => {
+        const key = document.uri.toString();
+        clearTimeout(timers.get(key));
+        timers.delete(key);
+        shown.delete(key);
       }),
       { dispose: () => timers.forEach(clearTimeout) },
     ],
