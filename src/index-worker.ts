@@ -51,7 +51,14 @@ async function run(): Promise<void> {
   let batch: WorkerIndexedItem[] = [];
   const flush = (): void => {
     if (batch.length > 0) {
-      port.postMessage({ type: 'batch', items: batch } satisfies WorkerMessage);
+      const transfer: ArrayBuffer[] = [];
+      for (const it of batch) {
+        if (it.words) {
+          transfer.push(it.words.buffer as ArrayBuffer);
+        }
+        transfer.push(it.lines.buffer as ArrayBuffer);
+      }
+      port.postMessage({ type: 'batch', items: batch } satisfies WorkerMessage, transfer);
       batch = [];
     }
   };

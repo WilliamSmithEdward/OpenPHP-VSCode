@@ -6,7 +6,7 @@
  */
 import * as vscode from 'vscode';
 import {
-  appLocale, arrayKeys, bladeSymbols, componentClass, componentNameAt, cssClasses, namedArrayKeys, signatureParameters, componentOfClass, componentOfView, componentProps, componentTagAt, configKeyOffset, DIRECTIVES, directivePrefix, envNames, namedPrefix, namedReferences, routeNameOffsets, routeNames,
+  appLocale, arrayKeys, bladeFolds, bladeSymbols, componentClass, componentNameAt, cssClasses, namedArrayKeys, signatureParameters, componentOfClass, componentOfView, componentProps, componentTagAt, configKeyOffset, DIRECTIVES, directivePrefix, envNames, namedPrefix, namedReferences, routeNameOffsets, routeNames,
   kebab, livewireClasses, livewireOfView, viewFiles, viewReferences, wireValueAt, type NamedReference, type RouteFile,
 } from './core/blade';
 import { CAST_TYPES, fieldNames, matches, MIDDLEWARE_ALIASES, readDataStrings, VALIDATION_RULES, type IdeCompletion, type IdeKind } from './core/idejson';
@@ -47,8 +47,8 @@ async function routeSources(document: vscode.TextDocument): Promise<{ file: vsco
   ];
 }
 
-/** Links from the views and config values a file names to the files that hold them. Each link is made only when its file exists. */
-async function laravelLinks(document: vscode.TextDocument): Promise<vscode.DocumentLink[]> {
+/** Links from the views, components, Livewire tags, env keys, routes and config values a file names to the files that hold them. Each link is made only when its target exists. */
+async function laravelLinks(workspace: Workspace, document: vscode.TextDocument): Promise<vscode.DocumentLink[]> {
   const text = document.getText();
   const links: vscode.DocumentLink[] = [];
   const link = (start: number, end: number, target: vscode.Uri, file: vscode.Uri): void => {
@@ -58,18 +58,48 @@ async function laravelLinks(document: vscode.TextDocument): Promise<vscode.Docum
   };
   const views = viewReferences(text);
   const folder = views.length ? await nearest(document, 'resources', 'views') : undefined;
-  for (const reference of folder ? views : []) {
-    for (const file of viewFiles(reference.view)) {
-      const target = vscode.Uri.joinPath(folder!, ...file.split('/'));
-      if (await exists(target)) {
-        link(reference.start, reference.end, target, target);
-        break;
+  for (const reference of views) {
+    let matched = false;
+    if (folder) {
+      for (const file of viewFiles(reference.view)) {
+        const target = vscode.Uri.joinPath(folder, ...file.split('/'));
+        if (await exists(target)) {
+          link(reference.start, reference.end, target, target);
+          matched = true;
+          break;
+        }
+      }
+    }
+    // Class-based `<x-alert>` components without a matching view file link to `App\View\Components\Alert`.
+    if (!matched && reference.view.startsWith('components.')) {
+      const cls = workspace.index.lookup('class', componentClass(reference.view.slice('components.'.length)))[0];
+      if (cls) {
+        const target = vscode.Uri.parse(cls.uri);
+        const pos = workspace.rangeAt(cls.uri, { start: cls.nameStart, end: cls.nameEnd })?.start;
+        link(reference.start, reference.end, pos ? target.with({ fragment: `L${pos.line + 1}` }) : target, target);
       }
     }
   }
-  const named = namedReferences(text);
-  if (!named.length) {
-    return links;
+  // `<livewire:counter>` component tags link to the Livewire component class, or fallback to its Blade view.
+  if (text.includes('<livewire:')) {
+    const viewsRoot = folder ?? await nearest(document, 'resources', 'views');
+    for (const match of text.matchAll(/<livewire:([\w\-.]+)/g)) {
+      const name = match[1];
+      const start = match.index + '<livewire:'.length;
+      const end = start + name.length;
+      const cls = livewireClasses(name).map((fqn) => workspace.index.lookup('class', fqn)[0]).find(Boolean);
+      if (cls) {
+        const target = vscode.Uri.parse(cls.uri);
+        const pos = workspace.rangeAt(cls.uri, { start: cls.nameStart, end: cls.nameEnd })?.start;
+        link(start, end, pos ? target.with({ fragment: `L${pos.line + 1}` }) : target, target);
+      } else if (viewsRoot) {
+        const parts = name.split('.');
+        const viewUri = vscode.Uri.joinPath(viewsRoot, 'livewire', ...parts.slice(0, -1), `${parts[parts.length - 1]}.blade.php`);
+        if (await exists(viewUri)) {
+          link(start, end, viewUri, viewUri);
+        }
+      }
+    }
   }
   const read = new Map<string, Promise<string | undefined>>();
   const source = (file: vscode.Uri): Promise<string | undefined> => {
@@ -79,6 +109,26 @@ async function laravelLinks(document: vscode.TextDocument): Promise<vscode.Docum
     }
     return read.get(key)!;
   };
+  // `env('APP_NAME')` links to the key line in `.env` (falling back to `.env.example`), without ever exposing values.
+  if (/\benv\s*\(/.test(text)) {
+    const envFile = (await nearest(document, '.env')) ?? (await nearest(document, '.env.example'));
+    const envText = envFile && await source(envFile);
+    if (envFile && envText !== undefined) {
+      for (const match of text.matchAll(/(?<![\w$>:])env\s*\(\s*(['"])([A-Z][A-Z0-9_]*)\1/g)) {
+        const key = match[2];
+        const keyStart = match.index + match[0].lastIndexOf(key);
+        const keyLine = new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=`, 'm').exec(envText);
+        if (keyLine) {
+          const lineNo = envText.slice(0, keyLine.index).split('\n').length;
+          link(keyStart, keyStart + key.length, envFile.with({ fragment: `L${lineNo}` }), envFile);
+        }
+      }
+    }
+  }
+  const named = namedReferences(text);
+  if (!named.length) {
+    return links;
+  }
   /** Links to the line of `at` in `file`. */
   const linkAt = (reference: NamedReference, file: vscode.Uri, text: string, at: number): void =>
     link(reference.start, reference.end, file.with({ fragment: `L${text.slice(0, at).split('\n').length}` }), file);
@@ -515,6 +565,52 @@ export function registerBlade(workspace: Workspace): vscode.Disposable[] {
         ));
       },
     }),
-    vscode.languages.registerDocumentLinkProvider([{ language: 'blade' }, { language: 'php' }], { provideDocumentLinks: laravelLinks }),
+    vscode.languages.registerFoldingRangeProvider(SELECTOR, {
+      provideFoldingRanges(document) {
+        return bladeFolds(document.getText()).map((fold) => new vscode.FoldingRange(
+          document.positionAt(fold.start).line,
+          document.positionAt(fold.end).line,
+          fold.kind === 'comment' ? vscode.FoldingRangeKind.Comment : undefined,
+        ));
+      },
+    }),
+    vscode.languages.registerHoverProvider([{ language: 'blade' }, { language: 'php' }], {
+      async provideHover(document, position) {
+        const offset = document.offsetAt(position);
+        const ref = namedReferences(document.getText()).find((r) => (r.kind === 'config' || r.kind === 'lang') && r.start <= offset && offset <= r.end);
+        if (!ref) {
+          return undefined;
+        }
+        const config = await nearest(document, 'config');
+        const locale = ref.kind === 'lang' && config ? appLocale(await readText(vscode.Uri.joinPath(config, 'app.php'))) : undefined;
+        const root = ref.kind === 'config' ? config
+          : locale ? (await nearest(document, 'lang', locale)) ?? (await nearest(document, 'resources', 'lang', locale)) : undefined;
+        if (!root) {
+          return undefined;
+        }
+        const [filePart, ...rest] = ref.name.split('.');
+        if (rest.length === 0) {
+          return undefined;
+        }
+        const file = vscode.Uri.joinPath(root, `${filePart}.php`);
+        const src = await readText(file);
+        if (!src) {
+          return undefined;
+        }
+        const dotted = rest.join('.');
+        const entry = arrayKeys(src).find((item) => item.key === dotted);
+        if (!entry) {
+          return undefined;
+        }
+        const md = new vscode.MarkdownString();
+        md.appendMarkdown(`\`${ref.name}\``);
+        if (entry.value !== undefined) {
+          md.appendMarkdown(` = \`${entry.value}\``);
+        }
+        md.appendMarkdown(`\n\n*${vscode.workspace.asRelativePath(file)}*`);
+        return new vscode.Hover(md, new vscode.Range(document.positionAt(ref.start), document.positionAt(ref.end)));
+      },
+    }),
+    vscode.languages.registerDocumentLinkProvider([{ language: 'blade' }, { language: 'php' }], { provideDocumentLinks: (document) => laravelLinks(workspace, document) }),
   ];
 }

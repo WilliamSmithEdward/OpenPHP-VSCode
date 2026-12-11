@@ -30,8 +30,15 @@ const parent = (uri: vscode.Uri): string => vscode.Uri.joinPath(uri, '..').fsPat
 /** A file's name without `.php`: the class PSR-4 looks for in it. */
 const stem = (uri: vscode.Uri): string => uri.path.slice(uri.path.lastIndexOf('/') + 1).replace(/\.php$/i, '');
 
-/** The files and folders a rename of a class or a namespace is taking with it, by their new names: the names in them follow already, and nothing is asked. */
-export const followed = new Set<string>();
+/** The files and folders a rename of a class or a namespace is taking with it, by their new names: the names in them follow already, and nothing is asked. Entries expire if a previewed rename is cancelled. */
+class ExpiringSet extends Set<string> {
+  override add(value: string): this {
+    super.add(value);
+    setTimeout(() => super.delete(value), 30_000).unref();
+    return this;
+  }
+}
+export const followed: Set<string> = new ExpiringSet();
 
 export function registerMove(workspace: Workspace): vscode.Disposable[] {
   return [vscode.workspace.onDidRenameFiles(async (event) => {

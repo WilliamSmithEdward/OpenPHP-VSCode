@@ -111,7 +111,7 @@ function columnsOf(body: FunctionDecl, blueprint: string, table: string, src: st
     };
     if (COLUMNS.has(column.name) && first) {
       add(first.value, first.start, first.end, COLUMNS.get(column.name));
-    } else if (column.name in FIXED) {
+    } else if (Object.hasOwn(FIXED, column.name)) {
       FIXED[column.name].forEach((fixed) => add(fixed.name, node.start, node.start, fixed.type, fixed.nullable ?? nullable));
     } else if (column.name === 'foreignIdFor') {
       const of = column.args[0]?.value;
@@ -135,7 +135,7 @@ function columnsOf(body: FunctionDecl, blueprint: string, table: string, src: st
       // `dropColumn('a', 'b')` and `dropColumn(['a', 'b'])` both drop two.
       const values = column.args.flatMap((arg) => (arg.value?.kind === 'Array' ? arg.value.items.map((item) => item.value) : [arg.value]));
       values.map((value) => text(value, src)).forEach((dropped) => dropped && out.push({ table, name: dropped.value, start: dropped.start, end: dropped.end, drop: true }));
-    } else if (column.name in DROPS) {
+    } else if (Object.hasOwn(DROPS, column.name)) {
       DROPS[column.name].forEach((name) => out.push({ table, name, start: node.start, end: node.start, drop: true }));
     }
     return true;
@@ -152,11 +152,13 @@ export function modelTable(className: string): string {
  * The type an attribute has under a cast as `$casts` writes it: `'boolean'`, `'datetime:Y-m-d'`. A class (written
  * `\Fully\Qualified`) is the attribute's type only when it is an enum, which the caller knows and this does not.
  */
+const CAST_TYPES: Record<string, string> = {
+  bool: 'bool', boolean: 'bool', int: 'int', integer: 'int', timestamp: 'int', float: 'float', double: 'float', real: 'float',
+  string: 'string', decimal: 'string', array: 'array', json: 'array', object: '\\stdClass', collection: '\\Illuminate\\Support\\Collection',
+  date: CARBON, datetime: CARBON, custom_datetime: CARBON, immutable_date: '\\Carbon\\CarbonImmutable', immutable_datetime: '\\Carbon\\CarbonImmutable',
+};
+
 export function castType(cast: string): string | undefined {
   const kind = cast.split(':')[0].toLowerCase();
-  return ({
-    bool: 'bool', boolean: 'bool', int: 'int', integer: 'int', timestamp: 'int', float: 'float', double: 'float', real: 'float',
-    string: 'string', decimal: 'string', array: 'array', json: 'array', object: '\\stdClass', collection: '\\Illuminate\\Support\\Collection',
-    date: CARBON, datetime: CARBON, custom_datetime: CARBON, immutable_date: '\\Carbon\\CarbonImmutable', immutable_datetime: '\\Carbon\\CarbonImmutable',
-  } as Record<string, string>)[kind];
+  return Object.hasOwn(CAST_TYPES, kind) ? CAST_TYPES[kind] : undefined;
 }

@@ -17,6 +17,8 @@ export interface SignatureParam {
   name: string;
   /** Whether the new declaration has a default value (`= ...`). */
   hasDefault: boolean;
+  /** Default expression text from the new declaration (used if a non-omitted argument follows it). */
+  defaultExpr?: string;
   /** Expression inserted at existing call sites when `originalIndex === -1` and `!hasDefault`. */
   callDefault?: string;
 }
@@ -49,7 +51,8 @@ export function parseSignatureInput(original: FunctionDecl, originalSrc: string,
       originalIndex = byName;
       usedOrig.add(byName);
     }
-    out.push({ originalIndex, declaration: decl, name, hasDefault: param.default !== undefined });
+    const defaultExpr = param.default ? probe.slice(param.default.start, param.default.end).trim() : undefined;
+    out.push({ originalIndex, declaration: decl, name, hasDefault: param.default !== undefined, defaultExpr });
   }
   // If exactly one original parameter was unmatched and one new parameter sits at the same position with the same type, treat it as a rename.
   if (out.length === original.params.length) {
@@ -208,7 +211,7 @@ export function changeSignatureEdits(
             built.push({ text: origDefault ? declDoc.src.slice(origDefault.start, origDefault.end) : 'null', omitted: true });
           }
         } else if (p.hasDefault && p.callDefault === undefined) {
-          built.push({ text: '', omitted: true });
+          built.push({ text: p.defaultExpr ?? 'null', omitted: true });
         } else {
           built.push({ text: p.callDefault ?? 'null', omitted: false });
         }

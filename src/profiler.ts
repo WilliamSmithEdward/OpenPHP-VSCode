@@ -34,7 +34,7 @@ async function localFile(path: string): Promise<vscode.Uri | undefined> {
   if (await vscode.workspace.fs.stat(direct).then(() => true, () => false)) {
     return direct;
   }
-  const parts = path.split('/').filter((part) => part !== '');
+  const parts = path.replace(/\\/g, '/').split('/').filter((part) => part !== '');
   const name = parts[parts.length - 1];
   if (!name) {
     return undefined;

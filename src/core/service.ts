@@ -256,6 +256,8 @@ export interface InlayHint {
   kind: 'parameter' | 'type';
   /** The text that replaces the hint when it is accepted. */
   insert?: string;
+  /** The single class, interface, trait or enum a type hint refers to, so clicking it jumps to its declaration. */
+  target?: Sym;
 }
 
 /** The editor's standard semantic token types, by the kind of declaration a name resolves to. A global constant is a read-only variable. */
@@ -962,7 +964,7 @@ export class Service {
             }
           } else if (arg.kind === 'Literal' && arg.type === 'string' && !arg.parts) {
             const folded = foldLiteral('string', doc.src.slice(arg.start, arg.end))?.value;
-            if (typeof folded === 'string') {
+            if (typeof folded === 'string' && Object.hasOwn(rule.map, folded)) {
               const mapped = rule.map[folded];
               if (mapped && !mapped.includes('@')) {
                 return mapped.startsWith('\\') ? mapped : `\\${mapped}`;
@@ -1325,7 +1327,15 @@ export class Service {
       return this.literalHover(doc, offset) ?? this.compiledHover(doc, offset) ?? this.constructHover(doc, offset);
     }
     if (found.variable) {
-      return { span: found, code: this.variableText(found.variable, found.variable.name, found.type) };
+      let docs: Docs | undefined;
+      if (found.variable.fn.kind === 'Function' && found.variable.fn.params.some((param) => param.name.name === found.variable!.name)) {
+        const fnSym = found.variable.fn.name ? doc.info.byStart.get(found.variable.fn.name.start) : undefined;
+        const paramNote = (fnSym ? this.docsOf(fnSym).notes?.params : parseDoc(found.variable.fn.doc).notes.params)?.[found.variable.name];
+        if (paramNote) {
+          docs = { summary: paramNote };
+        }
+      }
+      return { span: found, code: this.variableText(found.variable, found.variable.name, found.type), docs };
     }
     const [sym] = found.syms;
     return { span: found, code: describe(sym), docs: this.docsOf(sym), sym };
@@ -1633,6 +1643,9 @@ export class Service {
    * comment would, `self` included. A URL, or a name nothing or more than one thing answers to, is left alone.
    */
   seeReferences(doc: Doc): (Span & { sym: Sym })[] {
+    if (!doc.src.includes('@see')) {
+      return [];
+    }
     const out: (Span & { sym: Sym })[] = [];
     const scan = (from: number, to: number): void => {
       for (const comment of doc.src.slice(from, to).matchAll(/\/\*\*[\s\S]*?\*\//g)) {
@@ -1838,11 +1851,30 @@ export class Service {
           }
         }
       }
+      const hintTarget = (type: string): Sym | undefined => {
+        const classes = classParts(type);
+        if (classes.length !== 1) {
+          return undefined;
+        }
+        const found = this.index.lookup('class', classes[0]);
+        return found.length === 1 ? found[0] : undefined;
+      };
       if (show.variables && node.kind === 'Assign' && node.op === '=' && !node.byRef && node.target.kind === 'Variable' && node.target.name !== '$this'
         && !/^(New|Literal|Array|Cast|Function)$/.test(node.value.kind)) {
         const type = this.typeOf(doc, node.value);
         if (type) {
-          out.push({ offset: node.target.end, label: `: ${shown(type)}`, kind: 'type' });
+          out.push({ offset: node.target.end, label: `: ${shown(type)}`, kind: 'type', target: hintTarget(type) });
+        }
+      }
+      if (show.variables && node.kind === 'Foreach') {
+        const scope = this.scopeOf(doc, [...ancestors, node]);
+        for (const variable of [node.key, node.value]) {
+          if (variable?.kind === 'Variable' && variable.name !== '$this') {
+            const type = this.varType(scope, variable.name, variable.end, 0);
+            if (type) {
+              out.push({ offset: variable.end, label: `: ${shown(type)}`, kind: 'type', target: hintTarget(type) });
+            }
+          }
         }
       }
       // A closure's untyped parameter, given its type by the call the closure is passed to.
@@ -1853,7 +1885,7 @@ export class Service {
           if (type) {
             const at = param.byRef ? doc.src.lastIndexOf('&', param.name.start) : param.name.start;
             const declared = this.declarable(doc, type, at)?.slice(2);
-            out.push({ offset: at, label: `${shown(type)} `, kind: 'type', insert: declared && !/\b(void|never|static)\b/.test(declared) ? `${declared} ` : undefined });
+            out.push({ offset: at, label: `${shown(type)} `, kind: 'type', insert: declared && !/\b(void|never|static)\b/.test(declared) ? `${declared} ` : undefined, target: hintTarget(type) });
           }
         }
       }
@@ -1863,7 +1895,7 @@ export class Service {
         const type = this.returnType(doc, node);
         const at = type ? paramsEnd(doc.src, node) : undefined;
         if (type && at !== undefined) {
-          out.push({ offset: at, label: `: ${shown(type)}`, kind: 'type', insert: this.declarable(doc, type, at) });
+          out.push({ offset: at, label: `: ${shown(type)}`, kind: 'type', insert: this.declarable(doc, type, at), target: hintTarget(type) });
         }
       }
       if (show.closingBraces && node.end <= span.end && node.end >= span.start && doc.src[node.end - 1] === '}'
@@ -2002,11 +2034,18 @@ export class Service {
       const params = sym.params.map(paramLabel);
       const passed = node.args.filter((arg) => arg.end <= offset && doc.src.slice(arg.end, offset).includes(',')).length;
       const variadic = sym.params[sym.params.length - 1]?.variadic;
+      // In PHP 8+ named arguments, highlight the named parameter rather than counting commas.
+      const currentArg = node.args.find((arg) => arg.start <= offset && offset <= arg.end)
+        ?? [...node.args].reverse().find((arg) => arg.end <= offset && !doc.src.slice(arg.end, offset).includes(','));
+      const typedName = currentArg?.name?.name
+        ?? /[(,]\s*([A-Za-z_]\w*)\s*:\s*$/.exec(doc.src.slice(node.argsStart, offset))?.[1];
+      const namedIndex = typedName ? sym.params.findIndex((param) => param.name.slice(1) === typedName) : -1;
+      const active = namedIndex >= 0 ? namedIndex : variadic ? Math.min(passed, params.length - 1) : passed;
       return {
         label: `${callable(sym)}(${params.join(', ')})`,
         params,
         names: sym.params.map((param) => param.name),
-        active: variadic ? Math.min(passed, params.length - 1) : passed,
+        active,
         docs: this.docsOf(sym),
       };
     }

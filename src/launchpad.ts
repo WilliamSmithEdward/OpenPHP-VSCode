@@ -348,29 +348,46 @@ async function newFile(request?: vscode.Uri | NewFileRequest): Promise<vscode.Ur
   }
   // Each kind has whole sentences of its own, since a translation may need the kind's word in another form.
   const where = vscode.workspace.asRelativePath(folder);
+  const baseNs = await namespaceOf(folder);
+  const location = baseNs ? `${where} (${baseNs})` : where;
   const words = {
-    class: [vscode.l10n.t('New PHP Class'), vscode.l10n.t('Name of the new class in {0}', where)],
-    interface: [vscode.l10n.t('New PHP Interface'), vscode.l10n.t('Name of the new interface in {0}', where)],
-    trait: [vscode.l10n.t('New PHP Trait'), vscode.l10n.t('Name of the new trait in {0}', where)],
-    enum: [vscode.l10n.t('New PHP Enum'), vscode.l10n.t('Name of the new enum in {0}', where)],
+    class: [vscode.l10n.t('New PHP Class'), vscode.l10n.t('Name of the new class in {0} (supports Subfolder/Name)', location)],
+    interface: [vscode.l10n.t('New PHP Interface'), vscode.l10n.t('Name of the new interface in {0} (supports Subfolder/Name)', location)],
+    trait: [vscode.l10n.t('New PHP Trait'), vscode.l10n.t('Name of the new trait in {0} (supports Subfolder/Name)', location)],
+    enum: [vscode.l10n.t('New PHP Enum'), vscode.l10n.t('Name of the new enum in {0} (supports Subfolder/Name)', location)],
   }[kind];
+  const splitInput = (value: string): string[] => value.replace(/\\/g, '/').split('/').filter((part) => part.length > 0);
   // A name is checked as it is typed: what PHP accepts, and no file of that name already there.
-  const name = asked.name ?? await vscode.window.showInputBox({
+  const rawName = asked.name ?? await vscode.window.showInputBox({
     title: words[0],
     prompt: words[1],
     placeHolder: { class: 'UserRepository', interface: 'Repository', trait: 'HasTimestamps', enum: 'Status' }[kind],
-    validateInput: async (value) => (!/^[A-Za-z_]\w*$/.test(value) ? vscode.l10n.t('Use letters, digits and underscores, not starting with a digit.')
-      : await exists(vscode.Uri.joinPath(folder, `${value}.php`)) ? vscode.l10n.t('{0}.php is already in this folder.', value) : undefined),
+    validateInput: async (value) => {
+      const parts = splitInput(value);
+      if (parts.length === 0 || value.startsWith('/') || value.endsWith('/') || !parts.every((part) => /^[A-Za-z_]\w*$/.test(part))) {
+        return vscode.l10n.t('Use letters, digits and underscores, not starting with a digit.');
+      }
+      const target = vscode.Uri.joinPath(folder, ...parts.slice(0, -1), `${parts[parts.length - 1]}.php`);
+      return await exists(target) ? vscode.l10n.t('{0}.php is already in this folder.', parts.join('/')) : undefined;
+    },
   });
-  if (!name) {
+  if (!rawName) {
     return undefined;
   }
-  const uri = vscode.Uri.joinPath(folder, `${name}.php`);
+  const parts = splitInput(rawName);
+  const dirs = parts.slice(0, -1);
+  const name = parts[parts.length - 1];
+  const targetFolder = dirs.length > 0 ? vscode.Uri.joinPath(folder, ...dirs) : folder;
+  const uri = vscode.Uri.joinPath(targetFolder, `${name}.php`);
   if (await exists(uri)) {
     void vscode.window.showErrorMessage(vscode.l10n.t('{0} already exists.', vscode.workspace.asRelativePath(uri)));
     return undefined;
   }
-  const source = classSource(kind, name, await namespaceOf(folder));
+  if (dirs.length > 0) {
+    await vscode.workspace.fs.createDirectory(targetFolder);
+  }
+  const ns = (await namespaceOf(targetFolder)) ?? (baseNs && dirs.length > 0 ? `${baseNs}\\${dirs.join('\\')}` : baseNs);
+  const source = classSource(kind, name, ns);
   await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(source));
   const editor = await vscode.window.showTextDocument(uri);
   // The caret goes on the opening brace's line, ready for the first member.

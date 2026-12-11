@@ -138,6 +138,84 @@ export function bladeSymbols(text: string): BladeSymbol[] {
   return out;
 }
 
+export interface BladeFold {
+  start: number;
+  end: number;
+  kind?: 'comment';
+}
+
+/** Folding ranges for Blade templates: multi-line `{{-- ... --}}` comments and block directives (`@if`..`@endif`, `@section`..`@endsection`, `@php`..`@endphp`, etc.). */
+export function bladeFolds(text: string): BladeFold[] {
+  const out: BladeFold[] = [];
+  const lineBefore = (offset: number): number => {
+    const nl = text.lastIndexOf('\n', offset - 1);
+    return nl > 0 && text[nl - 1] === '\r' ? nl - 1 : nl;
+  };
+  const comments: { start: number; end: number }[] = [];
+  for (const match of text.matchAll(/\{\{--[\s\S]*?--\}\}/g)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    comments.push({ start, end });
+    if (lineBefore(end) > start) {
+      out.push({ start, end: lineBefore(end), kind: 'comment' });
+    }
+  }
+  const inComment = (offset: number): boolean => comments.some((c) => offset >= c.start && offset < c.end);
+  const stack: { name: string; start: number }[] = [];
+  const dirPattern = /(?<![\w@])@([A-Za-z]\w*)\b/g;
+  for (const match of text.matchAll(dirPattern)) {
+    const start = match.index;
+    if (inComment(start)) {
+      continue;
+    }
+    const name = match[1];
+    if (name === 'stop' || name === 'show' || name === 'overwrite' || name === 'append') {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === 'section') {
+          const opened = stack.splice(i, 1)[0];
+          const end = lineBefore(start);
+          if (end > opened.start) {
+            out.push({ start: opened.start, end });
+          }
+          break;
+        }
+      }
+      continue;
+    }
+    if (name.startsWith('end')) {
+      const target = name.slice(3);
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === target) {
+          const opened = stack.splice(i, 1)[0];
+          const end = lineBefore(start);
+          if (end > opened.start) {
+            out.push({ start: opened.start, end });
+          }
+          break;
+        }
+      }
+      continue;
+    }
+    if (!OPENS.has(name)) {
+      continue;
+    }
+    // Single-line `@section('title', 'Text')` or `@php($a = 1)` has no closing tag.
+    if (name === 'section') {
+      const after = text.slice(start + match[0].length, start + match[0].length + 200);
+      if (/^\s*\(\s*(['"])[^'"\\]+\1\s*,/.test(after)) {
+        continue;
+      }
+    } else if (name === 'php') {
+      const after = text.slice(start + match[0].length, start + match[0].length + 4);
+      if (/^\s*\(/.test(after)) {
+        continue;
+      }
+    }
+    stack.push({ name, start });
+  }
+  return out;
+}
+
 export interface ViewReference {
   /** The view's name as Laravel takes it: `layouts.app`, `components.alert`. */
   view: string;

@@ -563,17 +563,21 @@ export class Index {
     const facade = accessor?.facade?.startsWith("'") ? this.bound(accessor.facade.slice(1)) : accessor?.facade;
     const mixins = [...facade ? [facade] : [], ...hierarchy.flatMap((owner) => owner.mixins ?? [])];
     if (mixins.length > 0) {
-      this.mixing.add(fqn.toLowerCase());
-      for (const mixin of mixins.filter((name) => !this.mixing.has(name.toLowerCase()))) {
-        for (const member of this.members(mixin)) {
-          if (!seen.has(memberKey(member)) && !member.modifiers.some((modifier) => modifier === 'private' || modifier === 'protected')
-            && (mixin !== facade || member.kind === 'method')) {
-            seen.add(memberKey(member));
-            out.push(mixin !== facade || member.modifiers.includes('static') ? member : { ...member, modifiers: [...member.modifiers, 'static'] });
+      const key = fqn.toLowerCase();
+      this.mixing.add(key);
+      try {
+        for (const mixin of mixins.filter((name) => !this.mixing.has(name.toLowerCase()))) {
+          for (const member of this.members(mixin)) {
+            if (!seen.has(memberKey(member)) && !member.modifiers.some((modifier) => modifier === 'private' || modifier === 'protected')
+              && (mixin !== facade || member.kind === 'method')) {
+              seen.add(memberKey(member));
+              out.push(mixin !== facade || member.modifiers.includes('static') ? member : { ...member, modifiers: [...member.modifiers, 'static'] });
+            }
           }
         }
+      } finally {
+        this.mixing.delete(key);
       }
-      this.mixing.delete(fqn.toLowerCase());
     }
     // A list worked out inside another class's mixins left that class out, so it is kept only at the top.
     if (this.mixing.size === 0) {
@@ -603,7 +607,7 @@ export class Index {
         columns.set(at.event.name, at);
       }
     }
-    const casts: Record<string, string> = Object.assign({}, ...hierarchy.map((owner) => owner.casts ?? {}).reverse());
+    const casts: Record<string, string> = Object.assign(Object.create(null), ...hierarchy.map((owner) => owner.casts ?? {}).reverse());
     return [...columns.values()].map(({ uri, event }) => {
       const cast = casts[event.name];
       // A class cast is the attribute's type only when it is an enum; another class casts through its own rules.
@@ -676,8 +680,8 @@ export class Index {
       }
       this.memberNames.set(members, named);
     }
-    const wanted = kinds.includes('method') ? name.toLowerCase() : name;
-    return named.get(name.toLowerCase())?.find((sym) => kinds.includes(sym.kind) && (sym.kind === 'method' ? sym.name.toLowerCase() : sym.name) === wanted);
+    const lower = name.toLowerCase();
+    return named.get(lower)?.find((sym) => kinds.includes(sym.kind) && (sym.kind === 'method' ? sym.name.toLowerCase() === lower : sym.name === name));
   }
 
   /** Whether every class, interface and trait the class inherits from is in the index, so its members are all known. */

@@ -302,8 +302,18 @@ function addCommas(src: string, version?: string): string {
     if (!last || src.slice(last.start, last.end).includes('<<<')) {
       return;
     }
-    const gap = /^\s*/.exec(src.slice(last.end))![0];
-    if (gap.includes('\n') && src[last.end + gap.length] === closer) {
+    let i = last.end;
+    let newline = false;
+    while (i < src.length) {
+      const code = src.charCodeAt(i);
+      if (code === 10) {
+        newline = true;
+      } else if (code !== 32 && code !== 9 && code !== 13) {
+        break;
+      }
+      i++;
+    }
+    if (newline && src[i] === closer) {
       at.push(last.end);
     }
   };

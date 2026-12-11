@@ -9,7 +9,7 @@ import { lex } from './lexer';
 import { magentoGenerates } from './magento';
 import { isMetaFile, isMetaOverrideTarget } from './meta';
 import type { Doc, Service, Span } from './service';
-import { contextAt, keyOf, resolveName, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
+import { contextAt, keyOf, resolveName, resolveType, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
 import { newerSyntax } from './versions';
 
 export const PROBLEM_CODES = [
@@ -251,7 +251,7 @@ function missingArguments(doc: Doc, node: Call | New, sym: Sym): { passed: numbe
   }
   const positional = node.args.filter((arg) => !arg.name).length;
   const named = new Set(node.args.flatMap((arg) => (arg.name ? [`$${arg.name.name}`] : [])));
-  const missing = params.slice(positional, required).some((param) => !named.has(param.name));
+  const missing = params.slice(positional, required).some((param) => param.default === undefined && !param.variadic && !named.has(param.name));
   return missing ? { passed: node.args.length, required } : undefined;
 }
 
@@ -898,8 +898,10 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           return true;
         }
         const holder = parent?.kind === 'Class' ? parent : undefined;
+        const holderSym = holder?.name ? doc.info.byStart.get(holder.name.start) : undefined;
         const name = `${holder ? `${holder.name?.name ?? 'class@anonymous'}::` : ''}${node.name.name}`;
-        const param = { name: '', declared: declared.trim(), variadic: false, byRef: false };
+        const resolvedReturn = resolveType(declared, contextAt(doc.info, node.start), holderSym?.fqn) ?? declared.trim();
+        const param = { name: '', declared: resolvedReturn, variadic: false, byRef: false };
         const returns = (statement: Node): void => walk(statement, (inner) => {
           if (inner.kind === 'Function' || inner.kind === 'Class') {
             return false;

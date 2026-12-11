@@ -138,7 +138,7 @@ const APPLY: Record<string, (value: string) => string> = {
 export function fill(template: string, values: Readonly<Record<string, string>>): string | undefined {
   let failed = false;
   const out = template.replace(/\$\{([A-Za-z_]\w*)((?:\|\w+)*)\}/g, (_, name: string, filters: string) => {
-    let value: string | undefined = values[name];
+    let value: string | undefined = Object.hasOwn(values, name) ? values[name] : undefined;
     for (const filter of filters.split('|').filter(Boolean)) {
       value = value !== undefined && Object.hasOwn(APPLY, filter) ? APPLY[filter](value) : undefined;
     }

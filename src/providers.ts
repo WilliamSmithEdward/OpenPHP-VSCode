@@ -638,6 +638,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   checkAll();
   checkWorkspaceSoon();
   const lensesChanged = new vscode.EventEmitter<void>();
+  const inlayHintsChanged = new vscode.EventEmitter<void>();
   const manifests = vscode.workspace.createFileSystemWatcher('**/composer.json');
   const reread = (): void => {
     folders.clear();
@@ -655,7 +656,11 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     manifests.onDidCreate(reread),
     manifests.onDidDelete(reread),
     lensesChanged,
-    workspace.onDidChange(() => lensesChanged.fire()),
+    inlayHintsChanged,
+    workspace.onDidChange(() => {
+      lensesChanged.fire();
+      inlayHintsChanged.fire();
+    }),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? check(event.document) : undefined)),
     // Other open documents and workspace diagnostics are re-checked when declarations in an edited file change.
@@ -715,6 +720,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       }
       if (event.affectsConfiguration('openphp.codeLens')) {
         lensesChanged.fire();
+      }
+      if (event.affectsConfiguration('openphp.inlayHints')) {
+        inlayHintsChanged.fire();
       }
     }),
 
@@ -1007,7 +1015,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         help.activeParameter = signature.active;
         return help;
       },
-    }, '(', ','),
+    }, '(', ',', ':'),
 
     vscode.languages.registerDefinitionProvider(WITH_BLADE, {
       async provideDefinition(document, position) {
@@ -1162,6 +1170,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
 
     vscode.languages.registerInlayHintsProvider(SELECTOR, {
+      onDidChangeInlayHints: inlayHintsChanged.event,
       provideInlayHints(document, range) {
         const config = vscode.workspace.getConfiguration('openphp.inlayHints', document);
         const show = {
@@ -1177,11 +1186,22 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         return service.inlayHints(doc, { start: document.offsetAt(range.start), end: document.offsetAt(range.end) }, show).map((hint) => {
           const position = document.positionAt(hint.offset);
           const braceHint = hint.label.startsWith(' // ');
-          const made = new vscode.InlayHint(position, braceHint ? hint.label.trimStart() : hint.label,
+          const text = braceHint ? hint.label.trimStart() : hint.label;
+          const targetRange = hint.target && workspace.rangeAt(hint.target.uri, { start: hint.target.nameStart, end: hint.target.nameEnd });
+          let label: string | vscode.InlayHintLabelPart[] = text;
+          if (hint.target && targetRange) {
+            const part = new vscode.InlayHintLabelPart(text);
+            part.location = new vscode.Location(vscode.Uri.parse(hint.target.uri), targetRange);
+            label = [part];
+          }
+          const made = new vscode.InlayHint(position, label,
             braceHint ? undefined : hint.kind === 'type' ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter);
           made.paddingLeft = braceHint;
           made.paddingRight = hint.kind === 'parameter';
-          made.textEdits = hint.insert === undefined ? undefined : [vscode.TextEdit.insert(position, hint.insert)];
+          if (hint.insert !== undefined) {
+            made.textEdits = [vscode.TextEdit.insert(position, hint.insert)];
+            made.tooltip = vscode.l10n.t('Double-click to insert `{0}`', hint.insert.trim());
+          }
           return made;
         });
       },
