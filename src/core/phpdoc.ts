@@ -68,13 +68,14 @@ export function splitTop(text: string, separator: string): string[] {
  * a callable's return type follows a colon and a space: `callable(int): bool $f`.
  */
 function leadingType(text: string): [type: string, rest: string] {
-  const words = splitTop(text, ' ');
+  const normalized = text.replace(/\t/g, ' ');
+  const words = splitTop(normalized, ' ');
   let type = words.shift() ?? '';
-  let end = text.indexOf(type) + type.length;
+  let end = normalized.indexOf(type) + type.length;
   while (/\):$/.test(type) && words.length > 0) {
     const word = words.shift()!;
     type += ` ${word}`;
-    end = text.indexOf(word, end) + word.length;
+    end = normalized.indexOf(word, end) + word.length;
   }
   return [type, text.slice(end).trim()];
 }

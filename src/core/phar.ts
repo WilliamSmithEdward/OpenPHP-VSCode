@@ -90,8 +90,18 @@ export function pharEntries(bytes: Uint8Array): PharEntry[] | undefined {
   }
 }
 
-/** The contents of a file of the archive, or undefined for a file stored as bzip2. */
+/** The contents of a file of the archive, or undefined for a file stored as bzip2 or with a corrupted/oversized stream. */
 export function pharContent(bytes: Uint8Array, entry: PharEntry): Uint8Array | undefined {
   const stored = bytes.subarray(entry.offset, entry.offset + entry.stored);
-  return entry.compression === 'none' ? stored : entry.compression === 'gzip' ? inflateRawSync(stored) : undefined;
+  if (entry.compression === 'none') {
+    return stored;
+  }
+  if (entry.compression !== 'gzip') {
+    return undefined;
+  }
+  try {
+    return inflateRawSync(stored, { maxOutputLength: Math.min(Math.max(entry.size, 0) + 1024, 64 * 1024 * 1024) });
+  } catch {
+    return undefined;
+  }
 }
