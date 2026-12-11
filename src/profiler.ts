@@ -106,13 +106,13 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     for (const fn of profile && document.languageId === 'php' ? profile.functions : []) {
       const line = (fn.line ?? 0) - 1;
       if (fn.file && line >= 0 && line < document.lineCount && sameFile(fn.file, document.uri)
-        && (fn.inclusive[0] ?? 0) > (byLine.get(line)?.inclusive[0] ?? -1)) {
+        && (fn[order][0] ?? 0) > (byLine.get(line)?.[order][0] ?? -1)) {
         byLine.set(line, fn);
       }
     }
     const marks = [...byLine].sort(([a], [b]) => a - b).map(([line, fn]) => ({
-      line, fn, hot: (fn.inclusive[0] ?? 0) / total >= HOT_SHARE,
-      text: vscode.l10n.t('{0} ({1}), {2}', cost(fn.inclusive), share(fn.inclusive[0] ?? 0), times(fn.calls)),
+      line, fn, hot: (fn[order][0] ?? 0) / total >= HOT_SHARE,
+      text: vscode.l10n.t('{0} ({1}), {2}', cost(fn[order]), share(fn[order][0] ?? 0), times(fn.calls)),
     }));
     const options = (wanted: boolean): vscode.DecorationOptions[] => marks.filter((made) => made.hot === wanted).map((made) => ({
       range: new vscode.Range(made.line, 0, made.line, 0), hoverMessage: summary(made.fn), renderOptions: { after: { contentText: made.text } },
@@ -195,6 +195,7 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     order = next;
     await vscode.commands.executeCommand('setContext', 'openphp.profileOrder', order);
     changed.fire();
+    markAll();
   };
   void vscode.commands.executeCommand('setContext', 'openphp.profileOrder', order);
 

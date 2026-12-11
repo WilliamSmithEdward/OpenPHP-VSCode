@@ -110,3 +110,8 @@ test('reads what the control socket answers', () => {
   expect(controlReply('<proxyinit success="1"/>')).toBeUndefined();
   expect(controlReply('')).toBeUndefined();
 });
+
+test('parseXml fails cleanly on unclosed comments and ignores prototype entity names', () => {
+  expect(() => parseXml('<root><!-- unclosed')).toThrow(/Malformed XML/);
+  expect(parseXml('<root>&toString;&amp;&#99999999;</root>').text).toBe('&toString;&&#99999999;');
+});

@@ -1008,11 +1008,11 @@ class Keeper
         .flatMap((found) => found.contents).map((content) => (typeof content === 'string' ? content : content.value)).join('\n');
       // The files on disk are indexed when the watcher reports them: a factory's create() makes the class it is named after.
       await until(async () => (/int Lantern::glow\(\)/.test(await hover('create()->glow', 'create()->gl'.length)) ? true : undefined), 'a factory should make its class', WATCHER_MS);
-      assert.match(await hover('dim->glow', 'dim->gl'.length), /int Lantern::glow\(\)/, 'a virtual type has what its type has');
+      await until(async () => (/int Lantern::glow\(\)/.test(await hover('dim->glow', 'dim->gl'.length)) ? true : undefined), 'a virtual type has what its type has', WATCHER_MS);
       assert.match(await hover('late->glow', 'late->gl'.length), /int Lantern::glow\(\)/, 'a proxy is the class it stands in for');
       assert.match(await hover('LanternFactory', 2), /It makes Lantern objects/);
       // An extension attribute is a getter on the generated extension interface, declared at its code in the XML.
-      assert.match(await hover('getSpareLantern()->glow', 'getSpareLantern()->gl'.length), /int Lantern::glow\(\)/, 'an extension attribute has its type');
+      await until(async () => (/int Lantern::glow\(\)/.test(await hover('getSpareLantern()->glow', 'getSpareLantern()->gl'.length)) ? true : undefined), 'an extension attribute has its type', WATCHER_MS);
       const [attribute] = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, at(document, 'getSpareLantern', 2));
       assert.ok(attribute.uri.path.endsWith('/magento/etc/extension_attributes.xml'), `got ${attribute.uri.path}`);
       assert.equal((await vscode.workspace.openTextDocument(attribute.uri)).getText(attribute.range), 'spare_lantern');

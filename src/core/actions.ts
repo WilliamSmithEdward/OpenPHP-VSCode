@@ -1,6 +1,6 @@
 /** Quick fixes and refactorings: the edits that settle a problem the checks report, or rewrite code on request. Offsets in, edits out. */
 import { pathAt, walk, type Assign, type Call, type ClassDecl, type FunctionDecl, type Match, type Node, type Property, type Switch, type Ternary, type Use } from './ast';
-import { missingEnumCases, unimplemented, unusedImports, type Import, type ProblemCode } from './checks';
+import { missingEnumCases, unimplemented, unreachable, unusedImports, unusedPrivates, type Import, type ProblemCode } from './checks';
 import { lex } from './lexer';
 import { openDoc, paramsEnd, paramType, stored, type Doc, type Service, type Span } from './service';
 import { contextAt, importEdit, resolveName, resolveType, type NameContext, type Sym } from './symbols';
@@ -1807,6 +1807,68 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
           const beforeClose = insertAt >= matchNode.start ? insertAt + 1 : closeBrace;
           edits.push({ start: beforeClose, end: beforeClose, text: insertAt >= matchNode.start ? `${added}${eol}` : `${eol}${added}${eol}${matchIndent}` });
           out.push({ title: `Add missing enum ${gap.missing.length === 1 ? 'case' : 'cases'}`, edits, fixes: 'match-enum', preferred: true });
+        }
+      }
+    }
+    // Remove unreachable code at the selection.
+    const dead = unreachable(doc).find(touches);
+    if (dead) {
+      out.push({ title: 'Remove unreachable code', edits: [cut(doc.src, dead)], fixes: 'unreachable', preferred: true });
+    }
+    // Remove an unused private method, single property, or single constant.
+    const deadPrivate = unusedPrivates(doc).find(touches);
+    if (deadPrivate) {
+      const decl = path.findLast((candidate): candidate is FunctionDecl | Property | Extract<Node, { kind: 'Const' }> =>
+        (candidate.kind === 'Function' && candidate.modifiers.includes('private'))
+        || (candidate.kind === 'Property' && candidate.modifiers.includes('private') && candidate.items.length === 1)
+        || (candidate.kind === 'Const' && candidate.modifiers.includes('private') && candidate.items.length === 1));
+      if (decl && decl.start <= deadPrivate.start && deadPrivate.end <= decl.end) {
+        const label = decl.kind === 'Function' ? `method '${decl.name?.name ?? ''}'`
+          : decl.kind === 'Property' ? `property '${decl.items[0].name.name}'` : `constant '${decl.items[0].name.name}'`;
+        out.push({ title: `Remove unused private ${label}`, edits: [cut(doc.src, decl)], fixes: 'unused-private' });
+      }
+    }
+    // Typo suggestions for undefined variables (offered only when `undefined-variable` is reported).
+    if (node.kind === 'Variable' && node.name !== '$this') {
+      const fn = path.findLast((candidate): candidate is FunctionDecl => candidate.kind === 'Function');
+      if (fn) {
+        const known = new Set<string>(fn.params.map((param) => param.name.name));
+        for (const used of fn.uses ?? []) {
+          known.add(used.name);
+        }
+        walk(fn, (inner, ancestors) => {
+          if (inner !== fn && (inner.kind === 'Function' || inner.kind === 'Class')) {
+            return false;
+          }
+          if (inner.kind === 'Variable' && inner.name !== node.name && stored([...ancestors, inner])) {
+            known.add(inner.name);
+          }
+          return true;
+        });
+        for (const candidate of closest(node.name, [...known], (item) => item)) {
+          out.push({ title: `Change to '${candidate}'`, edits: [{ start: node.start, end: node.end, text: candidate }], fixes: 'undefined-variable', guess: true });
+        }
+      }
+    }
+    // Typo suggestions for undefined methods and class constants (offered only when reported).
+    if (node.kind === 'Ident' && (above?.kind === 'Member' || (above?.kind === 'Static' && !above.braced)) && !service.resolve(doc, path)) {
+      const grand = path[path.length - 3];
+      const called = grand?.kind === 'Call' && grand.callee === above && !above.paren;
+      const receiverType = above.kind === 'Member' ? service.typeOf(doc, above.object)
+        : above.class.kind === 'Name' ? `\\${resolveName(contextAt(doc.info, above.start), above.class.name, 'class')}` : service.typeOf(doc, above.class);
+      const clsName = receiverType && /^\\[\w\\]+$/.test(receiverType) ? receiverType.slice(1) : undefined;
+      if (clsName) {
+        const members = service.index.members(clsName);
+        if (called) {
+          const methods = members.filter((m) => m.kind === 'method' && (above.kind !== 'Static' || m.modifiers.includes('static')));
+          for (const sym of closest(node.name, methods, (m) => m.name)) {
+            out.push({ title: `Change to '${sym.name}()'`, edits: [{ start: node.start, end: node.end, text: sym.name }], fixes: 'undefined-method', guess: true });
+          }
+        } else if (above.kind === 'Static') {
+          const consts = members.filter((m) => m.kind === 'classConst' || m.kind === 'case');
+          for (const sym of closest(node.name, consts, (m) => m.name)) {
+            out.push({ title: `Change to '${sym.name}'`, edits: [{ start: node.start, end: node.end, text: sym.name }], fixes: 'undefined-constant', guess: true });
+          }
         }
       }
     }

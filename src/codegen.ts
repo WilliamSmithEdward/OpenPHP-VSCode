@@ -51,6 +51,7 @@ async function ask(workspace: Workspace, parameter: Parameter, values: Record<st
       return pick(Object.entries(parameter.options ?? {}).map(([value, label]) => ({ label, description: value === label ? undefined : value, value })));
     case 'class':
     case 'eloquent_class': {
+      workspace.flush();
       const classes: { label: string; description?: string; value: string }[] = [];
       const add = (fqn: string): void => {
         const cut = fqn.lastIndexOf('\\');

@@ -56,15 +56,18 @@ export function registerMove(workspace: Workspace): vscode.Disposable[] {
   })];
 }
 
-/** Whether to go on: the setting says so, or the user does when asked. Always is kept as the setting. */
+/** Whether to go on: the setting says so, or the user does when asked. Always and Never are kept as the setting. */
 async function agreed(uri: vscode.Uri, name: Setting, message: string, yes: string): Promise<boolean> {
   if (setting(uri, name) !== 'prompt') {
     return setting(uri, name) === 'always';
   }
   const always = vscode.l10n.t('Always');
-  const answer = await vscode.window.showInformationMessage(message, { modal: true }, yes, always);
+  const never = vscode.l10n.t('Never');
+  const answer = await vscode.window.showInformationMessage(message, { modal: true }, yes, always, never);
   if (answer === always) {
     await vscode.workspace.getConfiguration('openphp.files').update(name, 'always', vscode.ConfigurationTarget.Global);
+  } else if (answer === never) {
+    await vscode.workspace.getConfiguration('openphp.files').update(name, 'never', vscode.ConfigurationTarget.Global);
   }
   return answer === yes || answer === always;
 }
@@ -247,9 +250,18 @@ async function update(workspace: Workspace, files: readonly { oldUri: vscode.Uri
     void vscode.window.showWarningMessage(vscode.l10n.t('{0} keeps its namespace: a name in the project could not keep its meaning with a plain edit (a group `use`, or a function the old namespace declares).', shown));
     return undefined;
   }
+  const refs = made.files - moves.length;
   const message = moves.length === 1
-    ? vscode.l10n.t('Move {0} to the namespace {1} and update the {2} files that name it?', shown, first.namespace, made.files - 1)
-    : vscode.l10n.t('Move {0} classes to their new folders\' namespaces and update the {1} files that name them?', made.classes, made.files - moves.length);
+    ? (refs === 0
+      ? vscode.l10n.t('Move {0} to the namespace {1}?', shown, first.namespace)
+      : refs === 1
+        ? vscode.l10n.t('Move {0} to the namespace {1} and update the 1 file that names it?', shown, first.namespace)
+        : vscode.l10n.t('Move {0} to the namespace {1} and update the {2} files that name it?', shown, first.namespace, refs))
+    : (refs === 0
+      ? vscode.l10n.t('Move {0} classes to their new folders\' namespaces?', made.classes)
+      : refs === 1
+        ? vscode.l10n.t('Move {0} classes to their new folders\' namespaces and update the 1 file that names them?', made.classes)
+        : vscode.l10n.t('Move {0} classes to their new folders\' namespaces and update the {1} files that name them?', made.classes, refs));
   return made.files > 0 && await agreed(vscode.Uri.parse(first.doc.uri), 'updateNamespaces', message, vscode.l10n.t('Update')) ? made.edit : undefined;
 }
 

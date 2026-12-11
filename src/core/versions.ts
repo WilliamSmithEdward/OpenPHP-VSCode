@@ -10,8 +10,15 @@ import { walk, type Arg, type Call, type Cast, type ClassDecl, type ConstDecl, t
 
 export interface Newer { start: number; end: number; since: string; what: string }
 
+/** `8.1` as 801, to compare. */
+export const versionNumber = (version: string): number => {
+  const [major, minor] = version.split('.').map(Number);
+  return major * 100 + (minor || 0);
+};
+
 interface Rule<N extends Node = Node> {
   since: string;
+  sinceNum: number;
   what: string;
   kind: N['kind'];
   /** Whether the node is the construct; `src` is the file and `above` runs from the root to the parent. */
@@ -19,7 +26,7 @@ interface Rule<N extends Node = Node> {
 }
 
 const rule = <K extends Node['kind']>(since: string, what: string, kind: K, is: Rule<Extract<Node, { kind: K }>>['is']): Rule =>
-  ({ since, what, kind, is: is as Rule['is'] });
+  ({ since, sinceNum: versionNumber(since), what, kind, is: is as Rule['is'] });
 
 const modified = (node: { modifiers: string[] }, pattern: RegExp): boolean => node.modifiers.some((modifier) => pattern.test(modifier));
 const typeText = (type: TypeNode | undefined): string => type?.text.replace(/\s+/g, '').toLowerCase() ?? '';
@@ -86,12 +93,6 @@ for (const each of RULES) {
   BY_KIND.set(each.kind, [...BY_KIND.get(each.kind) ?? [], each]);
 }
 
-/** `8.1` as 801, to compare. */
-export const versionNumber = (version: string): number => {
-  const [major, minor] = version.split('.').map(Number);
-  return major * 100 + (minor || 0);
-};
-
 /** The constructs in `program` that a PHP version before `since` refuses, for every `since` above `target`. */
 export function newerSyntax(program: Node, src: string, target: string): Newer[] {
   const floor = versionNumber(target);
@@ -101,7 +102,7 @@ export function newerSyntax(program: Node, src: string, target: string): Newer[]
   const out: Newer[] = [];
   walk(program, (node, above) => {
     for (const each of BY_KIND.get(node.kind) ?? []) {
-      if (versionNumber(each.since) > floor && each.is(node, src, above) && !commented(node.start)) {
+      if (each.sinceNum > floor && each.is(node, src, above) && !commented(node.start)) {
         out.push({ start: node.start, end: node.end, since: each.since, what: each.what });
       }
     }

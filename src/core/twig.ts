@@ -53,7 +53,8 @@ export function twigOutline(src: string): TwigSymbol[] {
   for (let m = tag.exec(clean); m; m = tag.exec(clean)) {
     const kind = m[1] as 'block' | 'macro';
     const name = m[2];
-    const nameStart = m.index + m[0].indexOf(name, m[1].length);
+    const afterKind = m[0].indexOf(m[1]) + m[1].length;
+    const nameStart = m.index + m[0].indexOf(name, afterKind);
     out.push({ kind, name, start: m.index, end: m.index + m[0].length, nameStart, nameEnd: nameStart + name.length });
   }
   return out;

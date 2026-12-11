@@ -86,3 +86,12 @@ test('a file that is all PHP has no HTML', () => {
   expect(html.trim()).toBe('');
   expect(covers(3)).toBe(false);
 });
+
+test('Blade directive arguments containing @word or {{ ... }} are not corrupted', () => {
+  const src = "@if($s === '@foo')\n@section('tpl', '{{ $x }}')\n@toString('ok')\n@endif\n";
+  const code = bladeCode(src);
+  expect(code.length).toBe(src.length);
+  expect(code).toContain("'$s === '@foo'".slice(1));
+  expect(code).toContain("'{{ $x }}'");
+  expect(code).not.toContain('native code');
+});
