@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Pass-4 DX/QoL wins, bug fixes, and performance optimizations (`src/core/symbols.ts`, `src/core/parser.ts`, `src/core/service.ts`, `src/core/twig.ts`, `src/twig.ts`, `src/settings.ts`, `src/core/actions.ts`, `src/core/signature.ts`, `src/core/move.ts`, `src/core/keys.ts`, `src/blade.ts`, `src/paste.ts`, `src/providers.ts`):**
+  - Exact PHP 8.1+ Enum typing: pure enums implement `UnitEnum` without `$value`/`from`/`tryFrom`, backed enums type `$value` as `string` or `int` (not `int|string`), hover displays the backing type (`enum App\Status: string`), and `Status::cases()` returns `\App\Status[]`.
+  - Support native PHP 8.4 `#[\Deprecated]` attributes across completion, Outline, Workspace Symbols, semantic tokens, hover deprecation messages, and `deprecated` diagnostic hints.
+  - Add PHPDoc type completion with auto-import (`@param`, `@return`, `@var`, `@property`, `@method`, `@extends`, `@implements`, `@use`, `@mixin`, `@see`, `@phpstan-*`, `@psalm-*`), `@` auto-trigger, and `@param <type> $var` parameter completion.
+  - Capture PHPDoc (`@var`, summary, `@deprecated`, `@param` fallback) and default values on promoted constructor properties.
+  - Add Twig block/comment folding ranges and workspace template-path completion (`extends`, `include`, `embed`, `from`, `import`, `source`).
+  - Fix Settings webview search splitting on `s` instead of whitespace (`/\s+/` -> `/\\s+/`), fix `highlightText()` corrupting HTML entities (`&amp;`), prevent `unused-private` quick fix from deleting a private constructor on an unused promoted parameter, fix Change Signature on first-class callables `fn(...)` and empty bodies with `)` in comments, fix `.env` link line offset after blank lines, enable Symfony `$this->generateUrl()` in files without `Route`, support `self::`/`static::`/`parent::` in typo quick fixes, fix tab-aligned PHPDoc rewrites and sibling imports in `move.ts`, and use `eachInitial` for external paste-with-imports.
 - **Pass-3 DX/QoL, bug fixes, and performance optimizations (`src/providers.ts`, `src/paste.ts`, `src/profiler.ts`, `src/launchpad.ts`, `src/move.ts`, `src/codegen.ts`, `src/settings.ts`, `src/testing.ts`, `src/idejson.ts`, `src/core/actions.ts`, `src/core/dbgp.ts`, `src/core/embedded.ts`, `src/core/service.ts`, `src/core/twig.ts`, `src/core/magento.ts`, `src/core/psr4.ts`, `src/core/fold.ts`, `src/core/versions.ts`):**
   - Show inline namespace descriptions on auto-import completion rows and `SymbolTag.Deprecated` strike-through in Outline and Workspace Symbols.
   - Extend Paste with Imports to external `text/plain` PHP snippets (importing only uniquely resolved classes).

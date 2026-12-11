@@ -82,7 +82,65 @@ export function twigRefs(src: string): TwigRef[] {
   return out.sort((a, b) => a.start - b.start);
 }
 
-export type TwigCompletionKind = 'tag' | 'filter' | 'route' | 'function' | 'none';
+export type TwigCompletionKind = 'tag' | 'filter' | 'route' | 'function' | 'template' | 'none';
+
+export interface TwigFold {
+  start: number;
+  end: number;
+  kind?: 'comment';
+}
+
+const TWIG_BLOCK_TAGS = new Set([
+  'block', 'if', 'for', 'macro', 'embed', 'apply', 'with', 'set', 'cache', 'autoescape', 'verbatim', 'sandbox',
+]);
+
+/** Folding ranges for Twig templates: multi-line `{# ... #}` comments and paired `{% tag %}...{% endtag %}` blocks. */
+export function twigFolds(src: string): TwigFold[] {
+  const out: TwigFold[] = [];
+  const lineBefore = (offset: number): number => {
+    const nl = src.lastIndexOf('\n', offset - 1);
+    return nl > 0 && src[nl - 1] === '\r' ? nl - 1 : nl;
+  };
+  for (const m of src.matchAll(/\{#[\s\S]*?#\}/g)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (lineBefore(end) > start) {
+      out.push({ start, end: lineBefore(end), kind: 'comment' });
+    }
+  }
+  const clean = maskComments(src);
+  const stack: { name: string; start: number }[] = [];
+  for (const m of clean.matchAll(/\{%-?\s*([A-Za-z_]\w*)\b([\s\S]*?)-?%\}/g)) {
+    const name = m[1];
+    const start = m.index;
+    if (name.startsWith('end')) {
+      const target = name.slice(3);
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === target) {
+          const opened = stack.splice(i, 1)[0];
+          const end = lineBefore(start);
+          if (end > opened.start) {
+            out.push({ start: opened.start, end });
+          }
+          break;
+        }
+      }
+      continue;
+    }
+    if (!TWIG_BLOCK_TAGS.has(name)) {
+      continue;
+    }
+    // Single-line `{% set x = 1 %}` or `{% block title 'Hi' %}` has no closing end tag.
+    if (name === 'set' && m[2].includes('=')) {
+      continue;
+    }
+    if (name === 'block' && /^\s+[A-Za-z_]\w*\s+\S/.test(m[2])) {
+      continue;
+    }
+    stack.push({ name, start });
+  }
+  return out;
+}
 
 /** Determines what kind of Twig completion applies at `offset`. */
 export function twigCompletionContext(src: string, offset: number): { kind: TwigCompletionKind; prefix: string } {
@@ -96,6 +154,11 @@ export function twigCompletionContext(src: string, offset: number): { kind: Twig
   const route = /\b(?:path|url)\s*\(\s*['"]([\w.-]*)$/.exec(before);
   if (route) {
     return { kind: 'route', prefix: route[1] };
+  }
+  // Inside `{% extends '...' %}`, `{% include '...' %}`, `{% embed '...' %}`, `{% from '...' %}`, `{% import '...' %}`, or `include('...')`/`source('...')`
+  const template = /(?:\{%-?\s*(?:extends|include|embed|from|import)\s+|\b(?:include|source)\s*\(\s*)['"]([^'"{}]*)$/.exec(before);
+  if (template) {
+    return { kind: 'template', prefix: template[1] };
   }
   // Must be inside an open `{{` or `{%` delimiter.
   const openTag = before.lastIndexOf('{%');

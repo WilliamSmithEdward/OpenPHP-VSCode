@@ -5,7 +5,7 @@
  * duplicates the other's completions, symbols or links.
  */
 import * as vscode from 'vscode';
-import { TWIG_FILTERS, TWIG_FUNCTIONS, TWIG_TAGS, twigCompletionContext, twigOutline, twigRefs } from './core/twig';
+import { TWIG_FILTERS, TWIG_FUNCTIONS, TWIG_TAGS, twigCompletionContext, twigFolds, twigOutline, twigRefs } from './core/twig';
 import type { Workspace } from './workspace';
 
 const TWIG: vscode.DocumentSelector = { language: 'twig' };
@@ -41,7 +41,7 @@ async function resolveTemplateFile(document: vscode.TextDocument, name: string):
 export function registerTwig(workspace: Workspace): vscode.Disposable[] {
   return [
     vscode.languages.registerCompletionItemProvider(TWIG, {
-      provideCompletionItems(document, position) {
+      async provideCompletionItems(document, position) {
         if (twigYielded(document)) {
           return undefined;
         }
@@ -65,9 +65,46 @@ export function registerTwig(workspace: Workspace): vscode.Disposable[] {
         if (ctx.kind === 'route') {
           return workspace.index.definedKeys('route').map((name) => new vscode.CompletionItem(name, vscode.CompletionItemKind.Reference));
         }
+        if (ctx.kind === 'template') {
+          const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+          if (!folder) {
+            return [];
+          }
+          const seen = new Set<string>();
+          const items: vscode.CompletionItem[] = [];
+          const range = new vscode.Range(position.translate(0, -ctx.prefix.length), position);
+          for (const root of TEMPLATE_ROOTS) {
+            const rootUri = vscode.Uri.joinPath(folder.uri, root);
+            const files = await vscode.workspace.findFiles(new vscode.RelativePattern(rootUri, '**/*.twig'), undefined, 200);
+            const prefix = `${rootUri.path.replace(/\/+$/, '')}/`;
+            for (const file of files) {
+              const rel = file.path.startsWith(prefix) ? file.path.slice(prefix.length) : vscode.workspace.asRelativePath(file, false);
+              if (!seen.has(rel) && rel.toLowerCase().includes(needle)) {
+                seen.add(rel);
+                const item = new vscode.CompletionItem(rel, vscode.CompletionItemKind.File);
+                item.range = range;
+                items.push(item);
+              }
+            }
+          }
+          return items;
+        }
         return undefined;
       },
-    }, ' ', '|', '{', '\'', '"'),
+    }, ' ', '|', '{', '\'', '"', '/'),
+
+    vscode.languages.registerFoldingRangeProvider(TWIG, {
+      provideFoldingRanges(document) {
+        if (twigYielded(document)) {
+          return [];
+        }
+        return twigFolds(document.getText()).map((fold) => new vscode.FoldingRange(
+          document.positionAt(fold.start).line,
+          document.positionAt(fold.end).line,
+          fold.kind === 'comment' ? vscode.FoldingRangeKind.Comment : undefined,
+        ));
+      },
+    }),
 
     vscode.languages.registerDocumentSymbolProvider(TWIG, {
       provideDocumentSymbols(document) {
