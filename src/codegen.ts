@@ -124,9 +124,13 @@ async function newFromTemplate(workspace: Workspace, request: TemplateRequest = 
     const base = [file.baseClass, file.fallbackBaseClass].flatMap((fqn) => fqn ? workspace.index.lookup('class', fqn.replace(/^\\/, '')) : [])[0];
     const planned = plan(generation, file, name, values, base ? { fqn: `\\${base.fqn}`, isInterface: base.kind === 'interface' } : undefined);
     // A stub written from the project's root, `/stubs/x.stub`, is the project's own copy when it has one, else the package's.
-    const stubAt = (path: string): vscode.Uri[] => path.startsWith('/')
+    const rootPrefix = `${root.uri.path.replace(/\/+$/, '')}/`;
+    const withinRoot = (candidate: vscode.Uri): boolean => (process.platform === 'win32'
+      ? candidate.path.toLowerCase().startsWith(rootPrefix.toLowerCase())
+      : candidate.path.startsWith(rootPrefix));
+    const stubAt = (path: string): vscode.Uri[] => (path.startsWith('/')
       ? [vscode.Uri.joinPath(root.uri, path), vscode.Uri.joinPath(chosen.folder, path.slice(1))]
-      : [vscode.Uri.joinPath(chosen.folder, path)];
+      : [vscode.Uri.joinPath(chosen.folder, path)]).filter(withinRoot);
     let stub: string | undefined;
     for (const uri of file.stub ? [...stubAt(file.stub.path), ...(file.stub.fallbackPath ? stubAt(file.stub.fallbackPath) : [])] : []) {
       stub = await readText(uri);

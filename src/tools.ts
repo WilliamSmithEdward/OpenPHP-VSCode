@@ -123,7 +123,7 @@ interface Ran {
 /** Runs a command in a folder to its end, with what to read on stdin. */
 function run(command: string[], args: string[], cwd: string, input: string | undefined, token?: vscode.CancellationToken): Promise<Ran> {
   return new Promise((resolve) => {
-    const child = spawn(command[0], [...command.slice(1), ...args], { cwd });
+    const child = spawn(command[0], [...command.slice(1), ...args], { cwd, windowsHide: true });
     // Kept as bytes until the end, so a character split between two chunks is read whole.
     const out: Buffer[] = [];
     const err: Buffer[] = [];

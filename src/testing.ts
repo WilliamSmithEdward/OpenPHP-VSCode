@@ -236,11 +236,14 @@ export function registerTesting(workspace: Workspace): Testing {
         const path = id?.slice(0, at);
         // Pest names a file from the folder, unless it is run from somewhere else: then the path is whole, as the
         // PHP that ran it sees it, perhaps in a container, and the test file is the one whose path it ends with.
-        const known = path && at >= 0 ? controller.items.get(path) : undefined;
         const whole = path?.replace(/\\/g, '/');
-        const file = known ?? (whole && at >= 0 ? [...pestFiles].filter((rel) => whole.endsWith(`/${rel}`)).sort((a, b) => b.length - a.length)
+        const exact = path && at >= 0 ? controller.items.get(path) : undefined;
+        const known = exact ?? (whole && at >= 0 ? controller.items.get(whole) : undefined);
+        const file = known ?? (whole && at >= 0 ? [...pestFiles].filter((rel) => (process.platform === 'win32'
+          ? whole.toLowerCase().endsWith(`/${rel.toLowerCase()}`)
+          : whole.endsWith(`/${rel}`))).sort((a, b) => b.length - a.length)
           .map((rel) => controller.items.get(rel))[0] : undefined);
-        const wanted = file && !known ? `${file.id}${id!.slice(at)}` : id;
+        const wanted = file && !exact ? `${file.id}${id!.slice(at)}` : id;
         return file && wanted ? within(file, wanted) : undefined;
       };
       const byFolder = new Map<vscode.WorkspaceFolder, vscode.TestItem[]>();
@@ -299,7 +302,7 @@ export function registerTesting(workspace: Workspace): Testing {
           const all = [...args, '--teamcity', ...coverage, ...chosen];
           run.appendOutput(`> ${[command, ...all].join(' ')}\r\n`);
           await new Promise<void>((done) => {
-            const child = spawn(command, all, { cwd: folder.uri.fsPath, env: { ...process.env, ...env } });
+            const child = spawn(command, all, { cwd: folder.uri.fsPath, env: { ...process.env, ...env }, windowsHide: true });
             const cancel = token.onCancellationRequested(() => child.kill());
             const names = new Map<string, string>();
             const settled = new Set<string>();
