@@ -136,6 +136,19 @@ export function registerTesting(workspace: Workspace): Testing {
         pestFiles.delete(item.id);
       }
     });
+    resolveVisible();
+  };
+  /** Resolves test items for visible editors so gutter Run/Debug icons appear immediately on open. */
+  const resolveVisible = (): void => {
+    const visible = new Set(vscode.window.visibleTextEditors.map((editor) => editor.document.uri.toString()));
+    if (visible.size === 0) {
+      return;
+    }
+    controller.items.forEach((item) => {
+      if (item.uri && visible.has(item.uri.toString()) && !resolved.has(item.id)) {
+        void resolve(item);
+      }
+    });
   };
   let timer: NodeJS.Timeout | undefined;
   const changed = workspace.onDidChange(() => {
@@ -416,7 +429,7 @@ export function registerTesting(workspace: Workspace): Testing {
   profiles[2].loadDetailedCoverage = async (_run, file) => statements.get(file) ?? [];
 
   return {
-    disposables: [controller, ...profiles, changed, { dispose: () => clearTimeout(timer) }],
+    disposables: [controller, ...profiles, changed, vscode.window.onDidChangeVisibleTextEditors(resolveVisible), { dispose: () => clearTimeout(timer) }],
     covered,
     runs: () => ended,
     run: async (ids, mode) => {

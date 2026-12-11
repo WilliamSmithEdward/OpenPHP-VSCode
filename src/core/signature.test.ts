@@ -46,4 +46,17 @@ describe('changeSignature', () => {
     const edits = changeSignatureEdits(service, doc, fn, sym, parsed, [doc]);
     expect(applyEdits(src, edits[0].edits)).toBe("<?php\nfunction greet(string $name): string { return 'Hi ' . $name; }\ngreet(name: 'World');\n");
   });
+
+  test('emits default expression when a new optional parameter precedes an existing argument', () => {
+    const src = '<?php\nfunction send(int $id): void {}\nsend(42);\n';
+    const doc = openDoc('file:///sig3.php', src);
+    const index = new Index();
+    index.set(doc.info);
+    const service = new Service(index);
+    const sym = doc.info.symbols[0];
+    const fn = functionDeclOf(doc, sym)!;
+    const parsed = parseSignatureInput(fn, src, "string $prefix = 'ok', int $id")!;
+    const edits = changeSignatureEdits(service, doc, fn, sym, parsed, [doc]);
+    expect(applyEdits(src, edits[0].edits)).toBe("<?php\nfunction send(string $prefix = 'ok', int $id): void {}\nsend('ok', 42);\n");
+  });
 });

@@ -1,6 +1,6 @@
 /** The editor's language features. Each provider is a thin adapter: the answers come from the core service. */
 import * as vscode from 'vscode';
-import { actions, docTemplate, fixAll } from './core/actions';
+import { actions, docTemplate, fixAll, importMissingClasses } from './core/actions';
 import { check as runChecks, unsilenced } from './core/checks';
 import { compile } from './core/compile';
 import { bladeView, embedded, indentBlade, layout, layoutEdits } from './core/embedded';
@@ -25,6 +25,7 @@ const WITH_BLADE: vscode.DocumentSelector = [{ language: 'php' }, { language: 'b
 const HTML_SCHEME = 'openphp-html';
 const HTML_REFRESH_MS = 500;
 const REMOVE_UNUSED = vscode.CodeActionKind.Source.append('removeUnusedImports');
+const ADD_MISSING_IMPORTS = vscode.CodeActionKind.Source.append('addMissingImports');
 const FIX_ALL = vscode.CodeActionKind.SourceFixAll.append('openphp');
 const SEVERITIES = { error: vscode.DiagnosticSeverity.Error, warning: vscode.DiagnosticSeverity.Warning, information: vscode.DiagnosticSeverity.Information, hint: vscode.DiagnosticSeverity.Hint };
 const TAGS = { unnecessary: vscode.DiagnosticTag.Unnecessary, deprecated: vscode.DiagnosticTag.Deprecated };
@@ -143,13 +144,20 @@ function keyDetail(defined: readonly { use: KeyUse }[]): string | undefined {
 export function registerProviders(workspace: Workspace, tools: Tools): vscode.Disposable[] {
   const { service, index } = workspace;
   const offsetOf = (document: vscode.TextDocument, position: vscode.Position): [Doc, number] => [workspace.doc(document), document.offsetAt(position)];
+  const bladeCache = new WeakMap<vscode.TextDocument, { version: number; regions: ReturnType<typeof bladeView>['regions'] }>();
+  const embeddedCache = new WeakMap<vscode.TextDocument, { version: number; found: ReturnType<typeof embedded> }>();
   /** Whether a position in a Blade template is outside its PHP, in the HTML or on a directive's name: nothing to answer for. */
   const inBladeHtml = (document: vscode.TextDocument, position: vscode.Position): boolean => {
     if (document.languageId !== 'blade') {
       return false;
     }
+    let cached = bladeCache.get(document);
+    if (!cached || cached.version !== document.version) {
+      cached = { version: document.version, regions: bladeView(document.getText()).regions };
+      bladeCache.set(document, cached);
+    }
     const offset = document.offsetAt(position);
-    return !bladeView(document.getText()).regions.some((region) => region.start <= offset && offset <= region.end);
+    return !cached.regions.some((region) => region.start <= offset && offset <= region.end);
   };
 
   /** The hook or route named at a position, when it has a name. */
@@ -176,12 +184,16 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const htmlUri = (document: vscode.TextDocument): vscode.Uri => vscode.Uri.from({ scheme: HTML_SCHEME, path: `/${encodeURIComponent(document.uri.toString())}.html` });
   /** The HTML copy of a PHP file, brought up to date, when the position is in HTML. */
   const htmlAt = async (document: vscode.TextDocument, position: vscode.Position): Promise<vscode.Uri | undefined> => {
-    const found = embedded(document.getText(), document.languageId === 'blade');
-    if (!found.covers(document.offsetAt(position))) {
+    let cached = embeddedCache.get(document);
+    if (!cached || cached.version !== document.version) {
+      cached = { version: document.version, found: embedded(document.getText(), document.languageId === 'blade') };
+      embeddedCache.set(document, cached);
+    }
+    if (!cached.found.covers(document.offsetAt(position))) {
       return undefined;
     }
     const uri = htmlUri(document);
-    await serve(uri, found.html);
+    await serve(uri, cached.found.html);
     return uri;
   };
   /** Makes a copy's text what it is asked about, and waits for the editor to read it again if it holds an older one. */
@@ -626,6 +638,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   checkAll();
   checkWorkspaceSoon();
   const lensesChanged = new vscode.EventEmitter<void>();
+  const inlayHintsChanged = new vscode.EventEmitter<void>();
   const manifests = vscode.workspace.createFileSystemWatcher('**/composer.json');
   const reread = (): void => {
     folders.clear();
@@ -643,7 +656,11 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     manifests.onDidCreate(reread),
     manifests.onDidDelete(reread),
     lensesChanged,
-    workspace.onDidChange(() => lensesChanged.fire()),
+    inlayHintsChanged,
+    workspace.onDidChange(() => {
+      lensesChanged.fire();
+      inlayHintsChanged.fire();
+    }),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? check(event.document) : undefined)),
     // Other open documents and workspace diagnostics are re-checked when declarations in an edited file change.
@@ -693,7 +710,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
     workspace.onDidChange(checkAll),
     workspace.onDidChange(checkWorkspaceSoon),
-    { dispose: () => clearTimeout(rerun) },
+    { dispose: () => { clearTimeout(rerun); timers.forEach(clearTimeout); } },
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('openphp.php.version')) {
         reread();
@@ -703,6 +720,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       }
       if (event.affectsConfiguration('openphp.codeLens')) {
         lensesChanged.fire();
+      }
+      if (event.affectsConfiguration('openphp.inlayHints')) {
+        inlayHintsChanged.fire();
       }
     }),
 
@@ -717,6 +737,17 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           made.edit = new vscode.WorkspaceEdit();
           made.edit.set(document.uri, edits.map((edit) => vscode.TextEdit.replace(rangeOf(doc, edit), edit.text)));
           return edits.length > 0 ? [made] : [];
+        }
+        // `source.addMissingImports` imports every unambiguous missing class in the file.
+        if (context.only && ADD_MISSING_IMPORTS.contains(context.only)) {
+          const missing = importMissingClasses(service, doc, 1);
+          if (!missing) {
+            return [];
+          }
+          const made = new vscode.CodeAction(missing.title, ADD_MISSING_IMPORTS);
+          made.edit = new vscode.WorkspaceEdit();
+          made.edit.set(document.uri, missing.edits.map((edit) => vscode.TextEdit.replace(rangeOf(doc, edit), edit.text)));
+          return [made];
         }
         // A problem that says what it should read gets a fix that writes that.
         const replacing = context.diagnostics.flatMap((diagnostic) => {
@@ -742,14 +773,33 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           made.isPreferred = true;
           return [made];
         });
-        // Any problem of ours but a syntax error, which has no code, can be silenced on its line, last in the list.
-        const silencing = context.diagnostics.filter((diagnostic) => diagnostic.source === 'OpenPHP' && typeof diagnostic.code === 'string').map((diagnostic) => {
+        // Any coded OpenPHP diagnostic or external analyzer diagnostic (PHPStan, Psalm, PHPCS) can be ignored on its line.
+        const silencing = context.diagnostics.flatMap((diagnostic) => {
+          const code = typeof diagnostic.code === 'string' ? diagnostic.code : undefined;
+          let comment: string | undefined;
+          let title: string | undefined;
+          if (diagnostic.source === 'OpenPHP' && code) {
+            comment = `// openphp-ignore-next-line ${code}`;
+            title = `Ignore '${code}' on this line`;
+          } else if (diagnostic.source === 'PHPStan') {
+            comment = code ? `/** @phpstan-ignore ${code} */` : '// @phpstan-ignore-next-line';
+            title = code ? `Ignore PHPStan '${code}' on this line` : 'Ignore PHPStan error on this line';
+          } else if (diagnostic.source === 'Psalm' && code) {
+            comment = `/** @psalm-suppress ${code} */`;
+            title = `Suppress Psalm '${code}' on this line`;
+          } else if (diagnostic.source === 'PHP_CodeSniffer' && code) {
+            comment = `// phpcs:ignore ${code}`;
+            title = `Ignore PHP_CodeSniffer '${code}' on this line`;
+          }
+          if (!comment || !title) {
+            return [];
+          }
           const line = document.lineAt(diagnostic.range.start.line);
-          const made = new vscode.CodeAction(`Ignore '${diagnostic.code}' on this line`, vscode.CodeActionKind.QuickFix);
+          const made = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
           made.edit = new vscode.WorkspaceEdit();
-          made.edit.insert(document.uri, line.range.start, `${line.text.slice(0, line.firstNonWhitespaceCharacterIndex)}// openphp-ignore-next-line ${diagnostic.code}\n`);
+          made.edit.insert(document.uri, line.range.start, `${line.text.slice(0, line.firstNonWhitespaceCharacterIndex)}${comment}\n`);
           made.diagnostics = [diagnostic];
-          return made;
+          return [made];
         });
         // A guess at a misspelt name is offered only on the problem it answers.
         const reported = (action: { fixes?: string }): boolean => context.diagnostics.some((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
@@ -760,6 +810,27 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           const file = action.declares && await classFileOf(vscode.Uri.joinPath(document.uri, '..'), action.declares.fqn);
           if (file) {
             placed.set(action, file);
+          }
+        }
+        const extra: vscode.CodeAction[] = [];
+        // Surface Change Signature in the Refactor menu when the cursor is on a project function or method.
+        if (!context.only || context.only.intersects(vscode.CodeActionKind.RefactorRewrite)) {
+          const resolved = service.resolveAt(doc, span.start);
+          const targetSym = resolved?.syms.length === 1 && (resolved.syms[0].kind === 'function' || resolved.syms[0].kind === 'method') ? resolved.syms[0] : undefined;
+          if (targetSym && !workspace.isFixed(targetSym.uri) && !targetSym.generated) {
+            const change = new vscode.CodeAction(vscode.l10n.t('Change signature...'), vscode.CodeActionKind.RefactorRewrite);
+            change.command = { command: 'openphp.changeSignature', title: change.title };
+            extra.push(change);
+          }
+        }
+        // Offer file-wide "Import missing classes" in the Source Action menu regardless of cursor position.
+        if ((!context.only || context.only.intersects(vscode.CodeActionKind.Source)) && !offered.some((action) => action.wholeFile && action.fixes === 'undefined-class')) {
+          const missing = importMissingClasses(service, doc, 1);
+          if (missing) {
+            const made = new vscode.CodeAction(missing.title, ADD_MISSING_IMPORTS);
+            made.edit = new vscode.WorkspaceEdit();
+            made.edit.set(document.uri, missing.edits.map((edit) => vscode.TextEdit.replace(rangeOf(doc, edit), edit.text)));
+            extra.push(made);
           }
         }
         return [...replacing, ...offered.filter((action) => !action.declares || placed.has(action)).map((action) => {
@@ -785,14 +856,15 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             made.edit.replace(document.uri, rangeOf(doc, edit), edit.text);
           }
           made.diagnostics = context.diagnostics.filter((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
+          made.isPreferred = action.preferred;
           return made;
-        }), ...silencing];
+        }), ...extra, ...silencing];
       },
       async resolveCodeAction(action) {
         action.edit ??= await resolving.get(action)?.();
         return action;
       },
-    }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix, vscode.CodeActionKind.RefactorRewrite, vscode.CodeActionKind.RefactorExtract, vscode.CodeActionKind.RefactorInline, REMOVE_UNUSED, vscode.CodeActionKind.SourceOrganizeImports, FIX_ALL] }),
+    }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix, vscode.CodeActionKind.RefactorRewrite, vscode.CodeActionKind.RefactorExtract, vscode.CodeActionKind.RefactorInline, REMOVE_UNUSED, ADD_MISSING_IMPORTS, vscode.CodeActionKind.SourceOrganizeImports, FIX_ALL] }),
 
     vscode.languages.registerCompletionItemProvider(WITH_BLADE, {
       provideCompletionItems(document, position) {
@@ -943,7 +1015,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         help.activeParameter = signature.active;
         return help;
       },
-    }, '(', ','),
+    }, '(', ',', ':'),
 
     vscode.languages.registerDefinitionProvider(WITH_BLADE, {
       async provideDefinition(document, position) {
@@ -1098,6 +1170,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
 
     vscode.languages.registerInlayHintsProvider(SELECTOR, {
+      onDidChangeInlayHints: inlayHintsChanged.event,
       provideInlayHints(document, range) {
         const config = vscode.workspace.getConfiguration('openphp.inlayHints', document);
         const show = {
@@ -1113,11 +1186,22 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         return service.inlayHints(doc, { start: document.offsetAt(range.start), end: document.offsetAt(range.end) }, show).map((hint) => {
           const position = document.positionAt(hint.offset);
           const braceHint = hint.label.startsWith(' // ');
-          const made = new vscode.InlayHint(position, braceHint ? hint.label.trimStart() : hint.label,
+          const text = braceHint ? hint.label.trimStart() : hint.label;
+          const targetRange = hint.target && workspace.rangeAt(hint.target.uri, { start: hint.target.nameStart, end: hint.target.nameEnd });
+          let label: string | vscode.InlayHintLabelPart[] = text;
+          if (hint.target && targetRange) {
+            const part = new vscode.InlayHintLabelPart(text);
+            part.location = new vscode.Location(vscode.Uri.parse(hint.target.uri), targetRange);
+            label = [part];
+          }
+          const made = new vscode.InlayHint(position, label,
             braceHint ? undefined : hint.kind === 'type' ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter);
           made.paddingLeft = braceHint;
           made.paddingRight = hint.kind === 'parameter';
-          made.textEdits = hint.insert === undefined ? undefined : [vscode.TextEdit.insert(position, hint.insert)];
+          if (hint.insert !== undefined) {
+            made.textEdits = [vscode.TextEdit.insert(position, hint.insert)];
+            made.tooltip = vscode.l10n.t('Double-click to insert `{0}`', hint.insert.trim());
+          }
           return made;
         });
       },
@@ -1411,11 +1495,25 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           edit.renameFile(from, to, { overwrite: false });
         }
         // A file inside a PHAR cannot be changed, so its uses keep the old name.
+        // Only variables and property declarations can start with `$`; avoid opening every referencing file in VS Code.
+        const mayHaveDollar = Boolean(target?.variable) || (target?.syms.some((sym) => sym.kind === 'property') ?? false);
+        const linesByUri = new Map<string, string[]>();
+        const startsWithDollar = async (location: vscode.Location): Promise<boolean> => {
+          if (!mayHaveDollar) {
+            return false;
+          }
+          const key = location.uri.toString();
+          let lines = linesByUri.get(key);
+          if (!lines) {
+            const other = key === doc.uri ? doc : await workspace.docAt(key);
+            lines = other ? other.src.split(/\r?\n/) : [];
+            linesByUri.set(key, lines);
+          }
+          return (lines[location.range.start.line]?.[location.range.start.character] ?? '') === '$';
+        };
         for (const location of (target ? await referencesTo(doc, target, token) : []).filter((found) => !workspace.isFixed(found.uri.toString()))) {
-          // A variable and a property declaration carry a `$` that `->name` does not.
-          const other = await vscode.workspace.openTextDocument(location.uri);
           const moved = to && location.uri.toString() === from!.toString() ? to : location.uri;
-          edit.replace(moved, location.range, (other.getText(location.range).startsWith('$') ? '$' : '') + name);
+          edit.replace(moved, location.range, (await startsWithDollar(location) ? '$' : '') + name);
         }
         return edit;
       },
@@ -1468,15 +1566,21 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       }
       const callDocs: Doc[] = [declDoc];
       const seen = new Set<string>([declDoc.uri]);
-      const searchName = sym.name.toLowerCase() === '__construct' && sym.container
-        ? sym.container.slice(sym.container.lastIndexOf('\\') + 1)
-        : sym.name;
-      await workspace.eachMentioning([searchName], undefined, (other) => {
-        if (!seen.has(other.uri) && !workspace.isFixed(other.uri)) {
-          seen.add(other.uri);
-          callDocs.push(other);
-        }
-      }, false);
+      const cancelled = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Updating call sites for {0}', label), cancellable: true },
+        async (_progress, token) => {
+          await workspace.eachMentioning(callNames(sym), token, (other) => {
+            if (!seen.has(other.uri) && !workspace.isFixed(other.uri)) {
+              seen.add(other.uri);
+              callDocs.push(other);
+            }
+          }, false);
+          return token.isCancellationRequested;
+        },
+      );
+      if (cancelled) {
+        return;
+      }
       const allEdits = changeSignatureEdits(service, declDoc, fn, sym, parsed, callDocs);
       const wsEdit = new vscode.WorkspaceEdit();
       for (const file of allEdits) {
@@ -1489,7 +1593,13 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           wsEdit.replace(fileUri, rangeOf(fileDoc, e), e.text);
         }
       }
-      await vscode.workspace.applyEdit(wsEdit);
+      if (await vscode.workspace.applyEdit(wsEdit, { isRefactoring: true })) {
+        const n = allEdits.length;
+        vscode.window.setStatusBarMessage(
+          n === 1 ? vscode.l10n.t('Updated signature in 1 file.') : vscode.l10n.t('Updated signature in {0} files.', n),
+          4000,
+        );
+      }
     }),
 
     vscode.languages.registerDocumentSymbolProvider(SELECTOR, {

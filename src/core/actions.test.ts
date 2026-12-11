@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { actions, docTemplate, type Action } from './actions';
+import { actions, docTemplate, importMissingClasses, type Action } from './actions';
 
 /** The text without its caret marker, the first `|`; a `||` later in the code stays. */
 const unmark = (text: string): string => {
@@ -769,5 +769,18 @@ class Point {
     const inlinedMethod = await fixesAt('<?php\nclass Calc {\n    private function dou|ble(int $n): int { return $n * 2; }\n    public function run(int $a): int { return 1 + $this->double($a + 3); }\n}\n');
     expect(inlinedMethod.titles).toContain('Inline method double()');
     expect(inlinedMethod.apply('Inline method double()')).toBe('<?php\nclass Calc {\n    public function run(int $a): int { return 1 + (($a + 3) * 2); }\n}\n');
+  });
+
+  test('marks unambiguous quick fixes as preferred and exposes file-wide importMissingClasses', async () => {
+    const index = new Index();
+    index.set(openDoc('file:///lib.php', '<?php\nnamespace Lib;\nclass UniqueWidget {}\n').info);
+    const service = new Service(index);
+    const doc = openDoc('file:///app.php', '<?php\nnamespace App;\nfunction run(): UniqueWidget { return new UniqueWidget(); }\n');
+    const found = await actions(service, doc, { start: doc.src.indexOf('UniqueWidget'), end: doc.src.indexOf('UniqueWidget') }, async () => undefined);
+    const single = found.find((action) => action.title === 'Import Lib\\UniqueWidget');
+    expect(single?.preferred).toBe(true);
+    const bulk = importMissingClasses(service, doc, 1);
+    expect(bulk?.title).toBe('Import Lib\\UniqueWidget');
+    expect(bulk?.wholeFile).toBe(true);
   });
 });

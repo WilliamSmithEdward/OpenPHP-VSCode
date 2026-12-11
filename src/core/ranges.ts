@@ -143,6 +143,14 @@ export function folds(doc: Doc): Fold[] {
       imports(stmt.body);
     }
   }
+  // Alternative colon-syntax control structures (`if (...): ... endif;`, `foreach (...): ... endforeach;`, etc.).
+  walk(doc.program, (node) => {
+    if ((node.kind === 'If' || node.kind === 'Foreach' || node.kind === 'Loop' || node.kind === 'Switch')
+      && src[node.end - 1] !== '}' && lineBefore(node.end) > node.start) {
+      out.push({ start: node.start, end: lineBefore(node.end) });
+    }
+    return true;
+  });
   return out;
 }
 
@@ -158,17 +166,44 @@ export function selections(doc: Doc, offset: number): Span[] {
   return out;
 }
 
-/** Whether an expression is the folder of the file it is written in: `__DIR__` or `dirname(__FILE__)`. */
-function ownFolder(expr: Expr): boolean {
+/** How many parent folders above the current file `expr` names: `0` for `__DIR__`/`dirname(__FILE__)`, `n` for `dirname(__DIR__, n)` or nested `dirname(...)`. */
+function folderUp(expr: Expr, src: string, depth = 0): number | undefined {
+  if (depth > 8) {
+    return undefined;
+  }
   const magic = (node: Node | undefined, name: string): boolean => node?.kind === 'Name' && node.name.toUpperCase() === name;
-  return magic(expr, '__DIR__')
-    || (expr.kind === 'Call' && expr.callee.kind === 'Name' && /^\\?dirname$/i.test(expr.callee.name) && expr.args.length === 1 && magic(expr.args[0].value, '__FILE__'));
+  if (magic(expr, '__DIR__')) {
+    return 0;
+  }
+  if (expr.kind === 'Call' && expr.callee.kind === 'Name' && /^\\?dirname$/i.test(expr.callee.name) && (expr.args.length === 1 || expr.args.length === 2)) {
+    const first = expr.args[0]?.value;
+    const second = expr.args[1]?.value;
+    let levels = 1;
+    if (second) {
+      if (second.kind !== 'Literal' || second.type !== 'int') {
+        return undefined;
+      }
+      const parsed = Number.parseInt(src.slice(second.start, second.end).replace(/_/g, ''), 10);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 16) {
+        return undefined;
+      }
+      levels = parsed;
+    }
+    if (magic(first, '__FILE__')) {
+      return levels - 1;
+    }
+    if (first) {
+      const inner = folderUp(first, src, depth + 1);
+      return inner !== undefined ? inner + levels : undefined;
+    }
+  }
+  return undefined;
 }
 
 /**
  * The files that `include` and `require` name from the folder of the file
- * they are written in, as `__DIR__ . '/lib/a.php'`, with the span of the
- * path and the path. A path PHP looks up on its include path depends on
+ * they are written in, as `__DIR__ . '/lib/a.php'` or `dirname(__DIR__) . '/vendor/autoload.php'`,
+ * with the span of the path and the path. A path PHP looks up on its include path depends on
  * where it runs, and gets no link.
  */
 export function includes(doc: Doc): { span: Span; path: string }[] {
@@ -179,8 +214,9 @@ export function includes(doc: Doc): { span: Span; path: string }[] {
     }
     const { op, left, right } = node.operand;
     const text = right.kind === 'Literal' && right.type === 'string' && !right.parts ? doc.src.slice(right.start + 1, right.end - 1) : '';
-    if (op === '.' && ownFolder(left) && /^\/[^\\$'"{]*$/.test(text) && /^['"]/.test(doc.src[right.start])) {
-      out.push({ span: { start: right.start + 1, end: right.end - 1 }, path: text });
+    const up = op === '.' ? folderUp(left, doc.src) : undefined;
+    if (up !== undefined && /^\/[^\\$'"{]*$/.test(text) && /^['"]/.test(doc.src[right.start])) {
+      out.push({ span: { start: right.start + 1, end: right.end - 1 }, path: up === 0 ? text : `${'../'.repeat(up)}${text.slice(1)}` });
     }
     return true;
   });

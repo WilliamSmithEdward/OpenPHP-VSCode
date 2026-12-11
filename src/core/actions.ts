@@ -26,6 +26,8 @@ export interface Action {
   guess?: boolean;
   /** A class to write in a file of its own, where composer.json's PSR-4 map puts it; the editor works out where, and offers nothing when no map does. */
   declares?: { fqn: string; kind: 'class' | 'interface' | 'trait' };
+  /** Whether this is the single unambiguous fix, enabling VS Code's Auto Fix (`isPreferred`). */
+  preferred?: boolean;
 }
 
 /** How many single-letter edits, a swap of two neighbours counting as one, turn one name into the other, ignoring case. */
@@ -1627,6 +1629,45 @@ export function fixAll(doc: Doc): Edit[] {
   return doc.errors.length > 0 ? [] : removeImports(doc, unusedImports(doc));
 }
 
+/**
+ * Imports every unresolved short class name in `doc` that exactly one indexed class answers to.
+ * Returns `undefined` when fewer than `minCount` classes qualify.
+ */
+export function importMissingClasses(service: Service, doc: Doc, minCount = 1): Action | undefined {
+  const missing = new Map<string, { context: ReturnType<typeof contextAt>; fqns: Set<string> }>();
+  walk(doc.program, (inner, ancestors) => {
+    if (inner.kind === 'Name' && inner.as === 'class' && !inner.name.includes('\\') && ancestors.at(-1)?.kind !== 'UseItem' && !service.resolve(doc, [...ancestors, inner])) {
+      const here = contextAt(doc.info, inner.start);
+      const key = `${here.insertAt}:${inner.name.toLowerCase()}`;
+      if (!missing.has(key)) {
+        const fqns = new Set<string>();
+        service.index.each('class', (sym) => {
+          if (sym.name.toLowerCase() === inner.name.toLowerCase() && service.importable(here, sym)) {
+            fqns.add(sym.fqn);
+          }
+          return fqns.size < 2;
+        });
+        missing.set(key, { context: here, fqns });
+      }
+    }
+    return true;
+  });
+  const sure = [...missing.values()].filter(({ fqns }) => fqns.size === 1);
+  if (sure.length < minCount) {
+    return undefined;
+  }
+  const eol = eolOf(doc.src);
+  // One edit per place imports go, the names sorted, as several inserts at one offset have no order of their own.
+  const byPlace = new Map<number, { context: ReturnType<typeof contextAt>; fqns: string[] }>();
+  sure.forEach(({ context: here, fqns }) => void (byPlace.get(here.insertAt)?.fqns.push(...fqns) ?? byPlace.set(here.insertAt, { context: here, fqns: [...fqns] })));
+  const edits = [...byPlace.values()].map(({ context: here, fqns }) => {
+    const lines = fqns.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).map((fqn, n) => (n === 0 ? importEdit(here, fqn).text : `${eol}use ${fqn};`));
+    return { start: here.insertAt, end: here.insertAt, text: lines.join('') };
+  });
+  const title = sure.length === 1 ? `Import ${[...sure[0].fqns][0]}` : `Import ${sure.length} missing classes`;
+  return { title, edits, fixes: 'undefined-class', wholeFile: true };
+}
+
 /** The fixes on offer for a selection. `load` parses another file, for the declarations a fix copies from. */
 export async function actions(service: Service, doc: Doc, span: Span, load: (uri: string) => Promise<Doc | undefined>): Promise<Action[]> {
   const out: Action[] = [];
@@ -1636,7 +1677,7 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
   const selected = unused.filter(({ item }) => touches(item));
   const one = removeImports(doc, selected);
   if (one.length > 0) {
-    out.push({ title: selected.length === 1 ? `Remove unused import '${selected[0].item.name.name}'` : 'Remove unused imports', edits: one, fixes: 'unused-import' });
+    out.push({ title: selected.length === 1 ? `Remove unused import '${selected[0].item.name.name}'` : 'Remove unused imports', edits: one, fixes: 'unused-import', preferred: true });
   }
   const all = removeImports(doc, unused);
   if (all.length > 0 && unused.length > selected.length) {
@@ -1648,12 +1689,17 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
   if (node.kind === 'Name' && node.as === 'class' && !node.name.includes('\\') && path[path.length - 2]?.kind !== 'UseItem' && !service.resolve(doc, path)) {
     const context = contextAt(doc.info, node.start);
     const wanted = node.name.toLowerCase();
+    const imports: Action[] = [];
     service.index.each('class', (sym) => {
       if (sym.name.toLowerCase() === wanted && service.importable(context, sym)) {
-        out.push({ title: `Import ${sym.fqn}`, edits: [{ ...importEdit(context, sym.fqn), start: context.insertAt, end: context.insertAt }], fixes: 'undefined-class' });
+        imports.push({ title: `Import ${sym.fqn}`, edits: [{ ...importEdit(context, sym.fqn), start: context.insertAt, end: context.insertAt }], fixes: 'undefined-class' });
       }
-      return out.length < 12;
+      return imports.length < 12;
     });
+    if (imports.length === 1) {
+      imports[0].preferred = true;
+    }
+    out.push(...imports);
     // No class has the name, so the classes whose names are a letter or two from it are offered instead.
     if (!out.some((action) => action.fixes === 'undefined-class')) {
       const classes: Sym[] = [];
@@ -1670,34 +1716,9 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
       }
     }
     // Every class name in the file that nothing resolves and exactly one indexed class answers to, imported at once.
-    const missing = new Map<string, { context: ReturnType<typeof contextAt>; fqns: Set<string> }>();
-    walk(doc.program, (inner, ancestors) => {
-      if (inner.kind === 'Name' && inner.as === 'class' && !inner.name.includes('\\') && ancestors.at(-1)?.kind !== 'UseItem' && !service.resolve(doc, [...ancestors, inner])) {
-        const here = contextAt(doc.info, inner.start);
-        const key = `${here.insertAt}:${inner.name.toLowerCase()}`;
-        if (!missing.has(key)) {
-          const fqns = new Set<string>();
-          service.index.each('class', (sym) => {
-            if (sym.name.toLowerCase() === inner.name.toLowerCase() && service.importable(here, sym)) {
-              fqns.add(sym.fqn);
-            }
-            return fqns.size < 2;
-          });
-          missing.set(key, { context: here, fqns });
-        }
-      }
-      return true;
-    });
-    const sure = [...missing.values()].filter(({ fqns }) => fqns.size === 1);
-    if (sure.length > 1) {
-      // One edit per place imports go, the names sorted, as several inserts at one offset have no order of their own.
-      const byPlace = new Map<number, { context: ReturnType<typeof contextAt>; fqns: string[] }>();
-      sure.forEach(({ context: here, fqns }) => void (byPlace.get(here.insertAt)?.fqns.push(...fqns) ?? byPlace.set(here.insertAt, { context: here, fqns: [...fqns] })));
-      const edits = [...byPlace.values()].map(({ context: here, fqns }) => {
-        const lines = fqns.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).map((fqn, n) => (n === 0 ? importEdit(here, fqn).text : `\nuse ${fqn};`));
-        return { start: here.insertAt, end: here.insertAt, text: lines.join('') };
-      });
-      out.push({ title: `Import ${sure.length} missing classes`, edits, fixes: 'undefined-class' });
+    const bulk = importMissingClasses(service, doc, 2);
+    if (bulk) {
+      out.push(bulk);
     }
   }
   // A class no file declares, and that no import would bring in, can be written: an interface after `implements`,
@@ -1733,7 +1754,7 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
       ? service.index.member(ownerSym.fqn, ['method'], node.name) : undefined;
     if (method && (method.modifiers.includes('static') || !fn!.modifiers.includes('static'))) {
       const prefix = method.modifiers.includes('static') ? 'self::' : '$this->';
-      out.push({ title: `Change to '${prefix}${method.name}()'`, edits: [{ start: node.start, end: node.start, text: prefix }], fixes: 'undefined-function' });
+      out.push({ title: `Change to '${prefix}${method.name}()'`, edits: [{ start: node.start, end: node.start, text: prefix }], fixes: 'undefined-function', preferred: true });
     }
     for (const sym of closest(node.name, reachable, (candidate) => candidate.name)) {
       out.push({ title: `Change to '${sym.name}'`, edits: [{ start: node.start, end: node.end, text: sym.name }], fixes: 'undefined-function', guess: true });
@@ -1746,7 +1767,7 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
   if (cls && methods.length > 0) {
     const edits = await implement(doc, cls, methods, load);
     if (edits.length > 0) {
-      out.push({ title: methods.length === 1 ? `Implement ${methods[0].name}()` : `Implement ${methods.length} missing methods`, edits, fixes: 'unimplemented' });
+      out.push({ title: methods.length === 1 ? `Implement ${methods[0].name}()` : `Implement ${methods.length} missing methods`, edits, fixes: 'unimplemented', preferred: true });
     }
   }
   if (doc.errors.length === 0) {
@@ -1776,15 +1797,16 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
           const armIndent = `${matchIndent}    `;
           const lastArm = matchNode.arms[matchNode.arms.length - 1];
           const needsComma = lastArm !== undefined && !doc.src.slice(lastArm.end, closeBrace).trimStart().startsWith(',');
-          const added = gap.missing.map((item) => `${armIndent}${enumName}::${item.name} => null,`).join('\n');
+          const eol = eolOf(doc.src);
+          const added = gap.missing.map((item) => `${armIndent}${enumName}::${item.name} => null,`).join(eol);
           const edits: Edit[] = [];
           if (needsComma) {
             edits.push({ start: lastArm.end, end: lastArm.end, text: ',' });
           }
           const insertAt = doc.src.lastIndexOf('\n', closeBrace);
           const beforeClose = insertAt >= matchNode.start ? insertAt + 1 : closeBrace;
-          edits.push({ start: beforeClose, end: beforeClose, text: insertAt >= matchNode.start ? `${added}\n` : `\n${added}\n${matchIndent}` });
-          out.push({ title: `Add missing enum ${gap.missing.length === 1 ? 'case' : 'cases'}`, edits, fixes: 'match-enum' });
+          edits.push({ start: beforeClose, end: beforeClose, text: insertAt >= matchNode.start ? `${added}${eol}` : `${eol}${added}${eol}${matchIndent}` });
+          out.push({ title: `Add missing enum ${gap.missing.length === 1 ? 'case' : 'cases'}`, edits, fixes: 'match-enum', preferred: true });
         }
       }
     }

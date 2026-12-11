@@ -357,14 +357,14 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
       made.loads = loads.length > 0 ? loads : undefined;
     }
     for (const property of doc.properties) {
-      sym('property', property.name, node, node.name!, none, { type: resolveType(expand(property.type, made), context, made.fqn), modifiers: ['public'], magic: true }, made);
+      sym('property', property.name, node, node.name!, none, { type: resolveType(expand(property.type, made), context, made.fqn, made.templates), modifiers: ['public'], magic: true }, made);
     }
     for (const method of doc.methods) {
       sym('method', method.name, node, node.name!, none, {
         magic: true,
-        type: resolveType(expand(method.type, made), context, made.fqn),
+        type: resolveType(expand(method.type, made), context, made.fqn, made.templates),
         modifiers: method.isStatic ? ['public', 'static'] : ['public'],
-        params: method.params.map((param) => ({ ...param, type: resolveType(param.type, context, made.fqn), variadic: false, byRef: false })),
+        params: method.params.map((param) => ({ ...param, type: resolveType(expand(param.type, made), context, made.fqn, made.templates), variadic: false, byRef: false })),
       }, made);
     }
     if (node.classKind === 'enum') {

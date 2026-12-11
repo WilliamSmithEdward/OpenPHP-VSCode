@@ -159,7 +159,7 @@ function phpFound(scope?: vscode.Uri): Promise<boolean> {
       const open = vscode.l10n.t('Open Settings');
       void vscode.window.showWarningMessage(
         vscode.l10n.t("PHP was not found at '{0}'. Set openphp.php.executable to the PHP to run, or to a command that runs PHP in a container.", executable), open,
-      ).then((chosen) => chosen === open && vscode.commands.executeCommand('workbench.action.openSettings', 'openphp.php.executable'));
+      ).then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', 'openphp.php.executable'));
       resolve(false);
     });
   });
@@ -348,29 +348,46 @@ async function newFile(request?: vscode.Uri | NewFileRequest): Promise<vscode.Ur
   }
   // Each kind has whole sentences of its own, since a translation may need the kind's word in another form.
   const where = vscode.workspace.asRelativePath(folder);
+  const baseNs = await namespaceOf(folder);
+  const location = baseNs ? `${where} (${baseNs})` : where;
   const words = {
-    class: [vscode.l10n.t('New PHP Class'), vscode.l10n.t('Name of the new class in {0}', where)],
-    interface: [vscode.l10n.t('New PHP Interface'), vscode.l10n.t('Name of the new interface in {0}', where)],
-    trait: [vscode.l10n.t('New PHP Trait'), vscode.l10n.t('Name of the new trait in {0}', where)],
-    enum: [vscode.l10n.t('New PHP Enum'), vscode.l10n.t('Name of the new enum in {0}', where)],
+    class: [vscode.l10n.t('New PHP Class'), vscode.l10n.t('Name of the new class in {0} (supports Subfolder/Name)', location)],
+    interface: [vscode.l10n.t('New PHP Interface'), vscode.l10n.t('Name of the new interface in {0} (supports Subfolder/Name)', location)],
+    trait: [vscode.l10n.t('New PHP Trait'), vscode.l10n.t('Name of the new trait in {0} (supports Subfolder/Name)', location)],
+    enum: [vscode.l10n.t('New PHP Enum'), vscode.l10n.t('Name of the new enum in {0} (supports Subfolder/Name)', location)],
   }[kind];
+  const splitInput = (value: string): string[] => value.replace(/\\/g, '/').split('/').filter((part) => part.length > 0);
   // A name is checked as it is typed: what PHP accepts, and no file of that name already there.
-  const name = asked.name ?? await vscode.window.showInputBox({
+  const rawName = asked.name ?? await vscode.window.showInputBox({
     title: words[0],
     prompt: words[1],
     placeHolder: { class: 'UserRepository', interface: 'Repository', trait: 'HasTimestamps', enum: 'Status' }[kind],
-    validateInput: async (value) => (!/^[A-Za-z_]\w*$/.test(value) ? vscode.l10n.t('Use letters, digits and underscores, not starting with a digit.')
-      : await exists(vscode.Uri.joinPath(folder, `${value}.php`)) ? vscode.l10n.t('{0}.php is already in this folder.', value) : undefined),
+    validateInput: async (value) => {
+      const parts = splitInput(value);
+      if (parts.length === 0 || value.startsWith('/') || value.endsWith('/') || !parts.every((part) => /^[A-Za-z_]\w*$/.test(part))) {
+        return vscode.l10n.t('Use letters, digits and underscores, not starting with a digit.');
+      }
+      const target = vscode.Uri.joinPath(folder, ...parts.slice(0, -1), `${parts[parts.length - 1]}.php`);
+      return await exists(target) ? vscode.l10n.t('{0}.php is already in this folder.', parts.join('/')) : undefined;
+    },
   });
-  if (!name) {
+  if (!rawName) {
     return undefined;
   }
-  const uri = vscode.Uri.joinPath(folder, `${name}.php`);
+  const parts = splitInput(rawName);
+  const dirs = parts.slice(0, -1);
+  const name = parts[parts.length - 1];
+  const targetFolder = dirs.length > 0 ? vscode.Uri.joinPath(folder, ...dirs) : folder;
+  const uri = vscode.Uri.joinPath(targetFolder, `${name}.php`);
   if (await exists(uri)) {
     void vscode.window.showErrorMessage(vscode.l10n.t('{0} already exists.', vscode.workspace.asRelativePath(uri)));
     return undefined;
   }
-  const source = classSource(kind, name, await namespaceOf(folder));
+  if (dirs.length > 0) {
+    await vscode.workspace.fs.createDirectory(targetFolder);
+  }
+  const ns = (await namespaceOf(targetFolder)) ?? (baseNs && dirs.length > 0 ? `${baseNs}\\${dirs.join('\\')}` : baseNs);
+  const source = classSource(kind, name, ns);
   await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(source));
   const editor = await vscode.window.showTextDocument(uri);
   // The caret goes on the opening brace's line, ready for the first member.
@@ -465,7 +482,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
   });
   probe();
 
-  const setExecutable: Action = { label: 'Set openphp.php.executable', icon: 'gear', command: 'workbench.action.openSettings', args: ['openphp.php.executable'] };
+  const setExecutable: Action = { label: 'Set openphp.php.executable', icon: 'gear', command: 'openphp.openSettings', args: ['openphp.php.executable'] };
   const manageTrust: Action = { label: 'Manage Workspace Trust', icon: 'shield', command: 'workbench.trust.manage' };
   /** The PHP file the editor shows, which the current-file actions run. */
   const currentFile = (): string | undefined => {
@@ -541,15 +558,17 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
   // Beside the language name in the status bar: the PHP version the open file is checked against, and the index.
   const versionStatus = vscode.languages.createLanguageStatusItem('openphp.version', { language: 'php' });
   versionStatus.name = vscode.l10n.t('PHP Version');
-  versionStatus.command = { title: vscode.l10n.t('Set'), command: 'workbench.action.openSettings', arguments: ['openphp.php.version'] };
+  versionStatus.command = { title: vscode.l10n.t('Select'), command: 'openphp.selectPhpVersion' };
   const indexStatus = vscode.languages.createLanguageStatusItem('openphp.index', { language: 'php' });
   indexStatus.name = vscode.l10n.t('OpenPHP Index');
   indexStatus.command = { title: vscode.l10n.t('Reindex'), command: 'openphp.reindex' };
   const showVersion = async (): Promise<void> => {
     const uri = vscode.window.activeTextEditor?.document.uri;
-    const version = uri && vscode.workspace.getWorkspaceFolder(uri) ? await phpVersionOf(vscode.Uri.joinPath(uri, '..')) : undefined;
+    const configured = vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', '').trim();
+    const fromSetting = /^\d+\.\d+$/.test(configured);
+    const version = fromSetting ? configured
+      : uri && vscode.workspace.getWorkspaceFolder(uri) ? await phpVersionOf(vscode.Uri.joinPath(uri, '..')) : undefined;
     versionStatus.text = version ? `PHP ${version}` : vscode.l10n.t('PHP version not set');
-    const fromSetting = uri && /^\d+\.\d+$/.test(vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', ''));
     versionStatus.detail = !version ? vscode.l10n.t('From openphp.php.version or composer.json')
       : vscode.l10n.t('From {0}; syntax a later PHP added is reported', fromSetting ? 'openphp.php.version' : 'composer.json');
   };
@@ -681,6 +700,25 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     vscode.commands.registerCommand('openphp.newFile', newFile),
     vscode.commands.registerCommand('openphp.goToTest', goToTest),
     vscode.commands.registerCommand('openphp.reindex', () => vscode.window.withProgress({ location: { viewId: 'openphp.launchpad' } }, () => workspace.scan())),
+    vscode.commands.registerCommand('openphp.selectPhpVersion', async () => {
+      const uri = vscode.window.activeTextEditor?.document.uri;
+      const current = vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', '').trim();
+      const picks: (vscode.QuickPickItem & { value: string })[] = [
+        { label: vscode.l10n.t('Auto (from composer.json)'), description: current === '' ? vscode.l10n.t('current') : undefined, value: '' },
+        ...['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4'].map((ver) => ({
+          label: `PHP ${ver}`,
+          description: current === ver ? vscode.l10n.t('current') : undefined,
+          value: ver,
+        })),
+      ];
+      const chosen = await vscode.window.showQuickPick(picks, { placeHolder: vscode.l10n.t('Select the target PHP version for diagnostics and formatting') });
+      if (!chosen) {
+        return;
+      }
+      const target = vscode.workspace.workspaceFolders?.length ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+      await vscode.workspace.getConfiguration('openphp.php', uri).update('version', chosen.value, target);
+      await showVersion();
+    }),
     vscode.commands.registerCommand('openphp.showLog', () => log.show()),
   ];
 }

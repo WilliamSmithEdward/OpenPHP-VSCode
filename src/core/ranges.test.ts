@@ -47,6 +47,10 @@ describe('folding', () => {
   test('a bracket in a string or a comment is not counted', () => {
     expect(foldLines('<?php\n$a = "{";\n// (\nif ($a) {\n    $b = 1;\n}\n')).toEqual(['4-5']);
   });
+
+  test('alternative colon-syntax control structures fold', () => {
+    expect(foldLines('<?php\nif ($a):\n    echo 1;\nendif;\nforeach ($b as $c):\n    echo $c;\nendforeach;\n')).toEqual(['2-3', '5-6']);
+  });
 });
 
 describe('selection', () => {
@@ -61,5 +65,10 @@ describe('include links', () => {
   test('a path from the file\'s own folder is a link, and a path PHP looks up is not', () => {
     const src = "<?php require __DIR__ . '/lib/a.php'; include_once dirname(__FILE__) . \"/b.php\"; require 'c.php'; require __DIR__ . \"/$x.php\"; require $root . '/d.php';";
     expect(includes(openDoc('file:///a.php', src)).map((link) => `${link.path} ${src.slice(link.span.start, link.span.end)}`)).toEqual(['/lib/a.php /lib/a.php', '/b.php /b.php']);
+  });
+
+  test('dirname(__DIR__) and dirname(__DIR__, 2) resolve to parent folders', () => {
+    const src = "<?php require dirname(__DIR__) . '/vendor/autoload.php'; require dirname(__DIR__, 2) . '/bootstrap.php';";
+    expect(includes(openDoc('file:///a.php', src)).map((link) => link.path)).toEqual(['../vendor/autoload.php', '../../bootstrap.php']);
   });
 });

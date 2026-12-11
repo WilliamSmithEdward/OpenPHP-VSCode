@@ -60,7 +60,7 @@ async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => P
 }
 /** What is read into the index: PHP files, and Magento's di.xml, extension_attributes.xml and events.xml. */
 const INDEXED = '**/{*.php,di.xml,extension_attributes.xml,events.xml}';
-const isMagentoXml = (key: string): boolean => /\/(di|extension_attributes|events)\.xml$/i.test(key);
+const isMagentoXml = (key: string): boolean => /(?:^|[\\/])(di|extension_attributes|events)\.xml$/i.test(key);
 /** A file no name is searched for in. */
 const NO_WORDS = wordFilter('');
 /** How long the file system must be quiet before new and deleted folders are dealt with, so a copy or an install is handled once, whole. */
@@ -136,6 +136,8 @@ export class Workspace implements vscode.Disposable {
   readonly onDidChangeDeclarations = this.declarationsChanged.event;
   private readonly disposables: vscode.Disposable[] = [this.changed, this.declarationsChanged];
   private readonly cacheKey: string;
+  private savingCache: Promise<void> | undefined;
+  private saveCacheAgain = false;
 
   constructor(
     private readonly stubsFolder: vscode.Uri,
@@ -301,7 +303,7 @@ export class Workspace implements vscode.Disposable {
               const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(newUri, INDEXED), this.excludeGlob()))
                 .filter((file) => !this.open.has(file.toString()));
               await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
-            } else if (/\.(php|xml)$/i.test(newUri.path)) {
+            } else if (newUri.path.toLowerCase().endsWith('.php') || isMagentoXml(newUri.toString())) {
               await this.indexFile(newUri, maxSize);
             }
           }
@@ -377,7 +379,7 @@ export class Workspace implements vscode.Disposable {
       if (item.isDirectory()) {
         if (patterns.length > 0) {
           const rel = vscode.workspace.asRelativePath(vscode.Uri.file(full), false);
-          if (matchesAny(rel, patterns) || matchesAny(`${rel}/a/b`, patterns)) {
+          if (matchesAny(rel, patterns) || matchesAny(`${rel}/\0`, patterns)) {
             continue;
           }
         }
@@ -877,6 +879,9 @@ export class Workspace implements vscode.Disposable {
     }
     const key = uri.toString();
     const st = await stat(uri.fsPath).catch(() => undefined);
+    if (this.open.has(key)) {
+      return true;
+    }
     if (!st || st.mtimeMs !== entry.mtimeMs || st.size !== entry.size) {
       return false;
     }
@@ -900,8 +905,32 @@ export class Workspace implements vscode.Disposable {
     return true;
   }
 
-  /** Persists the current local workspace index to storageDir in binary chunks, yielding between chunks. */
+  /** Persists the current local workspace index to storageDir in binary chunks, coalescing concurrent saves. */
   private async saveWorkspaceCache(): Promise<void> {
+    if (this.storageDir?.scheme !== 'file') {
+      return;
+    }
+    if (this.savingCache) {
+      this.saveCacheAgain = true;
+      return this.savingCache;
+    }
+    const run = (async () => {
+      do {
+        this.saveCacheAgain = false;
+        await this.writeWorkspaceCache();
+      } while (this.saveCacheAgain);
+    })();
+    this.savingCache = run;
+    try {
+      await run;
+    } finally {
+      if (this.savingCache === run) {
+        this.savingCache = undefined;
+      }
+    }
+  }
+
+  private async writeWorkspaceCache(): Promise<void> {
     if (this.storageDir?.scheme !== 'file') {
       return;
     }

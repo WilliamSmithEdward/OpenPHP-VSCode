@@ -1231,7 +1231,9 @@ class Keeper
       const whole = new vscode.Range(new vscode.Position(0, 0), document.positionAt(src.length));
       const hints = await vscode.commands.executeCommand<vscode.InlayHint[]>('vscode.executeInlayHintProvider', document.uri, whole);
       const hint = hints.find((candidate) => candidate.position.isEqual(at(document, '$user)')));
-      assert.equal(typeof hint?.label === 'string' ? hint.label : undefined, 'App\\Model\\User ', `the parameter's type should be shown, got ${hints.length} hints`);
+      const hintText = hint ? (typeof hint.label === 'string' ? hint.label : hint.label.map((part) => part.value).join('')) : undefined;
+      assert.equal(hintText, 'App\\Model\\User ', `the parameter's type should be shown, got ${hints.length} hints`);
+      assert.ok(Array.isArray(hint?.label) && hint.label[0].location?.uri.path.endsWith('/User.php'), 'clicking the type inlay hint navigates to User');
       assert.equal(hint?.textEdits?.[0].newText, 'User ', 'accepting the hint declares the type as the import names it');
       const list = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', document.uri, at(document, '$user->', '$user->'.length));
       assert.ok(list.items.some((item) => (typeof item.label === 'string' ? item.label : item.label.label) === 'getName'), 'the members of User should be offered');
@@ -2761,7 +2763,7 @@ suite('OpenPHP settings page', () => {
     const scheme = 'openphp-test-diff-lens';
     const working = await open('src/Service/Greeter.php');
     const workingLenses = (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', working.uri, 100))
-      .map((lens) => `${working.getText(lens.range)}: ${lens.command?.title}`);
+      .map((lens) => `${working.getText(lens.range)}: ${lens.command?.title}`).sort();
     const provider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
       provideTextDocumentContent: () => working.getText(),
     });
@@ -2770,7 +2772,7 @@ suite('OpenPHP settings page', () => {
       const diffDoc = await vscode.workspace.openTextDocument(diffUri);
       await vscode.languages.setTextDocumentLanguage(diffDoc, 'php');
       const diffLenses = (await vscode.commands.executeCommand<vscode.CodeLens[]>('vscode.executeCodeLensProvider', diffUri, 100))
-        .map((lens) => `${diffDoc.getText(lens.range)}: ${lens.command?.title}`);
+        .map((lens) => `${diffDoc.getText(lens.range)}: ${lens.command?.title}`).sort();
       assert.deepEqual(diffLenses, workingLenses);
     } finally {
       provider.dispose();

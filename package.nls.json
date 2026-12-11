@@ -65,6 +65,7 @@
   "commands.browsePhar.title": "Browse PHAR...",
   "commands.reindex.title": "Reindex Workspace",
   "commands.openSettings.title": "Open Settings",
+  "commands.selectPhpVersion.title": "Select PHP Version",
   "commands.showLog.title": "Show Log",
   "commands.copyQualifiedName.title": "Copy Fully Qualified Name",
   "commands.organizeImports.title": "Remove and Sort Imports",
