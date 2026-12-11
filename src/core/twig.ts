@@ -69,15 +69,22 @@ export function twigRefs(src: string): TwigRef[] {
     const start = m.index + m[0].length - m[2].length - 1;
     out.push({ kind: 'template', name: m[2], start, end: start + m[2].length });
   }
+  // Only scan function calls inside Twig expression/tag delimiters so CSS `url(...)` and JS `path(...)` are ignored.
+  const block = /\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
   const tplFn = /\b(?:include|source)\s*\(\s*(['"])([^'"\r\n]+)\1/g;
-  for (let m = tplFn.exec(clean); m; m = tplFn.exec(clean)) {
-    const start = m.index + m[0].length - m[2].length - 1;
-    out.push({ kind: 'template', name: m[2], start, end: start + m[2].length });
-  }
   const routeFn = /\b(?:path|url)\s*\(\s*(['"])([^'"\r\n]+)\1/g;
-  for (let m = routeFn.exec(clean); m; m = routeFn.exec(clean)) {
-    const start = m.index + m[0].length - m[2].length - 1;
-    out.push({ kind: 'route', name: m[2], start, end: start + m[2].length });
+  for (let b = block.exec(clean); b; b = block.exec(clean)) {
+    const chunk = b[0];
+    tplFn.lastIndex = 0;
+    for (let m = tplFn.exec(chunk); m; m = tplFn.exec(chunk)) {
+      const start = b.index + m.index + m[0].length - m[2].length - 1;
+      out.push({ kind: 'template', name: m[2], start, end: start + m[2].length });
+    }
+    routeFn.lastIndex = 0;
+    for (let m = routeFn.exec(chunk); m; m = routeFn.exec(chunk)) {
+      const start = b.index + m.index + m[0].length - m[2].length - 1;
+      out.push({ kind: 'route', name: m[2], start, end: start + m[2].length });
+    }
   }
   return out.sort((a, b) => a.start - b.start);
 }

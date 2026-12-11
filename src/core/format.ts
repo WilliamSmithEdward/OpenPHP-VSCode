@@ -392,7 +392,12 @@ function align(src: string): string {
     } else if (token.kind === 'op' && CLOSERS[token.text]) {
       opens.pop();
     } else if (token.kind === 'op' && (token.text === '=' || token.text === '=>') && (opens[opens.length - 1] ?? -1) === lineOpen.get(line)) {
-      found.set(line, [...(found.get(line) ?? []), n]);
+      let list = found.get(line);
+      if (!list) {
+        list = [];
+        found.set(line, list);
+      }
+      list.push(n);
     }
   }
   const STARTS = /^(const|public|protected|private|static|readonly|final|var|case)$/i;

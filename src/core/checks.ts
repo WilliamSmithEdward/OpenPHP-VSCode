@@ -200,6 +200,7 @@ export function missingEnumCases(service: Service, doc: Doc, node: Match): { enu
   if (cases.length === 0) {
     return undefined;
   }
+  const caseNames = new Set(cases.map((item) => item.name));
   const covered = new Set<string>();
   const targetFqn = enumSym.fqn.toLowerCase();
   const enclosingClass = doc.info.symbols.find((s) => s.kind === 'enum' && s.start <= node.start && node.end <= s.end)?.fqn.toLowerCase();
@@ -209,9 +210,11 @@ export function missingEnumCases(service: Service, doc: Doc, node: Match): { enu
         const raw = cond.class.name.toLowerCase();
         const fqn = raw === 'self' || raw === 'static' ? enclosingClass
           : resolveName(contextAt(doc.info, cond.class.start), cond.class.name, 'class').toLowerCase();
-        if (fqn === targetFqn) {
-          covered.add(cond.member.name);
+        if (fqn !== targetFqn || !caseNames.has(cond.member.name)) {
+          // A class constant on the enum or another class may resolve to any case.
+          return undefined;
         }
+        covered.add(cond.member.name);
       } else {
         // A dynamic condition (variable or call) may cover any remaining case.
         return undefined;

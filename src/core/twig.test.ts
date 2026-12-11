@@ -15,6 +15,8 @@ describe('twig', () => {
     const src = `{% extends 'layout/base.html.twig' %}
 {% include 'partials/_nav.html.twig' %}
 {# {% include 'ignored.html.twig' %} #}
+<style>.bg { background: url('/img/bg.png'); }</style>
+<script>const p = path('not_a_route'); include('not_a_template');</script>
 <a href="{{ path('app_home') }}">{{ url("app_about") }}</a>
 {{ include('partials/_footer.html.twig') }}`;
     expect(twigRefs(src).map((r) => `${r.kind}:${r.name}`)).toEqual([

@@ -1154,12 +1154,21 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
 
   // Flip ternary: `$cond ? $a : $b` -> `!$cond ? $b : $a`.
   if (ternary && ternary.then && span.start === span.end) {
-    const inverted = invertCondition(src, ternary.cond);
-    out.push({
-      title: 'Flip ternary',
-      edits: [{ start: ternary.start, end: ternary.end, text: `${inverted} ? ${text(ternary.else)} : ${text(ternary.then)}` }],
-      refactor: 'rewrite',
-    });
+    let start: number | undefined = ternary.start;
+    for (let open = (src.slice(ternary.cond.end, ternary.then.start).match(/\)/g) ?? []).length; open > 0 && start !== undefined; open--) {
+      start = src.slice(0, start).trimEnd().length - 1;
+      start = src[start] === '(' ? start : undefined;
+    }
+    if (start !== undefined) {
+      const inverted = invertCondition(src, ternary.cond);
+      const nextThen = ternary.else.kind === 'Ternary' && !ternary.else.paren ? `(${text(ternary.else)})` : wrapParen(src, ternary.else);
+      const nextElse = ternary.then.kind === 'Ternary' && !ternary.then.paren ? `(${text(ternary.then)})` : wrapParen(src, ternary.then);
+      out.push({
+        title: 'Flip ternary',
+        edits: [{ start, end: ternary.end, text: `${inverted} ? ${nextThen} : ${nextElse}` }],
+        refactor: 'rewrite',
+      });
+    }
   }
 
   // Invert `if` (swap branches) or convert a trailing `if (cond) { body }` in a void/untyped function to an early return.
@@ -1218,15 +1227,20 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
 
 const FLIP_OP: Record<string, string> = { '===': '!==', '!==': '===', '==': '!=', '!=': '==', '<': '>=', '<=': '>', '>': '<=', '>=': '<' };
 
+function wrapParen(src: string, node: Node): string {
+  const raw = src.slice(node.start, node.end);
+  return 'paren' in node && node.paren ? `(${raw})` : raw;
+}
+
 /** Negates a PHP condition expression cleanly without double negation. */
 function invertCondition(src: string, cond: Node): string {
-  const raw = src.slice(cond.start, cond.end);
   if (cond.kind === 'Unary' && cond.op === '!' && cond.operand) {
-    return src.slice(cond.operand.start, cond.operand.end);
+    return wrapParen(src, cond.operand);
   }
   if (cond.kind === 'Binary' && FLIP_OP[cond.op]) {
-    return `${src.slice(cond.left.start, cond.left.end)} ${FLIP_OP[cond.op]} ${src.slice(cond.right.start, cond.right.end)}`;
+    return `${wrapParen(src, cond.left)} ${FLIP_OP[cond.op]} ${wrapParen(src, cond.right)}`;
   }
+  const raw = src.slice(cond.start, cond.end);
   return ATOMIC.has(cond.kind) ? `!${raw}` : `!(${raw})`;
 }
 
@@ -1340,7 +1354,10 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
     const refPath = pathAt(doc.program, ref.start);
     const callIdx = refPath.findLastIndex((node) => node.kind === 'Call' && node.callee.start <= ref.start && ref.end <= node.callee.end);
     const call = callIdx >= 0 ? refPath[callIdx] as Call : undefined;
-    if (!call || call.args.some((a) => a.spread || a.name)) {
+    if (!call || call.args.some((a) => a.spread || a.name || !a.value)) {
+      return undefined;
+    }
+    if (call.callee.kind === 'Member' && (src.startsWith('?->', call.callee.opEnd - 3) || call.callee.object.kind !== 'Variable' || call.callee.object.name !== '$this')) {
       return undefined;
     }
     // Resolve each parameter's substituted expression for this call site.

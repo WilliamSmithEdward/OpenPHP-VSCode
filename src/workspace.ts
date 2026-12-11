@@ -1028,69 +1028,74 @@ export class Workspace implements vscode.Disposable {
 
   /** Indexes the stubs and every PHP file in the workspace, replacing what was indexed before. */
   scan(): Promise<void> {
-    this.ready = this.ready.then(async () => {
+    this.ready = this.ready.catch(() => undefined).then(async () => {
       const started = Date.now();
       this.indexing = true;
       this.changed.fire();
-      for (const key of [...this.index.files.keys()]) {
-        if (!this.open.has(key)) {
-          this.forget(key);
-        }
-      }
-      const filesPromise = vscode.workspace.findFiles(INDEXED, this.excludeGlob());
-      const [stubsLoaded, cachedWorkspace, extraFiles] = await Promise.all([this.loadStubsCache(), this.loadWorkspaceCache(), this.includedFiles()]);
-      const seen = new Set<string>();
-      const files = [...await filesPromise, ...extraFiles].filter((uri) => {
-        const key = uri.toString();
-        if (this.open.has(key) || seen.has(key)) {
-          return false;
-        }
-        seen.add(key);
-        return true;
-      });
-      const maxSize = this.maxFileSize();
-      const uncachedLocal: vscode.Uri[] = [];
-      const uncachedOther: vscode.Uri[] = [];
-      if (cachedWorkspace) {
-        await runPool(files, CONCURRENCY, async (uri) => {
-          const cached = cachedWorkspace.get(uri.toString());
-          if (cached && await this.restoreCachedFile(uri, cached, maxSize)) {
-            return;
+      try {
+        for (const key of [...this.index.files.keys()]) {
+          if (!this.open.has(key)) {
+            this.forget(key);
           }
-          if (uri.scheme === 'file') {
-            uncachedLocal.push(uri);
-          } else {
-            uncachedOther.push(uri);
+        }
+        const filesPromise = vscode.workspace.findFiles(INDEXED, this.excludeGlob());
+        const [stubsLoaded, cachedWorkspace, extraFiles] = await Promise.all([this.loadStubsCache(), this.loadWorkspaceCache(), this.includedFiles()]);
+        const seen = new Set<string>();
+        const files = [...await filesPromise, ...extraFiles].filter((uri) => {
+          const key = uri.toString();
+          if (this.open.has(key) || seen.has(key)) {
+            return false;
           }
+          seen.add(key);
+          return true;
         });
-      } else {
-        for (const uri of files) {
-          if (uri.scheme === 'file') {
-            uncachedLocal.push(uri);
-          } else {
-            uncachedOther.push(uri);
+        const maxSize = this.maxFileSize();
+        const uncachedLocal: vscode.Uri[] = [];
+        const uncachedOther: vscode.Uri[] = [];
+        if (cachedWorkspace) {
+          await runPool(files, CONCURRENCY, async (uri) => {
+            const cached = cachedWorkspace.get(uri.toString());
+            if (cached && await this.restoreCachedFile(uri, cached, maxSize)) {
+              return;
+            }
+            if (uri.scheme === 'file') {
+              uncachedLocal.push(uri);
+            } else {
+              uncachedOther.push(uri);
+            }
+          });
+        } else {
+          for (const uri of files) {
+            if (uri.scheme === 'file') {
+              uncachedLocal.push(uri);
+            } else {
+              uncachedOther.push(uri);
+            }
           }
         }
+        // Workspace files go first when stubs must be parsed from PHP so cross-file project symbols arrive sooner.
+        await this.indexLocalWithWorkers(uncachedLocal, maxSize);
+        if (uncachedOther.length > 0) {
+          await runPool(uncachedOther, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+        }
+        if (!stubsLoaded) {
+          const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
+          stubs.forEach((uri) => this.stubs.add(uri.toString()));
+          await runPool(stubs, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
+        }
+        // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
+        for (const archive of await vscode.workspace.findFiles('**/*.phar', this.excludeGlob())) {
+          await this.indexArchive(archive, maxSize);
+        }
+        this.indexed = true;
+        this.log.info(`Indexed ${this.index.files.size} files, ${this.index.symbolCount} symbols, in ${Date.now() - started} ms.`);
+        void this.saveWorkspaceCache();
+      } catch (error) {
+        this.log.error(`Indexing failed: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        this.indexing = false;
+        this.changed.fire();
       }
-      // Workspace files go first when stubs must be parsed from PHP so cross-file project symbols arrive sooner.
-      await this.indexLocalWithWorkers(uncachedLocal, maxSize);
-      if (uncachedOther.length > 0) {
-        await runPool(uncachedOther, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
-      }
-      if (!stubsLoaded) {
-        const stubs = (await vscode.workspace.fs.readDirectory(this.stubsFolder)).map(([name]) => vscode.Uri.joinPath(this.stubsFolder, name));
-        stubs.forEach((uri) => this.stubs.add(uri.toString()));
-        await runPool(stubs, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
-      }
-      // A tool shipped as a PHAR, PHPUnit's for one, declares classes the code uses.
-      for (const archive of await vscode.workspace.findFiles('**/*.phar', this.excludeGlob())) {
-        await this.indexArchive(archive, maxSize);
-      }
-      this.indexing = false;
-      this.indexed = true;
-      this.log.info(`Indexed ${this.index.files.size} files, ${this.index.symbolCount} symbols, in ${Date.now() - started} ms.`);
-      this.changed.fire();
-      void this.saveWorkspaceCache();
     });
     return this.ready;
   }
