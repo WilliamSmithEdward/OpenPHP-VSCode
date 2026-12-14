@@ -331,6 +331,10 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
         }
       }
       for (const [norm, uri] of settled) {
+        if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
+          deleteTree(problems, uri);
+          continue;
+        }
         const hit = found.get(norm);
         if (hit && hit.list.length > 0) {
           problems.set(uri, hit.list);
@@ -340,7 +344,11 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       }
       for (const [norm, { uri, list }] of found) {
         if (!settled.has(norm)) {
-          problems.set(uri, list);
+          if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
+            deleteTree(problems, uri);
+          } else {
+            problems.set(uri, list);
+          }
         }
       }
       return report.problems.length;
@@ -504,6 +512,11 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       }),
       { dispose: () => diskPending.forEach((batch) => clearTimeout(batch.timer)) },
       vscode.workspace.onDidSaveTextDocument(onSave),
+      vscode.workspace.onDidCloseTextDocument((document) => {
+        if (document.uri.scheme === 'file' && !existsSync(document.uri.fsPath)) {
+          collections.forEach((problems) => deleteTree(problems, document.uri));
+        }
+      }),
       // A file or folder gone, or moved, takes its problems with it; the next save of the moved file brings them back.
       vscode.workspace.onDidDeleteFiles((event) => event.files.forEach((uri) => collections.forEach((problems) => deleteTree(problems, uri)))),
       vscode.workspace.onDidRenameFiles((event) => event.files.forEach(({ oldUri }) => collections.forEach((problems) => deleteTree(problems, oldUri)))),

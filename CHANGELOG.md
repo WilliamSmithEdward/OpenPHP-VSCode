@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Clear diagnostics immediately when files or folders are deleted (`src/providers.ts`, `src/tools.ts`):**
+  - Watch external file/folder deletions (terminal, `git`, AI agents) in `registerDiagnostics`, cancel pending debounce timers on delete/rename, use case-insensitive Windows prefix matching, and refuse to publish OpenPHP diagnostics for `file:` documents that no longer exist on disk (even while their editor tab remains open).
+  - Guard `tools.ts:analyse()` against resurrecting PHPStan, Psalm, or PHP_CodeSniffer diagnostics for files deleted while an analyzer run was in flight, and prune missing files when their tabs close.
+
 ## 1.2.0
 
 - **PHP 8.x language support & PHPDoc intelligence:**

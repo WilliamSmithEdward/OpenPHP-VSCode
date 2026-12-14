@@ -1,4 +1,5 @@
 /** The editor's language features. Each provider is a thin adapter: the answers come from the core service. */
+import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { actions, docTemplate, fixAll, importMissingClasses } from './core/actions';
 import { check as runChecks, unsilenced } from './core/checks';
@@ -523,8 +524,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      if (document.isClosed || !diagnosed(document.uri)) {
+      if (document.isClosed || !diagnosed(document.uri) || (document.uri.scheme === 'file' && !existsSync(document.uri.fsPath))) {
         diagnostics.delete(document.uri);
+        fromDisk.delete(key);
         return;
       }
       diagnostics.set(document.uri, diagnose(workspace.doc(document), document.uri));
@@ -611,19 +613,29 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       diagnostics.delete(vscode.Uri.parse(key));
       fromDisk.delete(key);
     }
+    for (const [existing] of diagnostics) {
+      if (existing.scheme === 'file' && !existsSync(existing.fsPath)) {
+        diagnostics.delete(existing);
+        fromDisk.delete(existing.toString());
+      }
+    }
     let since = Date.now();
     for (let i = 0; i < keys.length; i++) {
       const uri = vscode.Uri.parse(keys[i]);
-      if (uri.scheme !== 'file' || !diagnosed(uri)) {
-        if (fromDisk.delete(keys[i])) {
-          diagnostics.delete(uri);
-        }
+      if (uri.scheme !== 'file' || !diagnosed(uri) || !existsSync(uri.fsPath)) {
+        fromDisk.delete(keys[i]);
+        diagnostics.delete(uri);
         continue;
       }
       await readFolder(uri);
       const doc = await workspace.docAt(keys[i]);
       if (mine !== run) {
         return;
+      }
+      if (!existsSync(uri.fsPath)) {
+        fromDisk.delete(keys[i]);
+        diagnostics.delete(uri);
+        continue;
       }
       if (doc && !vscode.workspace.textDocuments.some((document) => document.uri.toString() === keys[i])) {
         diagnostics.set(uri, diagnose(doc, uri));
@@ -656,12 +668,41 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     checkWorkspaceSoon();
   };
 
+  const isWin = process.platform === 'win32';
+  const uriKey = (uri: string): string => (isWin ? uri.toLowerCase() : uri);
+  const clearTree = (uri: vscode.Uri): void => {
+    const target = uriKey(uri.toString());
+    const prefix = `${target}/`;
+    for (const [key, timer] of [...timers]) {
+      const norm = uriKey(key);
+      if (norm === target || norm.startsWith(prefix)) {
+        clearTimeout(timer);
+        timers.delete(key);
+      }
+    }
+    for (const key of [...fromDisk]) {
+      const norm = uriKey(key);
+      if (norm === target || norm.startsWith(prefix)) {
+        fromDisk.delete(key);
+      }
+    }
+    for (const [existing] of diagnostics) {
+      const norm = uriKey(existing.toString());
+      if (norm === target || norm.startsWith(prefix)) {
+        diagnostics.delete(existing);
+      }
+    }
+  };
+  const deleteWatcher = vscode.workspace.createFileSystemWatcher('**', true, true, false);
+
   return [
     diagnostics,
     manifests,
     manifests.onDidChange(reread),
     manifests.onDidCreate(reread),
     manifests.onDidDelete(reread),
+    deleteWatcher,
+    deleteWatcher.onDidDelete(clearTree),
     lensesChanged,
     inlayHintsChanged,
     workspace.onDidChange(() => {
@@ -681,32 +722,8 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       checkWorkspaceSoon();
     }),
     // Clear diagnostics immediately when files or folders are renamed or deleted.
-    vscode.workspace.onDidDeleteFiles((event) => {
-      for (const uri of event.files) {
-        const prefix = `${uri.toString()}/`;
-        diagnostics.delete(uri);
-        fromDisk.delete(uri.toString());
-        for (const key of [...fromDisk]) {
-          if (key.startsWith(prefix)) {
-            diagnostics.delete(vscode.Uri.parse(key));
-            fromDisk.delete(key);
-          }
-        }
-      }
-    }),
-    vscode.workspace.onDidRenameFiles((event) => {
-      for (const { oldUri } of event.files) {
-        const prefix = `${oldUri.toString()}/`;
-        diagnostics.delete(oldUri);
-        fromDisk.delete(oldUri.toString());
-        for (const key of [...fromDisk]) {
-          if (key.startsWith(prefix)) {
-            diagnostics.delete(vscode.Uri.parse(key));
-            fromDisk.delete(key);
-          }
-        }
-      }
-    }),
+    vscode.workspace.onDidDeleteFiles((event) => event.files.forEach(clearTree)),
+    vscode.workspace.onDidRenameFiles((event) => event.files.forEach(({ oldUri }) => clearTree(oldUri))),
     // A closed file keeps its problems only when the whole workspace is checked, from what is on disk.
     vscode.workspace.onDidCloseTextDocument((document) => {
       const key = document.uri.toString();
