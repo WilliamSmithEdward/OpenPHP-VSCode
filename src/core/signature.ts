@@ -135,40 +135,70 @@ export function changeSignatureEdits(
     }
   }
   if (renames.size > 0) {
-    const roots: Node[] = fn.body ?? (fn.expr ? [fn.expr] : []);
-    for (const root of roots) {
-      walk(root, (node, ancestors) => {
-        if (node.kind === 'Class' || (node.kind === 'Function' && node.body)) {
+    const renameIn = (nodes: Node[], active: Map<string, string>): void => {
+      if (active.size === 0) {
+        return;
+      }
+      for (const root of nodes) {
+        walk(root, (node, ancestors) => {
+          if (node.kind === 'Class') {
+            return false;
+          }
           if (node.kind === 'Function') {
-            for (const useVar of node.uses ?? []) {
-              const replacement = renames.get(useVar.name);
+            const shadowed = new Set(node.params.map((p) => p.name.name));
+            if (node.body) {
+              // Closure: rename matching `use ($x)` captures and propagate non-shadowed captures into the body.
+              const captured = new Map<string, string>();
+              for (const useVar of node.uses ?? []) {
+                const replacement = active.get(useVar.name);
+                if (replacement) {
+                  add(declDoc.uri, useVar.start, useVar.end, replacement);
+                  if (!shadowed.has(useVar.name)) {
+                    captured.set(useVar.name, replacement);
+                  }
+                }
+              }
+              if (captured.size > 0) {
+                renameIn(node.body, captured);
+              }
+            } else if (node.expr) {
+              // Arrow function: inherits outer scope except parameters it shadows.
+              const remaining = new Map<string, string>();
+              for (const [k, v] of active) {
+                if (!shadowed.has(k)) {
+                  remaining.set(k, v);
+                }
+              }
+              if (remaining.size > 0) {
+                renameIn([node.expr], remaining);
+              }
+            }
+            return false;
+          }
+          if (node.kind === 'Variable') {
+            const parent = ancestors[ancestors.length - 1];
+            if (!(parent?.kind === 'Static' && parent.member === node)) {
+              const replacement = active.get(node.name);
               if (replacement) {
-                add(declDoc.uri, useVar.start, useVar.end, replacement);
+                add(declDoc.uri, node.start, node.end, replacement);
               }
             }
           }
-          return false;
-        }
-        if (node.kind === 'Variable') {
-          const parent = ancestors[ancestors.length - 1];
-          if (!(parent?.kind === 'Static' && parent.member === node)) {
-            const replacement = renames.get(node.name);
-            if (replacement) {
-              add(declDoc.uri, node.start, node.end, replacement);
-            }
-          }
-        }
-        return true;
-      });
-    }
+          return true;
+        });
+      }
+    };
+    const roots: Node[] = fn.body ?? (fn.expr ? [fn.expr] : []);
+    renameIn(roots, renames);
   }
 
   // 3. Update every call site across all provided documents.
   const target = { syms: [sym], start: sym.nameStart, end: sym.nameEnd };
   const origParamNames = fn.params.map((p) => p.name.name.slice(1));
-  const seenCalls = new Set<string>();
   for (const callDoc of callDocs) {
     const refs = service.references(callDoc, target);
+    const callNodes: (Call | New)[] = [];
+    const seenStarts = new Set<number>();
     for (const ref of refs) {
       if (callDoc.uri === declDoc.uri && ref.start === sym.nameStart) {
         continue;
@@ -183,15 +213,24 @@ export function changeSignatureEdits(
         }
         return false;
       });
-      if (!callNode || callNode.argsStart === undefined || callNode.args.some((arg) => arg.spread || !arg.value)) {
+      if (!callNode || callNode.argsStart === undefined || callNode.args.some((arg) => arg.spread || !arg.value) || seenStarts.has(callNode.start)) {
         continue;
       }
-      const callKey = `${callDoc.uri}:${callNode.start}`;
-      if (seenCalls.has(callKey)) {
-        continue;
+      seenStarts.add(callNode.start);
+      callNodes.push(callNode);
+    }
+    // Process innermost calls first so nested calls like `foo(foo(1, 2), 3)` compose cleanly into one non-overlapping edit.
+    callNodes.sort((a, b) => (a.end - a.start) - (b.end - b.start));
+    const callEdits: { start: number; end: number; text: string }[] = [];
+    const sliceWithInner = (start: number, end: number): string => {
+      const inner = callEdits.filter((e) => e.start >= start && e.end <= end).sort((a, b) => b.start - a.start);
+      let text = callDoc.src.slice(start, end);
+      for (const e of inner) {
+        text = text.slice(0, e.start - start) + e.text + text.slice(e.end - start);
       }
-      seenCalls.add(callKey);
-
+      return text;
+    };
+    for (const callNode of callNodes) {
       // Map original parameter index -> argument text (preserving whether it was named).
       const byOrig = new Map<number, { text: string; named: boolean }>();
       let posIndex = 0;
@@ -202,10 +241,10 @@ export function changeSignatureEdits(
         if (arg.name) {
           const idx = origParamNames.indexOf(arg.name.name);
           if (idx >= 0) {
-            byOrig.set(idx, { text: callDoc.src.slice(arg.value.start, arg.value.end), named: true });
+            byOrig.set(idx, { text: sliceWithInner(arg.value.start, arg.value.end), named: true });
           }
         } else {
-          byOrig.set(posIndex++, { text: callDoc.src.slice(arg.value.start, arg.value.end), named: false });
+          byOrig.set(posIndex++, { text: sliceWithInner(arg.value.start, arg.value.end), named: false });
         }
       }
 
@@ -231,9 +270,19 @@ export function changeSignatureEdits(
         built.pop();
       }
       const closeParen = callDoc.src.lastIndexOf(')', callNode.end - 1);
-      if (closeParen > callNode.argsStart) {
-        add(callDoc.uri, callNode.argsStart + 1, closeParen, built.map((item) => item.text).join(', '));
+      if (closeParen > callNode.argsStart!) {
+        const editStart = callNode.argsStart! + 1;
+        // Remove any inner call edits now subsumed by this outer call edit.
+        for (let i = callEdits.length - 1; i >= 0; i--) {
+          if (callEdits[i].start >= editStart && callEdits[i].end <= closeParen) {
+            callEdits.splice(i, 1);
+          }
+        }
+        callEdits.push({ start: editStart, end: closeParen, text: built.map((item) => item.text).join(', ') });
       }
+    }
+    for (const e of callEdits) {
+      add(callDoc.uri, e.start, e.end, e.text);
     }
   }
 

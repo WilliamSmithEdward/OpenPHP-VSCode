@@ -5,6 +5,13 @@
 - **Clear diagnostics immediately when files or folders are deleted (`src/providers.ts`, `src/tools.ts`):**
   - Watch external file/folder deletions (terminal, `git`, AI agents) in `registerDiagnostics`, cancel pending debounce timers on delete/rename, use case-insensitive Windows prefix matching, and refuse to publish OpenPHP diagnostics for `file:` documents that no longer exist on disk (even while their editor tab remains open).
   - Guard `tools.ts:analyse()` against resurrecting PHPStan, Psalm, or PHP_CodeSniffer diagnostics for files deleted while an analyzer run was in flight, and prune missing files when their tabs close.
+- **UI/UX polish, PHP 8.x correctness, and editor performance (`src/core/service.ts`, `src/core/actions.ts`, `src/core/signature.ts`, `src/core/settings.ts`, `src/settings.ts`, `src/profiler.ts`, `src/providers.ts`, `src/tools.ts`, `src/launchpad.ts`, `src/testing.ts`, `src/workspace.ts`, `src/blade.ts`, `package.nls.json`):**
+  - Support PHP 8.1/8.2 intersection (`A&B`) and DNF (`(A&B)|null`) types in member completion, hover, and type inference, and type PHP 8.1 first-class callables (`fn(...)`, `$obj->m(...)`) as `\Closure`.
+  - Fix Change Signature parameter renaming inside closure `use ($param)` bodies, ignore shadowed arrow-function parameters, and compose nested call-site edits (`foo(foo(1, 2), 3)`) without overlapping ranges.
+  - Eliminate duplicate full-file AST walks/lexes and O(N_classes) index scans on every cursor move in `provideCodeActions` / `actions.ts`, deduplicate `exists()` and route scans in `laravelLinks()`, avoid churning `closedDocs` during background `checkWorkspace()` sweeps, and normalize Windows URI casing in `Workspace.forgetTree()` / `within()` / `reconcileFolder()` and `blade.ts:wireValues()`.
+  - Surface silent non-zero test runner startup failures in the Test Explorer when PHPUnit/Pest exits before emitting TeamCity events.
+  - Polish OpenPHP Settings webview: fix silent config dirty-write on input blur, display manifest `enumItemLabels`, enforce string `pattern` regex validation with inline errors, add High Contrast theme borders, highlight search terms in descriptions, guard `Reset section` with a confirmation modal, and route all remaining labels through `vscode.l10n.t`.
+  - Polish Xdebug Profile view (code-formatted tooltips so underscores do not mangle Markdown, orange heat icons in the tree, total cost + sort mode + truncation notice in the view header), localize Quick Fix titles, show live analyzer problem counts in the Language Status Bar with an `Open Settings` button on missing-analyzer warnings, show the resolved `composer.json` PHP version in `Auto` for `openphp.selectPhpVersion`, and point walkthrough links to OpenPHP Settings.
 
 ## 1.2.0
 

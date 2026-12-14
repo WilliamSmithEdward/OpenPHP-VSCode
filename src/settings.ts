@@ -157,6 +157,16 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
           if (!section) {
             return;
           }
+          const resetBtn = vscode.l10n.t('Reset Section');
+          const scopeLabel = scope === 'workspace' ? vscode.l10n.t('Workspace') : vscode.l10n.t('User');
+          const chosen = await vscode.window.showWarningMessage(
+            vscode.l10n.t('Reset all settings in "{0}" ({1} scope) to their defaults?', section.title, scopeLabel),
+            { modal: true },
+            resetBtn,
+          );
+          if (chosen !== resetBtn) {
+            return;
+          }
           const cfg = vscode.workspace.getConfiguration('openphp');
           const target = targetFor(scope);
           for (const item of section.settings) {
@@ -301,6 +311,11 @@ function uiStrings(): Record<string, string> {
     emptyList: vscode.l10n.t('No items configured'),
     emptyRules: vscode.l10n.t('No severity overrides configured'),
     defaultPrefix: vscode.l10n.t('Default:'),
+    browse: vscode.l10n.t('Browse...'),
+    test: vscode.l10n.t('Test'),
+    testing: vscode.l10n.t('Testing...'),
+    wrappingDisabled: vscode.l10n.t('wrapping disabled'),
+    columns: vscode.l10n.t('columns'),
   };
 }
 
@@ -340,6 +355,29 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     --modified: var(--vscode-settings-modifiedItemIndicator, var(--accent));
     --danger: var(--vscode-errorForeground, #f14c4c);
     --code-bg: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--fg) 8%, transparent));
+  }
+
+  body.vscode-high-contrast,
+  body.vscode-high-contrast-light {
+    --border: var(--vscode-contrastBorder, var(--fg));
+    --border-strong: var(--vscode-contrastBorder, var(--fg));
+    --input-border: var(--vscode-contrastBorder, var(--fg));
+  }
+  body.vscode-high-contrast .card,
+  body.vscode-high-contrast-light .card,
+  body.vscode-high-contrast .switch-track,
+  body.vscode-high-contrast-light .switch-track,
+  body.vscode-high-contrast .segmented,
+  body.vscode-high-contrast-light .segmented,
+  body.vscode-high-contrast .btn,
+  body.vscode-high-contrast-light .btn,
+  body.vscode-high-contrast .chip,
+  body.vscode-high-contrast-light .chip {
+    border-color: var(--vscode-contrastBorder, var(--fg));
+  }
+  body.vscode-high-contrast .segmented button.active,
+  body.vscode-high-contrast-light .segmented button.active {
+    outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, var(--fg)));
   }
 
   * { box-sizing: border-box; }
@@ -1145,6 +1183,15 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     );
     html = html.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
     html = html.replace(/\`([^\`]+)\`/g, '<code>$1</code>');
+    const terms = state.query.trim().split(/\\s+/).filter(Boolean);
+    if (terms.length > 0) {
+      const pattern = terms.map((t) => t.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')).join('|');
+      const re = new RegExp(pattern, 'gi');
+      html = html.replace(/(<[^>]+>)|([^<]+)/g, (match, tag, plain) => {
+        if (tag) return tag;
+        return plain.replace(re, (m) => '<mark class="hl">' + m + '</mark>');
+      });
+    }
     return html;
   }
 
@@ -1173,7 +1220,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       return n + ' B';
     }
     if (schema.key === 'openphp.format.wrapAt') {
-      return n === 0 ? 'wrapping disabled' : n + ' columns';
+      return n === 0 ? (state.strings.wrappingDisabled || 'wrapping disabled') : n + ' ' + (state.strings.columns || 'columns');
     }
     return '';
   }
@@ -1263,32 +1310,33 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     }
 
     if (schema.kind === 'enum' && Array.isArray(schema.enumValues)) {
-      const shortEnough = schema.enumValues.length <= 4 && schema.enumValues.every((v) => v.length <= 14);
+      const labelOf = (opt, i) => (Array.isArray(schema.enumItemLabels) && schema.enumItemLabels[i]) ? schema.enumItemLabels[i] : opt;
+      const shortEnough = schema.enumValues.length <= 4 && schema.enumValues.every((v, i) => labelOf(v, i).length <= 16);
       const wrap = document.createElement('div');
       wrap.className = 'control-row';
       if (shortEnough) {
         const seg = document.createElement('div');
         seg.className = 'segmented';
-        for (const opt of schema.enumValues) {
+        schema.enumValues.forEach((opt, i) => {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.textContent = opt;
+          btn.textContent = labelOf(opt, i);
           if (String(value) === opt) btn.className = 'active';
           btn.addEventListener('click', () => sendUpdate(schema.key, opt, true));
           seg.appendChild(btn);
-        }
+        });
         wrap.appendChild(seg);
       } else {
         const sel = document.createElement('select');
         sel.className = 'select-input';
         sel.setAttribute('aria-label', schema.title);
-        for (const opt of schema.enumValues) {
+        schema.enumValues.forEach((opt, i) => {
           const o = document.createElement('option');
           o.value = opt;
-          o.textContent = opt;
+          o.textContent = labelOf(opt, i);
           if (String(value) === opt) o.selected = true;
           sel.appendChild(o);
-        }
+        });
         sel.addEventListener('change', () => sendUpdate(schema.key, sel.value, true));
         wrap.appendChild(sel);
       }
@@ -1342,7 +1390,8 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       input.type = 'text';
       input.className = 'text-input';
       input.dataset.focusId = 'str:' + schema.key;
-      input.value = typeof value === 'string' ? value : '';
+      const initialText = typeof value === 'string' ? value : '';
+      input.value = initialText;
       input.placeholder = typeof schema.defaultValue === 'string' && schema.defaultValue
         ? schema.defaultValue
         : '';
@@ -1351,18 +1400,20 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') sendUpdate(schema.key, input.value, true);
       });
-      input.addEventListener('blur', () => sendUpdate(schema.key, input.value, true));
+      input.addEventListener('blur', () => {
+        if (input.value !== initialText) sendUpdate(schema.key, input.value, true);
+      });
       wrap.appendChild(input);
       if (schema.key === 'openphp.php.executable' || schema.key === 'openphp.composer.executable') {
         const browse = document.createElement('button');
         browse.type = 'button';
         browse.className = 'btn';
-        browse.textContent = 'Browse...';
+        browse.textContent = state.strings.browse || 'Browse...';
         browse.addEventListener('click', () => vscode.postMessage({ type: 'browseExecutable', key: schema.key }));
         const test = document.createElement('button');
         test.type = 'button';
         test.className = 'btn';
-        test.textContent = 'Test';
+        test.textContent = state.strings.test || 'Test';
         test.addEventListener('click', () => {
           testResults[schema.key] = { pending: true };
           render();
@@ -1372,13 +1423,19 @@ function renderHtml(webview: vscode.Webview, version: string): string {
         wrap.appendChild(test);
       }
       cardBody.appendChild(wrap);
+      if (err) {
+        const e = document.createElement('div');
+        e.className = 'field-error';
+        e.textContent = err;
+        cardBody.appendChild(e);
+      }
       const tested = testResults[schema.key];
       if (tested) {
         const note = document.createElement('div');
         note.className = 'default-hint';
         note.style.marginTop = '6px';
         if (tested.pending) {
-          note.textContent = 'Testing...';
+          note.textContent = state.strings.testing || 'Testing...';
         } else {
           note.style.color = tested.ok ? 'var(--vscode-testing-iconPassed, var(--vscode-charts-green))' : 'var(--vscode-errorForeground)';
           note.textContent = (tested.ok ? '✓ ' : '✗ ') + (tested.output || '');

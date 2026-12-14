@@ -622,22 +622,23 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     let since = Date.now();
     for (let i = 0; i < keys.length; i++) {
       const uri = vscode.Uri.parse(keys[i]);
-      if (uri.scheme !== 'file' || !diagnosed(uri) || !existsSync(uri.fsPath)) {
-        fromDisk.delete(keys[i]);
-        diagnostics.delete(uri);
+      if (uri.scheme !== 'file' || !diagnosed(uri)) {
+        if (fromDisk.delete(keys[i])) {
+          diagnostics.delete(uri);
+        }
         continue;
       }
       await readFolder(uri);
-      const doc = await workspace.docAt(keys[i]);
+      const doc = await workspace.docAt(keys[i], false);
       if (mine !== run) {
         return;
       }
-      if (!existsSync(uri.fsPath)) {
+      if (!doc) {
         fromDisk.delete(keys[i]);
         diagnostics.delete(uri);
         continue;
       }
-      if (doc && !vscode.workspace.textDocuments.some((document) => document.uri.toString() === keys[i])) {
+      if (!vscode.workspace.textDocuments.some((document) => document.uri.toString() === keys[i])) {
         diagnostics.set(uri, diagnose(doc, uri));
         fromDisk.add(keys[i]);
       }
@@ -757,7 +758,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         // Fix All, and `source.fixAll` in `editor.codeActionsOnSave`, ask for this alone.
         if (context.only && vscode.CodeActionKind.SourceFixAll.contains(context.only)) {
           const edits = fixAll(doc);
-          const made = new vscode.CodeAction('Fix all: remove unused imports', FIX_ALL);
+          const made = new vscode.CodeAction(vscode.l10n.t('Fix all: remove unused imports'), FIX_ALL);
           made.edit = new vscode.WorkspaceEdit();
           made.edit.set(document.uri, edits.map((edit) => vscode.TextEdit.replace(rangeOf(doc, edit), edit.text)));
           return edits.length > 0 ? [made] : [];
@@ -780,7 +781,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           if (text === undefined && fileName === undefined) {
             return [];
           }
-          const made = new vscode.CodeAction(text === undefined ? `Rename the file to ${fileName}` : `Change to ${text}`, vscode.CodeActionKind.QuickFix);
+          const made = new vscode.CodeAction(text === undefined ? vscode.l10n.t('Rename the file to {0}', fileName!) : vscode.l10n.t('Change to {0}', text), vscode.CodeActionKind.QuickFix);
           const edit = new vscode.WorkspaceEdit();
           if (text === undefined) {
             edit.renameFile(document.uri, vscode.Uri.joinPath(document.uri, '..', fileName!), { overwrite: false });
@@ -804,16 +805,16 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           let title: string | undefined;
           if (diagnostic.source === 'OpenPHP' && code) {
             comment = `// openphp-ignore-next-line ${code}`;
-            title = `Ignore '${code}' on this line`;
+            title = vscode.l10n.t("Ignore '{0}' on this line", code);
           } else if (diagnostic.source === 'PHPStan') {
             comment = code ? `/** @phpstan-ignore ${code} */` : '// @phpstan-ignore-next-line';
-            title = code ? `Ignore PHPStan '${code}' on this line` : 'Ignore PHPStan error on this line';
+            title = code ? vscode.l10n.t("Ignore PHPStan '{0}' on this line", code) : vscode.l10n.t('Ignore PHPStan error on this line');
           } else if (diagnostic.source === 'Psalm' && code) {
             comment = `/** @psalm-suppress ${code} */`;
-            title = `Suppress Psalm '${code}' on this line`;
+            title = vscode.l10n.t("Suppress Psalm '{0}' on this line", code);
           } else if (diagnostic.source === 'PHP_CodeSniffer' && code) {
             comment = `// phpcs:ignore ${code}`;
-            title = `Ignore PHP_CodeSniffer '${code}' on this line`;
+            title = vscode.l10n.t("Ignore PHP_CodeSniffer '{0}' on this line", code);
           }
           if (!comment || !title) {
             return [];
@@ -847,8 +848,8 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             extra.push(change);
           }
         }
-        // Offer file-wide "Import missing classes" in the Source Action menu regardless of cursor position.
-        if ((!context.only || context.only.intersects(vscode.CodeActionKind.Source)) && !offered.some((action) => action.wholeFile && action.fixes === 'undefined-class')) {
+        // Offer file-wide "Import missing classes" in the Source Action menu without scanning the whole index on every cursor move.
+        if (context.only?.intersects(vscode.CodeActionKind.Source) && !offered.some((action) => action.wholeFile && action.fixes === 'undefined-class')) {
           const missing = importMissingClasses(service, doc, 1);
           if (missing) {
             const made = new vscode.CodeAction(missing.title, ADD_MISSING_IMPORTS);

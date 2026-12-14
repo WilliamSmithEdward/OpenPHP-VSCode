@@ -56,6 +56,16 @@ async function laravelLinks(workspace: Workspace, document: vscode.TextDocument)
     made.tooltip = vscode.l10n.t('Open {0}', vscode.workspace.asRelativePath(file));
     links.push(made);
   };
+  const existsMemo = new Map<string, Thenable<boolean>>();
+  const hasFile = (target: vscode.Uri): Thenable<boolean> => {
+    const key = target.toString();
+    let pending = existsMemo.get(key);
+    if (!pending) {
+      pending = exists(target);
+      existsMemo.set(key, pending);
+    }
+    return pending;
+  };
   const views = viewReferences(text);
   const folder = views.length ? await nearest(document, 'resources', 'views') : undefined;
   for (const reference of views) {
@@ -63,7 +73,7 @@ async function laravelLinks(workspace: Workspace, document: vscode.TextDocument)
     if (folder) {
       for (const file of viewFiles(reference.view)) {
         const target = vscode.Uri.joinPath(folder, ...file.split('/'));
-        if (await exists(target)) {
+        if (await hasFile(target)) {
           link(reference.start, reference.end, target, target);
           matched = true;
           break;
@@ -95,7 +105,7 @@ async function laravelLinks(workspace: Workspace, document: vscode.TextDocument)
       } else if (viewsRoot) {
         const parts = name.split('.');
         const viewUri = vscode.Uri.joinPath(viewsRoot, 'livewire', ...parts.slice(0, -1), `${parts[parts.length - 1]}.blade.php`);
-        if (await exists(viewUri)) {
+        if (await hasFile(viewUri)) {
           link(start, end, viewUri, viewUri);
         }
       }
@@ -138,13 +148,18 @@ async function laravelLinks(workspace: Workspace, document: vscode.TextDocument)
   const lang = named.some((reference) => reference.kind === 'lang') && locale
     ? (await nearest(document, 'lang', locale)) ?? (await nearest(document, 'resources', 'lang', locale)) : undefined;
   const routeFiles = named.some((reference) => reference.kind === 'route') ? await routeSources(document) : [];
+  const routeTexts = routeFiles.length > 0
+    ? await Promise.all(routeFiles.map(async ({ file, kind }) => ({ file, kind, text: (await source(file)) ?? '' })))
+    : [];
+  const routeCache = new Map<string, { file: vscode.Uri; text: string; at: number }[]>();
   for (const reference of named) {
     if (reference.kind === 'route') {
       // A name written in more than one place, or not at all, is left without a link.
-      const places = (await Promise.all(routeFiles.map(async ({ file, kind }) => {
-        const text = (await source(file)) ?? '';
-        return routeNameOffsets(text, reference.name, kind).map((at) => ({ file, text, at }));
-      }))).flat();
+      let places = routeCache.get(reference.name);
+      if (!places) {
+        places = routeTexts.flatMap(({ file, kind, text }) => routeNameOffsets(text, reference.name, kind).map((at) => ({ file, text, at })));
+        routeCache.set(reference.name, places);
+      }
       if (places.length === 1) {
         linkAt(reference, places[0].file, places[0].text, places[0].at);
       }
@@ -500,7 +515,10 @@ function livewireMembers(workspace: Workspace, cls: string, kind: 'property' | '
 async function wireValues(workspace: Workspace, document: vscode.TextDocument, position: vscode.Position): Promise<vscode.CompletionItem[] | undefined> {
   const at = wireValueAt(document.getText(), document.offsetAt(position));
   const views = at && await nearest(document, 'resources', 'views');
-  const component = views && document.uri.path.startsWith(`${views.path}/`) ? livewireOfView(document.uri.path.slice(views.path.length + 1)) : undefined;
+  const inViews = views && (process.platform === 'win32'
+    ? document.uri.path.toLowerCase().startsWith(`${views.path.toLowerCase()}/`)
+    : document.uri.path.startsWith(`${views.path}/`));
+  const component = inViews ? livewireOfView(document.uri.path.slice(views.path.length + 1)) : undefined;
   if (!at || !component || /^(key|ignore|loading|target|poll|init|dirty|offline|transition|stream|replace|cloak|navigate|current|show|text)$/.test(at.directive)) {
     return undefined;
   }

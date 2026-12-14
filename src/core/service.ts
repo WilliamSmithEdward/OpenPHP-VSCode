@@ -329,9 +329,27 @@ export function paramsEnd(src: string, fn: FunctionDecl, uses = true): number | 
 const union = (...types: (string | undefined)[]): string | undefined =>
   [...new Set(types.flatMap((type) => (type ? splitTop(type, '|') : [])))].join('|') || undefined;
 
+/** Splits a union, intersection, or DNF type into its atomic type parts (stripping outer parens). */
+function atomicParts(type: string | undefined): string[] {
+  const out: string[] = [];
+  for (const branch of splitTop(type ?? '', '|')) {
+    let inner = branch.trim();
+    while (inner.startsWith('(') && inner.endsWith(')')) {
+      inner = inner.slice(1, -1).trim();
+    }
+    for (const part of splitTop(inner, '&')) {
+      const clean = part.trim();
+      if (clean) {
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
 /** The classes in a type, as fully qualified names. Scalars, arrays and unresolved names drop out. */
 function classParts(type: string | undefined): string[] {
-  return splitTop(type ?? '', '|')
+  return atomicParts(type)
     .map((part) => part.replace(/^\?/, '').replace(/<.*$/, ''))
     .filter((part) => part.startsWith('\\') && !part.endsWith(']'))
     .map((part) => part.slice(1));
@@ -802,7 +820,7 @@ export class Service {
 
   /** The type of a member of each class in `type`. `call` is the call that reaches it, when it is one. */
   private memberType(type: string | undefined, kinds: SymKind[], name: string, call?: { doc: Doc; node: Call; depth: number }): string | undefined {
-    return union(...splitTop(type ?? '', '|').map((part) => {
+    return union(...atomicParts(type).map((part) => {
       const [fqn] = classParts(part);
       const member = fqn === undefined ? undefined : this.index.member(fqn, kinds, name);
       const binding = member?.type ? this.receiverBinding(part, member) : undefined;
@@ -1055,6 +1073,10 @@ export class Service {
         return expr.member.name.toLowerCase() === 'class' ? 'string' : this.memberType(owner, ['classConst', 'case'], expr.member.name);
       }
       case 'Call': {
+        // PHP 8.1 first-class callable syntax (`strlen(...)`, `$obj->m(...)`, `Foo::create(...)`) always yields a Closure.
+        if (expr.args.length === 1 && !expr.args[0].value) {
+          return '\\Closure';
+        }
         const callee = expr.callee;
         if (callee.paren) {
           return undefined;
