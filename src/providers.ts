@@ -870,12 +870,14 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             const created = vscode.Uri.joinPath(document.uri, '..', action.created.name);
             made.edit.createFile(created);
             made.edit.insert(created, new vscode.Position(0, 0), action.created.text);
+            made.command = { command: 'openphp.openCreated', title: made.title, arguments: [created] };
           }
           const file = placed.get(action);
           if (action.declares && file) {
             const cut = action.declares.fqn.lastIndexOf('\\');
             made.edit.createFile(file);
             made.edit.insert(file, new vscode.Position(0, 0), classSource(action.declares.kind, action.declares.fqn.slice(cut + 1), cut < 0 ? undefined : action.declares.fqn.slice(0, cut)));
+            made.command = { command: 'openphp.openCreated', title: made.title, arguments: [file] };
           }
           for (const edit of action.edits) {
             made.edit.replace(document.uri, rangeOf(doc, edit), edit.text);
@@ -1607,6 +1609,25 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         return;
       }
       const allEdits = changeSignatureEdits(service, declDoc, fn, sym, parsed, callDocs);
+      if (allEdits.length === 0) {
+        vscode.window.setStatusBarMessage(vscode.l10n.t('No signature changes to apply.'), 3000);
+        return;
+      }
+      let preview = false;
+      if (allEdits.length > 1) {
+        const previewBtn = vscode.l10n.t('Preview Changes');
+        const applyBtn = vscode.l10n.t('Apply');
+        const picked = await vscode.window.showInformationMessage(
+          vscode.l10n.t('Update signature of {0} across {1} files?', label, allEdits.length),
+          { modal: true },
+          previewBtn,
+          applyBtn,
+        );
+        if (!picked) {
+          return;
+        }
+        preview = picked === previewBtn;
+      }
       const wsEdit = new vscode.WorkspaceEdit();
       for (const file of allEdits) {
         const fileUri = vscode.Uri.parse(file.uri);
@@ -1614,8 +1635,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         if (!fileDoc) {
           continue;
         }
+        const meta = preview ? { label: vscode.workspace.asRelativePath(fileUri), needsConfirmation: true } : undefined;
         for (const e of file.edits) {
-          wsEdit.replace(fileUri, rangeOf(fileDoc, e), e.text);
+          wsEdit.replace(fileUri, rangeOf(fileDoc, e), e.text, meta);
         }
       }
       if (await vscode.workspace.applyEdit(wsEdit, { isRefactoring: true })) {
@@ -1624,6 +1646,19 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           n === 1 ? vscode.l10n.t('Updated signature in 1 file.') : vscode.l10n.t('Updated signature in {0} files.', n),
           4000,
         );
+      }
+    }),
+
+    vscode.commands.registerCommand('openphp.openCreated', async (uri?: vscode.Uri) => {
+      if (!uri) {
+        return;
+      }
+      const editor = await vscode.window.showTextDocument(uri);
+      const brace = editor.document.getText().indexOf('{');
+      if (brace >= 0) {
+        const line = Math.min(editor.document.positionAt(brace).line + 1, editor.document.lineCount - 1);
+        const pos = new vscode.Position(line, editor.document.lineAt(line).text.length);
+        editor.selection = new vscode.Selection(pos, pos);
       }
     }),
 

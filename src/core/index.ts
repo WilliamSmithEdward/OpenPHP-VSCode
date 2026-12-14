@@ -167,6 +167,11 @@ export class Index {
       // Only offsets and/or body statements changed: update offsets on the existing Sym objects so every
       // cross-file cache (memberCache, lineages, children, methodsByName, searchIndex, byInitial) stays valid.
       syncOffsets(previous.symbols, info.symbols);
+      syncSpanOffsets(previous.keys, info.keys);
+      syncSpanOffsets(previous.columns, info.columns);
+      syncSpanOffsets(previous.extensions, info.extensions);
+      syncSpanOffsets(previous.preferences, info.preferences);
+      syncSpanOffsets(previous.plugins, info.plugins);
       const byStart = new Map<number, Sym>();
       const record = (syms: Sym[]): void => {
         for (const sym of syms) {
@@ -180,6 +185,11 @@ export class Index {
       };
       record(previous.symbols);
       info.symbols = previous.symbols;
+      info.keys = previous.keys;
+      info.columns = previous.columns;
+      info.extensions = previous.extensions;
+      info.preferences = previous.preferences;
+      info.plugins = previous.plugins;
       info.byStart = byStart;
       this.files.set(info.uri, info);
       // Invalidate caches that store shallow copies of Sym objects whose offsets are not updated by syncOffsets.
@@ -872,6 +882,12 @@ const sameStrings = (a: readonly string[] | undefined, b: readonly string[] | un
 const sameJson = (a: unknown, b: unknown): boolean =>
   a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b));
 
+const noOffsets = (key: string, value: unknown): unknown =>
+  (key === 'start' || key === 'end' || key === 'nameStart' || key === 'nameEnd' ? undefined : value);
+
+const sameStructure = (a: unknown, b: unknown): boolean =>
+  a === b || (a !== undefined && b !== undefined && JSON.stringify(a, noOffsets) === JSON.stringify(b, noOffsets));
+
 function sameSym(a: Sym, b: Sym): boolean {
   if (a.kind !== b.kind || a.name !== b.name || a.fqn !== b.fqn || a.uri !== b.uri
     || a.summary !== b.summary || a.deprecated !== b.deprecated || a.type !== b.type
@@ -884,7 +900,7 @@ function sameSym(a: Sym, b: Sym): boolean {
     || !sameStrings(a.excludes, b.excludes)
     || !sameJson(a.notes, b.notes) || !sameJson(a.params, b.params)
     || !sameJson(a.supplies, b.supplies) || !sameJson(a.casts, b.casts)
-    || !sameJson(a.loads, b.loads) || !sameJson(a.aliasOf, b.aliasOf)) {
+    || !sameStructure(a.loads, b.loads) || !sameJson(a.aliasOf, b.aliasOf)) {
     return false;
   }
   const am = a.members;
@@ -898,12 +914,22 @@ function sameSym(a: Sym, b: Sym): boolean {
 function sameFileDeclarations(a: FileInfo, b: FileInfo): boolean {
   return a.symbols.length === b.symbols.length
     && a.symbols.every((sym, i) => sameSym(sym, b.symbols[i]))
-    && (a.keys.length === 0 && b.keys.length === 0 || JSON.stringify(a.keys) === JSON.stringify(b.keys))
-    && ((a.columns?.length ?? 0) === 0 && (b.columns?.length ?? 0) === 0 || sameJson(a.columns, b.columns))
-    && ((a.extensions?.length ?? 0) === 0 && (b.extensions?.length ?? 0) === 0 || sameJson(a.extensions, b.extensions))
-    && ((a.preferences?.length ?? 0) === 0 && (b.preferences?.length ?? 0) === 0 || sameJson(a.preferences, b.preferences))
-    && ((a.plugins?.length ?? 0) === 0 && (b.plugins?.length ?? 0) === 0 || sameJson(a.plugins, b.plugins))
-    && ((a.meta?.length ?? 0) === 0 && (b.meta?.length ?? 0) === 0 || sameJson(a.meta, b.meta));
+    && (a.keys.length === 0 && b.keys.length === 0 || sameStructure(a.keys, b.keys))
+    && ((a.columns?.length ?? 0) === 0 && (b.columns?.length ?? 0) === 0 || sameStructure(a.columns, b.columns))
+    && ((a.extensions?.length ?? 0) === 0 && (b.extensions?.length ?? 0) === 0 || sameStructure(a.extensions, b.extensions))
+    && ((a.preferences?.length ?? 0) === 0 && (b.preferences?.length ?? 0) === 0 || sameStructure(a.preferences, b.preferences))
+    && ((a.plugins?.length ?? 0) === 0 && (b.plugins?.length ?? 0) === 0 || sameStructure(a.plugins, b.plugins))
+    && ((a.meta?.length ?? 0) === 0 && (b.meta?.length ?? 0) === 0 || sameStructure(a.meta, b.meta));
+}
+
+function syncSpanOffsets(into: { start: number; end: number }[] | undefined, from: { start: number; end: number }[] | undefined): void {
+  if (!into || !from) {
+    return;
+  }
+  for (let i = 0; i < into.length; i++) {
+    into[i].start = from[i].start;
+    into[i].end = from[i].end;
+  }
 }
 
 function syncOffsets(into: Sym[], from: Sym[]): void {
@@ -912,6 +938,9 @@ function syncOffsets(into: Sym[], from: Sym[]): void {
     into[i].end = from[i].end;
     into[i].nameStart = from[i].nameStart;
     into[i].nameEnd = from[i].nameEnd;
+    if (into[i].loads && from[i].loads) {
+      syncSpanOffsets(into[i].loads as unknown as { start: number; end: number }[], from[i].loads as unknown as { start: number; end: number }[]);
+    }
     if (into[i].members && from[i].members) {
       syncOffsets(into[i].members!, from[i].members!);
     }
