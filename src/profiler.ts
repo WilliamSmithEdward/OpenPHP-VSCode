@@ -98,14 +98,17 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   let total = 1;
   const share = (value: number): string => `${((value / total) * 100).toFixed(1)}%`;
   /** A function's costs as a table, for the view's tooltip and the hover on its line. */
-  const summary = (fn: ProfiledFunction): vscode.MarkdownString => new vscode.MarkdownString([
-    `**${fn.name}**`, '',
-    `| | |`, `| --- | ---: |`,
-    `| ${vscode.l10n.t('With callees')} | ${cost(fn.inclusive)} (${share(fn.inclusive[0] ?? 0)}) |`,
-    `| ${vscode.l10n.t('Itself')} | ${cost(fn.self)} (${share(fn.self[0] ?? 0)}) |`,
-    `| ${vscode.l10n.t('Calls')} | ${fn.calls.toLocaleString('en-US')} |`,
-    ...(fn.file ? ['', `${fn.file}${fn.line ? `:${fn.line}` : ''}`] : ['', vscode.l10n.t('Built into PHP')]),
-  ].join('\n'));
+  const summary = (fn: ProfiledFunction): vscode.MarkdownString => {
+    const safeName = fn.name.replace(/`/g, "'");
+    return new vscode.MarkdownString([
+      `\`${safeName}\``, '',
+      `| | |`, `| --- | ---: |`,
+      `| ${vscode.l10n.t('With callees')} | ${cost(fn.inclusive)} (${share(fn.inclusive[0] ?? 0)}) |`,
+      `| ${vscode.l10n.t('Itself')} | ${cost(fn.self)} (${share(fn.self[0] ?? 0)}) |`,
+      `| ${vscode.l10n.t('Calls')} | ${fn.calls.toLocaleString('en-US')} |`,
+      ...(fn.file ? ['', `\`${fn.file.replace(/`/g, "'")}${fn.line ? `:${fn.line}` : ''}\``] : ['', vscode.l10n.t('Built into PHP')]),
+    ].join('\n'));
+  };
 
   /** Puts each profiled function's cost at the end of its line in an editor, the costliest in the hot color. */
   const mark = (editor: vscode.TextEditor): void => {
@@ -167,9 +170,13 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
         item.iconPath = new vscode.ThemeIcon('symbol-method');
       } else {
         const shown = order === 'inclusive' ? row.fn.inclusive : row.fn.self;
+        const isHot = (shown[0] ?? 0) / total >= HOT_SHARE;
         item.description = `${cost(shown)} (${share(shown[0] ?? 0)}), ${times(row.fn.calls)}`;
         item.tooltip = summary(row.fn);
-        item.iconPath = new vscode.ThemeIcon(row.fn.file ? 'symbol-function' : 'symbol-constant');
+        item.iconPath = new vscode.ThemeIcon(
+          row.fn.file ? 'symbol-function' : 'symbol-constant',
+          isHot ? new vscode.ThemeColor('charts.orange') : undefined,
+        );
       }
       if (fn?.file) {
         item.command = { command: 'openphp.profile.reveal', title: vscode.l10n.t('Open'), arguments: [fn] };
@@ -179,6 +186,19 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   };
 
   const view = vscode.window.createTreeView('openphp.profile', { treeDataProvider: provider, showCollapseAll: true });
+  const updateViewHeader = (): void => {
+    if (!profile || !source) {
+      return;
+    }
+    const base = profile.command ?? source.path.slice(source.path.lastIndexOf('/') + 1);
+    const modeLabel = order === 'inclusive' ? vscode.l10n.t('with callees') : vscode.l10n.t('own time');
+    view.description = `${base} · ${cost([total])} · ${modeLabel}`;
+    view.message = profile.functions.length === 0
+      ? vscode.l10n.t('The profile holds no function calls.')
+      : profile.functions.length > SHOWN
+        ? vscode.l10n.t('Showing top {0} of {1} functions.', SHOWN.toLocaleString('en-US'), profile.functions.length.toLocaleString('en-US'))
+        : undefined;
+  };
   /** Shows a profile in the view, and returns it. */
   const show = async (uri: vscode.Uri): Promise<Profile | undefined> => {
     try {
@@ -191,8 +211,7 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     byName = new Map(profile.functions.map((fn) => [fn.name, fn]));
     total = profile.functions.reduce((most, fn) => Math.max(most, fn.inclusive[0] ?? 0), 1);
     view.title = vscode.l10n.t('Profile');
-    view.description = profile.command ?? uri.path.slice(uri.path.lastIndexOf('/') + 1);
-    view.message = profile.functions.length === 0 ? vscode.l10n.t('The profile holds no function calls.') : undefined;
+    updateViewHeader();
     await vscode.commands.executeCommand('setContext', 'openphp.profileOpen', true);
     changed.fire();
     markAll();
@@ -202,6 +221,7 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   const sortBy = (next: Order) => async (): Promise<void> => {
     order = next;
     await vscode.commands.executeCommand('setContext', 'openphp.profileOrder', order);
+    updateViewHeader();
     changed.fire();
     markAll();
   };

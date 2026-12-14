@@ -115,9 +115,9 @@ function removeImports(doc: Doc, imports: Import[]): Edit[] {
  * statements on lines of their own with nothing between them, so a comment
  * or a blank line keeps the groups either side of it apart.
  */
-export function organizeImports(doc: Doc): Edit[] {
+export function organizeImports(doc: Doc, knownUnused?: Import[]): Edit[] {
   const { src } = doc;
-  const unused = new Set<unknown>(unusedImports(doc).map(({ item }) => item));
+  const unused = new Set<unknown>((knownUnused ?? unusedImports(doc)).map(({ item }) => item));
   const text = (statement: Use): string => src.slice(statement.start, statement.end);
   const rank = (statement: Use): number => (/^use\s+function\b/i.test(text(statement)) ? 1 : /^use\s+const\b/i.test(text(statement)) ? 2 : 0);
   const edits: Edit[] = [];
@@ -1657,9 +1657,10 @@ export function importMissingClasses(service: Service, doc: Doc, minCount = 1): 
       const here = contextAt(doc.info, inner.start);
       const key = `${here.insertAt}:${inner.name.toLowerCase()}`;
       if (!missing.has(key)) {
+        const wanted = inner.name.toLowerCase();
         const fqns = new Set<string>();
-        service.index.each('class', (sym) => {
-          if (sym.name.toLowerCase() === inner.name.toLowerCase() && service.importable(here, sym)) {
+        service.index.eachInitial('class', wanted.charCodeAt(0), (sym) => {
+          if (sym.name.toLowerCase() === wanted && service.importable(here, sym)) {
             fqns.add(sym.fqn);
           }
           return fqns.size < 2;
@@ -1707,7 +1708,7 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
     const context = contextAt(doc.info, node.start);
     const wanted = node.name.toLowerCase();
     const imports: Action[] = [];
-    service.index.each('class', (sym) => {
+    service.index.eachInitial('class', wanted.charCodeAt(0), (sym) => {
       if (sym.name.toLowerCase() === wanted && service.importable(context, sym)) {
         imports.push({ title: `Import ${sym.fqn}`, edits: [{ ...importEdit(context, sym.fqn), start: context.insertAt, end: context.insertAt }], fixes: 'undefined-class' });
       }
@@ -1904,7 +1905,7 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
     }
     out.push(...rewrites(service, doc, span, path));
   }
-  const organized = doc.errors.length === 0 ? organizeImports(doc) : [];
+  const organized = doc.errors.length === 0 ? organizeImports(doc, unused) : [];
   if (organized.length > 0) {
     out.push({ title: 'Organize imports', edits: organized, organize: true });
   }

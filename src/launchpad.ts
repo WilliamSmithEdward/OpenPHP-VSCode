@@ -755,8 +755,13 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     vscode.commands.registerCommand('openphp.selectPhpVersion', async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
       const current = vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', '').trim();
+      const folderUri = uri?.scheme === 'file' ? vscode.Uri.joinPath(uri, '..') : vscode.workspace.workspaceFolders?.[0]?.uri;
+      const detected = folderUri ? await phpVersionOf(folderUri) : undefined;
+      const autoLabel = detected
+        ? vscode.l10n.t('Auto (PHP {0} from composer.json)', detected)
+        : vscode.l10n.t('Auto (from composer.json)');
       const picks: (vscode.QuickPickItem & { value: string })[] = [
-        { label: vscode.l10n.t('Auto (from composer.json)'), description: current === '' ? vscode.l10n.t('current') : undefined, value: '' },
+        { label: autoLabel, description: current === '' ? vscode.l10n.t('current') : undefined, value: '' },
         ...['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4'].map((ver) => ({
           label: `PHP ${ver}`,
           description: current === ver ? vscode.l10n.t('current') : undefined,

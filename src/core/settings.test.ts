@@ -79,6 +79,20 @@ describe('settings core helpers', () => {
       value: { 'unused-import': 'off' },
     });
     expect(coerceSettingValue(objSchema, { 'unused-import': 'bogus' }).ok).toBe(false);
+
+    const strSchema = {
+      key: 'openphp.php.version',
+      subKey: 'php.version',
+      title: 'PHP: Version',
+      description: '',
+      kind: 'string' as const,
+      defaultValue: '',
+      pattern: '^(\\d+\\.\\d+)?$',
+      patternErrorMessage: 'Use major.minor, e.g. 8.3',
+      order: 0,
+    };
+    expect(coerceSettingValue(strSchema, '8.4')).toEqual({ ok: true, value: '8.4' });
+    expect(coerceSettingValue(strSchema, 'php8.4')).toEqual({ ok: false, error: 'Use major.minor, e.g. 8.3' });
   });
 
   it('escapes HTML characters', () => {

@@ -1424,4 +1424,25 @@ override(\\App\\identity(0), type(0));
     expect(hints.map((h) => h.label)).toEqual([' // function longFn']);
     index.delete('braces.php');
   });
+
+  test('resolves members on intersection and DNF types and types first-class callables as Closure', () => {
+    file('dnf_a.php', '<?php namespace Dnf; interface Alpha { public function alpha(): string; }');
+    file('dnf_b.php', '<?php namespace Dnf; interface Beta { public function beta(): int; }');
+    const use1 = file('dnf_use1.php', '<?php namespace Dnf; function f(Alpha&Beta $x) { $x->| }');
+    const labels1 = service.complete(use1.doc, use1.at).map((c) => c.label);
+    expect(labels1).toContain('alpha');
+    expect(labels1).toContain('beta');
+    const dnfSrc = '<?php namespace Dnf; function g((Alpha&Beta)|null $x) { $x?-> }';
+    const dnfDoc = openDoc('dnf_use2.php', dnfSrc);
+    index.set(dnfDoc.info);
+    const labels2 = service.complete(dnfDoc, dnfSrc.indexOf('$x?->') + 5).map((c) => c.label);
+    expect(labels2).toContain('alpha');
+    expect(labels2).toContain('beta');
+    const fcc = file('fcc_use.php', '<?php function sample(): int { return 1; } $fn = sample(...); $f|n;');
+    const hover = service.hover(fcc.doc, fcc.at);
+    expect(hover?.code).toContain('Closure');
+    for (const k of ['dnf_a.php', 'dnf_b.php', 'dnf_use1.php', 'dnf_use2.php', 'fcc_use.php']) {
+      index.delete(k);
+    }
+  });
 });

@@ -169,9 +169,12 @@ export class Workspace implements vscode.Disposable {
     const deleted = new Set<string>();
     let settle: ReturnType<typeof setTimeout> | undefined;
     /** Whether a folder in the set holds the URI. */
+    const isWin = process.platform === 'win32';
+    const normUri = (u: string): string => (isWin ? u.toLowerCase() : u);
     const within = (folders: Set<string>, uri: string): boolean => {
-      for (let slash = uri.lastIndexOf('/'); slash > 0; slash = uri.lastIndexOf('/', slash - 1)) {
-        if (folders.has(uri.slice(0, slash))) {
+      const normalized = normUri(uri);
+      for (let slash = normalized.lastIndexOf('/'); slash > 0; slash = normalized.lastIndexOf('/', slash - 1)) {
+        if (folders.has(normalized.slice(0, slash))) {
           return true;
         }
       }
@@ -179,11 +182,12 @@ export class Workspace implements vscode.Disposable {
     };
     const settled = async (): Promise<void> => {
       const gone = new Set(deleted);
+      const goneNorm = new Set([...gone].map(normUri));
       deleted.clear();
       const uris = new Set(created);
       created.clear();
       for (const key of [...this.index.files.keys()]) {
-        if (within(gone, key) && !this.open.has(key)) {
+        if (within(goneNorm, key) && !this.open.has(key)) {
           this.forget(key);
         }
       }
@@ -195,7 +199,8 @@ export class Workspace implements vscode.Disposable {
         }
       }
       // A folder inside another new one is searched with it.
-      for (const uri of [...uris].filter((text) => !within(uris, text)).map((text) => vscode.Uri.parse(text))) {
+      const urisNorm = new Set([...uris].map(normUri));
+      for (const uri of [...uris].filter((text) => !within(urisNorm, text)).map((text) => vscode.Uri.parse(text))) {
         const stat = await Promise.resolve(vscode.workspace.fs.stat(uri)).catch(() => undefined);
         if (stat && stat.type & vscode.FileType.Directory) {
           const maxSize = this.maxFileSize(uri);
@@ -401,13 +406,16 @@ export class Workspace implements vscode.Disposable {
     if (folderUri.scheme !== 'file') {
       return;
     }
-    const prefix = `${folderUri.toString()}/`;
+    const isWin = process.platform === 'win32';
+    const normUri = (u: string): string => (isWin ? u.toLowerCase() : u);
+    const prefix = `${normUri(folderUri.toString())}/`;
     const maxSize = this.maxFileSize(folderUri);
     const onDisk = await this.walkLocalFiles(folderUri.fsPath);
-    const diskKeys = new Set(onDisk.map((uri) => uri.toString()));
+    const diskKeys = new Set(onDisk.map((uri) => normUri(uri.toString())));
     let changed = false;
     for (const key of [...this.index.files.keys()]) {
-      if (key.startsWith(prefix) && !this.open.has(key) && !diskKeys.has(key)) {
+      const norm = normUri(key);
+      if (norm.startsWith(prefix) && !this.open.has(key) && !diskKeys.has(norm)) {
         this.forget(key);
         changed = true;
       }
@@ -561,7 +569,7 @@ export class Workspace implements vscode.Disposable {
   }
 
   /** A parse of any indexed file, for answers that need the tree of a file that is not open. */
-  async docAt(uri: string): Promise<Doc | undefined> {
+  async docAt(uri: string, cache = true): Promise<Doc | undefined> {
     const open = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uri);
     if (open && !isMagentoXml(uri)) {
       return this.doc(open);
@@ -578,7 +586,9 @@ export class Workspace implements vscode.Disposable {
       return text;
     }
     const parsed = openDoc(uri, text.src, this.index.files.get(uri));
-    this.rememberClosedDoc(uri, parsed);
+    if (cache) {
+      this.rememberClosedDoc(uri, parsed);
+    }
     return parsed;
   }
 
@@ -674,17 +684,22 @@ export class Workspace implements vscode.Disposable {
 
   /** Removes a file or every indexed file under a moved/deleted folder, including stale open-doc cache entries. */
   private forgetTree(uri: vscode.Uri): void {
+    const isWin = process.platform === 'win32';
+    const normUri = (u: string): string => (isWin ? u.toLowerCase() : u);
     const key = uri.toString();
-    const prefix = `${key}/`;
+    const target = normUri(key);
+    const prefix = `${target}/`;
     this.open.delete(key);
     this.forget(key);
     for (const candidate of [...this.open.keys()]) {
-      if (candidate.startsWith(prefix)) {
+      const norm = normUri(candidate);
+      if (norm === target || norm.startsWith(prefix)) {
         this.open.delete(candidate);
       }
     }
     for (const candidate of [...this.index.files.keys()]) {
-      if (candidate.startsWith(prefix)) {
+      const norm = normUri(candidate);
+      if (norm === target || norm.startsWith(prefix)) {
         this.forget(candidate);
       }
     }

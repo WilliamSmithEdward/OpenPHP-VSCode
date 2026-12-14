@@ -224,9 +224,23 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       status.text = vscode.l10n.t('{0} failed', broken.map((tool) => tool.name).join(', '));
       status.detail = vscode.l10n.t('Check the OpenPHP output log');
       status.command = { title: vscode.l10n.t('Show Log'), command: 'openphp.showLog' };
-    } else if (active.length > 0) {
+    } else if (active.length > 0 && folder) {
+      const folderPrefix = `${uriKey(folder.uri.toString())}/`;
+      const countFor = (tool: Analyzer): number => {
+        let total = 0;
+        for (const [entryUri, list] of collections.get(tool)!) {
+          if (uriKey(entryUri.toString()).startsWith(folderPrefix)) {
+            total += list.length;
+          }
+        }
+        return total;
+      };
+      const labels = active.map((tool) => {
+        const n = countFor(tool);
+        return n > 0 ? `${tool.name} (${n})` : tool.name;
+      });
       status.severity = vscode.LanguageStatusSeverity.Information;
-      status.text = active.map((tool) => tool.name).join(', ');
+      status.text = labels.join(', ');
       status.detail = vscode.l10n.t('Project analyzers');
       status.command = { title: vscode.l10n.t('Analyse'), command: 'openphp.analyseWorkspace' };
     } else {
@@ -523,7 +537,9 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       vscode.commands.registerCommand('openphp.analyseWorkspace', async () => {
         const runs = (vscode.workspace.workspaceFolders ?? []).flatMap((folder) => ANALYZERS.filter((tool) => hasAnalyzer(folder, tool)).map((tool) => ({ tool, folder })));
         if (runs.length === 0) {
-          void vscode.window.showWarningMessage(vscode.l10n.t("No analyzer to run: PHPStan, Psalm and PHP_CodeSniffer are run from vendor/bin when the project has the tool's configuration file, or with the command openphp.phpstan.command, openphp.psalm.command or openphp.phpcs.command sets."));
+          const open = vscode.l10n.t('Open Settings');
+          void vscode.window.showWarningMessage(vscode.l10n.t("No analyzer to run: PHPStan, Psalm and PHP_CodeSniffer are run from vendor/bin when the project has the tool's configuration file, or with the command openphp.phpstan.command, openphp.psalm.command or openphp.phpcs.command sets."), open)
+            .then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', 'phpstan'));
           return;
         }
         const counts = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: vscode.l10n.t('Analysing the workspace') },

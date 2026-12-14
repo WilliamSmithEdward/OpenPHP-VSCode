@@ -18,9 +18,12 @@ export interface SettingSchema {
   kind: SettingKind;
   defaultValue: unknown;
   enumValues?: string[];
+  enumItemLabels?: string[];
   enumDescriptions?: string[];
   minimum?: number;
   maximum?: number;
+  pattern?: string;
+  patternErrorMessage?: string;
   itemPattern?: string;
   valueEnum?: string[];
   order: number;
@@ -38,9 +41,12 @@ interface RawProperty {
   description?: string;
   markdownDescription?: string;
   enum?: unknown[];
+  enumItemLabels?: unknown[];
   enumDescriptions?: unknown[];
   minimum?: number;
   maximum?: number;
+  pattern?: string;
+  patternErrorMessage?: string;
   order?: number;
   items?: { type?: string; pattern?: string };
   additionalProperties?: { type?: string; enum?: unknown[] };
@@ -141,6 +147,7 @@ export function extractSections(configuration: unknown): SettingSection[] {
       }
       const kind = classify(prop);
       const enumValues = Array.isArray(prop.enum) ? prop.enum.map(String) : undefined;
+      const enumItemLabels = Array.isArray(prop.enumItemLabels) ? prop.enumItemLabels.map(String) : undefined;
       const enumDescriptions = Array.isArray(prop.enumDescriptions) ? prop.enumDescriptions.map(String) : undefined;
       const valueEnum = Array.isArray(prop.additionalProperties?.enum)
         ? prop.additionalProperties.enum.map(String)
@@ -157,9 +164,12 @@ export function extractSections(configuration: unknown): SettingSection[] {
         kind,
         defaultValue: prop.default,
         enumValues,
+        enumItemLabels,
         enumDescriptions,
         minimum: typeof prop.minimum === 'number' ? prop.minimum : undefined,
         maximum: typeof prop.maximum === 'number' ? prop.maximum : undefined,
+        pattern: typeof prop.pattern === 'string' ? prop.pattern : undefined,
+        patternErrorMessage: typeof prop.patternErrorMessage === 'string' ? prop.patternErrorMessage : undefined,
         itemPattern: typeof prop.items?.pattern === 'string' ? prop.items.pattern : undefined,
         valueEnum,
         order: typeof prop.order === 'number' ? prop.order : 1000 + fallbackOrder,
@@ -219,8 +229,18 @@ export function coerceSettingValue(
       }
       return { ok: true, value: n };
     }
-    case 'string':
-      return typeof raw === 'string' ? { ok: true, value: raw } : { ok: false, error: 'Expected string' };
+    case 'string': {
+      if (typeof raw !== 'string') {
+        return { ok: false, error: 'Expected string' };
+      }
+      if (schema.pattern) {
+        const re = new RegExp(schema.pattern);
+        if (!re.test(raw)) {
+          return { ok: false, error: schema.patternErrorMessage || 'Invalid format' };
+        }
+      }
+      return { ok: true, value: raw };
+    }
     case 'array': {
       if (!Array.isArray(raw)) {
         return { ok: false, error: 'Expected list of strings' };

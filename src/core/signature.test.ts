@@ -59,4 +59,23 @@ describe('changeSignature', () => {
     const edits = changeSignatureEdits(service, doc, fn, sym, parsed, [doc]);
     expect(applyEdits(src, edits[0].edits)).toBe("<?php\nfunction send(string $prefix = 'ok', int $id): void {}\nsend('ok', 42);\n");
   });
+
+  test('propagates renamed params into closure use bodies, ignores shadowed arrow params, and composes nested calls', () => {
+    const src = '<?php\nfunction calc(int $x, int $y): int {\n    $c = function () use ($x) { return $x + 1; };\n    $a = fn($x) => $x + $y;\n    return $c() + $a(1);\n}\ncalc(calc(1, 2), 3);\n';
+    const doc = openDoc('file:///nested.php', src);
+    const index = new Index();
+    index.set(doc.info);
+    const service = new Service(index);
+    const sym = doc.info.byStart.get(src.indexOf('calc'))!;
+    const fn = functionDeclOf(doc, sym)!;
+    // Swap $y and $x while renaming $x -> $val
+    const swapped = parseSignatureInput(fn, src, 'int $y, int $val')!;
+    swapped[1].originalIndex = 0;
+    const edits = changeSignatureEdits(service, doc, fn, sym, swapped, [doc]);
+    const result = applyEdits(src, edits[0].edits);
+    expect(result).toContain('function calc(int $y, int $val): int');
+    expect(result).toContain('use ($val) { return $val + 1; }');
+    expect(result).toContain('fn($x) => $x + $y;');
+    expect(result).toContain('calc(3, calc(2, 1));');
+  });
 });

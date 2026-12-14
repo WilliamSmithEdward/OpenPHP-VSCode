@@ -306,12 +306,22 @@ export function registerTesting(workspace: Workspace): Testing {
             const cancel = token.onCancellationRequested(() => child.kill());
             const names = new Map<string, string>();
             const settled = new Set<string>();
+            let sawEvents = false;
+            let firstErrorLine = '';
+            const captureError = (line: string): void => {
+              const trimmed = line.trim();
+              if (!firstErrorLine && trimmed) {
+                firstErrorLine = trimmed.length > 200 ? `${trimmed.slice(0, 197)}...` : trimmed;
+              }
+            };
             createInterface({ input: child.stdout }).on('line', (line) => {
               const message = parseTeamCity(line);
               if (!message) {
+                captureError(line);
                 run.appendOutput(`${line}\r\n`);
                 return;
               }
+              sawEvents = true;
               const { attrs } = message;
               const id = message.id ?? names.get(attrs.name);
               const item = find(id);
@@ -362,8 +372,22 @@ export function registerTesting(workspace: Workspace): Testing {
                   }
               }
             });
-            child.stderr.on('data', (chunk: Buffer) => run.appendOutput(chunk.toString().replace(/\r?\n/g, '\r\n')));
+            child.stderr.on('data', (chunk: Buffer) => {
+              const text = chunk.toString();
+              if (!firstErrorLine) {
+                const line = text.split(/\r?\n/).find((entry) => entry.trim().length > 0);
+                if (line) {
+                  captureError(line);
+                }
+              }
+              run.appendOutput(text.replace(/\r?\n/g, '\r\n'));
+            });
+            let finished = false;
             const finish = (problem?: string): void => {
+              if (finished) {
+                return;
+              }
+              finished = true;
               cancel.dispose();
               if (problem) {
                 run.appendOutput(`${problem}\r\n`);
@@ -376,7 +400,13 @@ export function registerTesting(workspace: Workspace): Testing {
             // A program that is not there says ENOENT, which is the system's word for it, not the user's.
             child.on('error', (error: NodeJS.ErrnoException) => finish(`${name} could not be started with '${command}': ${
               error.code === 'ENOENT' ? `'${error.path ?? command.split(' ')[0]}' was not found` : error.message}. Set openphp.${runner}.command to the command that runs it.`));
-            child.on('close', () => finish());
+            child.on('close', (code) => {
+              if (!token.isCancellationRequested && code && code !== 0 && !sawEvents) {
+                finish(vscode.l10n.t('{0} exited with code {1}{2}', name, String(code), firstErrorLine ? `: ${firstErrorLine}` : ''));
+              } else {
+                finish();
+              }
+            });
           });
           if (mode === 'coverage') {
             await addCoverage(run, folder);
