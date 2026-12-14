@@ -20,6 +20,13 @@
   - Implement DAP `exceptionInfo` (`supportsExceptionInfoRequest: true`) for VS Code's native Exception Widget and add an `Open Settings` prompt when the configured PHP executable is missing (`ENOENT`).
   - Add Blade `@directive` hovers, Twig route completion replacement ranges, Twig block tag snippets, and Twig document link tooltips.
   - Add multi-file Refactor Preview and a no-op guard to `Change Signature`, automatically open files created by `Create class/interface/trait` and `Extract interface`, add `Always`/`Never` options and status-bar summaries to PSR-4 moves, and select the generated placeholder line when `Go to Test` creates a new test file.
+- **Symlinked workspaces, `composer.json` caching, PER class braces, and editor/test/server UX (`src/workspace.ts`, `src/tools.ts`, `src/core/format.ts`, `src/launchpad.ts`, `src/core/actions.ts`, `src/providers.ts`, `src/paste.ts`, `src/testing.ts`):**
+  - Follow symlinks safely (with cycle protection) in `Workspace.walkLocalFiles()` so symlinked Composer path-repository packages are never evicted on `reconcileFolder()`, and preserve `folder.uri` prefixes in `tools.ts:localFile()` so external analyzer diagnostics match open tabs and clear reliably in symlinked workspaces.
+  - Stop `Workspace.settled()` from scanning all indexed keys or firing `changed` on unrelated non-PHP file writes/deletes, and cache `composerOf()` lookups in `launchpad.ts` (invalidated on `**/composer.json` changes).
+  - Fix `format.ts:placeBraces()` so multi-line `class`/`interface`/`trait`/`enum` headers keep `{` on its own line under `braces: 'per'` (PSR-12 / PER Coding Style).
+  - Trigger inline rename (`F2`) immediately after `Extract to method/function`, `Introduce variable`, and `Extract constant` refactorings.
+  - Extend external `Paste with Imports` to support bare expressions and class member fragments, and show the imported class name or count in the paste widget title.
+  - Populate clickable `TestMessageStackFrame` entries and fallback failure locations in the Test Explorer, coalesce watch-mode reruns during active test runs, and add a `$(globe) <address>` status bar indicator with `Open in Browser` / `Restart Server` / `Stop Server` controls for PHP's built-in web server.
 
 ## 1.2.0
 

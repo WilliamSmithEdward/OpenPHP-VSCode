@@ -196,9 +196,52 @@ async function runFile(resource?: vscode.Uri): Promise<void> {
   await runTask(vscode.l10n.t('Run {0}', relative), setting('php.executable', uri), [folder ? relative : uri.fsPath], folder);
 }
 
+let activeServer: { execution: vscode.TaskExecution; address: string; folder: vscode.WorkspaceFolder } | undefined;
+let serverStatus: vscode.StatusBarItem | undefined;
+
+function updateServerStatus(): void {
+  if (!serverStatus) {
+    return;
+  }
+  if (activeServer) {
+    serverStatus.text = `$(globe) ${activeServer.address}`;
+    serverStatus.tooltip = vscode.l10n.t('PHP built-in web server running on http://{0} (click to open, restart, or stop)', activeServer.address);
+    serverStatus.show();
+  } else {
+    serverStatus.hide();
+  }
+}
+
 async function startServer(): Promise<void> {
   if (!vscode.workspace.isTrusted) {
     return;
+  }
+  if (activeServer) {
+    const open = vscode.l10n.t('Open in Browser');
+    const restart = vscode.l10n.t('Restart Server');
+    const stop = vscode.l10n.t('Stop Server');
+    const chosen = await vscode.window.showQuickPick(
+      [
+        { label: `$(globe) ${open}`, description: `http://${activeServer.address}`, action: 'open' as const },
+        { label: `$(debug-restart) ${restart}`, action: 'restart' as const },
+        { label: `$(debug-stop) ${stop}`, action: 'stop' as const },
+      ],
+      { title: vscode.l10n.t('PHP Built-in Web Server ({0})', activeServer.address) },
+    );
+    if (!chosen) {
+      return;
+    }
+    if (chosen.action === 'open') {
+      await vscode.env.openExternal(vscode.Uri.parse(`http://${activeServer.address}`));
+      return;
+    }
+    const prev = activeServer;
+    activeServer = undefined;
+    updateServerStatus();
+    prev.execution.terminate();
+    if (chosen.action === 'stop') {
+      return;
+    }
   }
   const folder = activeFolder();
   if (!folder) {
@@ -209,7 +252,9 @@ async function startServer(): Promise<void> {
     return;
   }
   const address = setting<string>('server.address', folder.uri);
-  await runTask(vscode.l10n.t('Serve {0}', folder.name), setting('php.executable', folder.uri), ['-S', address, '-t', await serverRoot(folder)], folder);
+  const execution = await runTask(vscode.l10n.t('Serve {0}', folder.name), setting('php.executable', folder.uri), ['-S', address, '-t', await serverRoot(folder)], folder);
+  activeServer = { execution, address, folder };
+  updateServerStatus();
   await offerBrowser(vscode.l10n.t("PHP's built-in web server is starting on {0}.", address), address);
 }
 
@@ -345,22 +390,46 @@ export async function phpVersionOf(folder: vscode.Uri): Promise<string | undefin
   return typeof platform === 'string' ? lowestVersion(platform) : typeof required === 'string' ? lowestVersion(required) : undefined;
 }
 
+const composerCache = new Map<string, Promise<{ at: vscode.Uri; json: unknown } | undefined>>();
+const manifestCache = new Map<string, Promise<{ at: vscode.Uri; json: unknown } | undefined>>();
+
 /** The nearest composer.json at or above a folder, inside its workspace folder, and where it is. */
-async function composerOf(folder: vscode.Uri): Promise<{ at: vscode.Uri; json: unknown } | undefined> {
-  const top = vscode.workspace.getWorkspaceFolder(folder)?.uri ?? folder;
-  for (let at = folder; ; at = vscode.Uri.joinPath(at, '..')) {
-    const manifest = vscode.Uri.joinPath(at, 'composer.json');
-    if (await exists(manifest)) {
-      try {
-        return { at, json: JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(manifest))) as unknown };
-      } catch {
+function composerOf(folder: vscode.Uri): Promise<{ at: vscode.Uri; json: unknown } | undefined> {
+  const key = folder.toString();
+  let cached = composerCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  cached = (async () => {
+    const top = vscode.workspace.getWorkspaceFolder(folder)?.uri ?? folder;
+    for (let at = folder; ; at = vscode.Uri.joinPath(at, '..')) {
+      const manifest = vscode.Uri.joinPath(at, 'composer.json');
+      const mKey = manifest.toString();
+      let entry = manifestCache.get(mKey);
+      if (!entry) {
+        entry = (async () => {
+          if (!(await exists(manifest))) {
+            return undefined;
+          }
+          try {
+            return { at, json: JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(manifest))) as unknown };
+          } catch {
+            return undefined;
+          }
+        })();
+        manifestCache.set(mKey, entry);
+      }
+      const found = await entry;
+      if (found) {
+        return found;
+      }
+      if (at.path === top.path || at.path === vscode.Uri.joinPath(at, '..').path) {
         return undefined;
       }
     }
-    if (at.path === top.path || at.path === vscode.Uri.joinPath(at, '..').path) {
-      return undefined;
-    }
-  }
+  })();
+  composerCache.set(key, cached);
+  return cached;
 }
 
 /** Creates a class-like file. The Explorer passes a folder; the launchpad passes the kind; anything missing is asked for. */
@@ -731,10 +800,33 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     },
   };
 
+  serverStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 97);
+  serverStatus.command = 'openphp.startServer';
+  updateServerStatus();
+  const composerWatcher = vscode.workspace.createFileSystemWatcher('**/composer.json');
+  const clearComposerCache = (): void => {
+    composerCache.clear();
+    manifestCache.clear();
+    void showVersion();
+  };
+
   return [
     changed,
     versionStatus,
     indexStatus,
+    serverStatus,
+    vscode.tasks.onDidEndTask((event) => {
+      if (activeServer && event.execution === activeServer.execution) {
+        activeServer = undefined;
+        updateServerStatus();
+      }
+    }),
+    { dispose: () => { activeServer = undefined; serverStatus = undefined; } },
+    composerWatcher,
+    composerWatcher.onDidChange(clearComposerCache),
+    composerWatcher.onDidCreate(clearComposerCache),
+    composerWatcher.onDidDelete(clearComposerCache),
+    { dispose: () => { composerCache.clear(); manifestCache.clear(); } },
     vscode.languages.registerCodeLensProvider({ language: 'json', pattern: '**/composer.json' }, scriptLenses),
     vscode.languages.registerHoverProvider({ language: 'json', pattern: '**/composer.json' }, packageHover),
     installs,

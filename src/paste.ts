@@ -91,11 +91,25 @@ export function registerPaste(workspace: Workspace): PasteImports {
           }
           names = copied.names as Record<string, string>;
         } else if (text.length <= 20_000 && /[A-Z]/.test(text)) {
-          // External snippet (from docs, browser, PR, or another editor): only import names that resolve uniquely in the index.
-          const snippet = /^\s*<\?php\b/i.test(text) ? text : `<?php\n${text}`;
-          const parsed = openDoc('file:///openphp-paste.php', snippet);
-          if (parsed.errors.length === 0 && !parsed.program.body.some((stmt) => stmt.kind === 'Namespace')) {
-            const used = namesUsed(parsed, 0, parsed.src.length);
+          // External snippet (from docs, browser, PR, or another editor): try statements, bare expression, then class member fragment.
+          const hasTag = /^\s*<\?php\b/i.test(text);
+          const candidates = hasTag
+            ? [{ src: text, from: 0, to: text.length }]
+            : [
+              { src: `<?php\n${text}`, from: 6, to: 6 + text.length },
+              { src: `<?php\n${text};`, from: 6, to: 6 + text.length },
+              { src: `<?php\nclass _ {\n${text}\n}`, from: 16, to: 16 + text.length },
+            ];
+          let matched: { parsed: ReturnType<typeof openDoc>; from: number; to: number } | undefined;
+          for (const candidate of candidates) {
+            const parsed = openDoc('file:///openphp-paste.php', candidate.src);
+            if (parsed.errors.length === 0) {
+              matched = { parsed, from: candidate.from, to: candidate.to };
+              break;
+            }
+          }
+          if (matched && !matched.parsed.program.body.some((stmt) => stmt.kind === 'Namespace')) {
+            const used = namesUsed(matched.parsed, matched.from, matched.to);
             const resolved: Record<string, string> = {};
             for (const short of Object.keys(used)) {
               const wanted = short.toLowerCase();
@@ -122,7 +136,14 @@ export function registerPaste(workspace: Workspace): PasteImports {
         if (!additionalEdit) {
           return undefined;
         }
-        const paste = new Edit(text, vscode.l10n.t('Paste with imports'), kind);
+        const added = additionalEdit.get(document.uri)
+          .flatMap((e) => [...e.newText.matchAll(/\buse\s+([^;]+);/g)].map((m) => m[1].trim()));
+        const title = added.length === 1
+          ? vscode.l10n.t("Paste with import '{0}'", added[0].split('\\').pop() ?? added[0])
+          : added.length > 1
+            ? vscode.l10n.t('Paste with {0} imports', added.length)
+            : vscode.l10n.t('Paste with imports');
+        const paste = new Edit(text, title, kind);
         paste.additionalEdit = additionalEdit;
         return [paste];
       },

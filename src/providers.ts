@@ -884,6 +884,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           }
           made.diagnostics = context.diagnostics.filter((diagnostic) => diagnostic.source === 'OpenPHP' && diagnostic.code === action.fixes);
           made.isPreferred = action.preferred;
+          if (!made.command && action.renameAt !== undefined) {
+            made.command = { command: 'openphp.renameAt', title: made.title, arguments: [document.uri, action.renameAt] };
+          }
           return made;
         }), ...extra, ...silencing];
       },
@@ -1660,6 +1663,16 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         const pos = new vscode.Position(line, editor.document.lineAt(line).text.length);
         editor.selection = new vscode.Selection(pos, pos);
       }
+    }),
+
+    vscode.commands.registerCommand('openphp.renameAt', async (uri?: vscode.Uri, offset?: number) => {
+      if (!uri || offset === undefined) {
+        return;
+      }
+      const editor = await vscode.window.showTextDocument(uri);
+      const pos = editor.document.positionAt(offset);
+      editor.selection = new vscode.Selection(pos, pos);
+      await vscode.commands.executeCommand('editor.action.rename');
     }),
 
     vscode.languages.registerDocumentSymbolProvider(SELECTOR, {

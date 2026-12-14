@@ -2,7 +2,7 @@
  * Keeps the index in step with the workspace: a scan at start, a watcher for
  * files changing on disk, and the open documents, whose unsaved text wins.
  */
-import { mkdir, open, readdir, readFile, rename, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, realpath, rename, stat } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { deserialize, serialize } from 'node:v8';
@@ -186,9 +186,13 @@ export class Workspace implements vscode.Disposable {
       deleted.clear();
       const uris = new Set(created);
       created.clear();
-      for (const key of [...this.index.files.keys()]) {
-        if (within(goneNorm, key) && !this.open.has(key)) {
-          this.forget(key);
+      let changed = false;
+      if (goneNorm.size > 0) {
+        for (const key of [...this.index.files.keys()]) {
+          if (within(goneNorm, key) && !this.open.has(key)) {
+            this.forget(key);
+            changed = true;
+          }
         }
       }
       // If a deleted folder already exists again on disk (for example `composer update` replacing a vendor
@@ -207,17 +211,24 @@ export class Workspace implements vscode.Disposable {
           const files = uri.scheme === 'file'
             ? (await this.walkLocalFiles(uri.fsPath)).filter((file) => !this.open.has(file.toString()))
             : (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, INDEXED), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
-          if (uri.scheme === 'file') {
-            await this.indexLocalWithWorkers(files, maxSize);
-          } else if (files.length > 0) {
-            await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
+          if (files.length > 0) {
+            if (uri.scheme === 'file') {
+              await this.indexLocalWithWorkers(files, maxSize);
+            } else {
+              await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
+            }
+            changed = true;
           }
-          for (const archive of await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.phar'), this.excludeGlob())) {
+          const archives = await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.phar'), this.excludeGlob());
+          for (const archive of archives) {
             await this.indexArchive(archive, maxSize).catch(() => undefined);
+            changed = true;
           }
         }
       }
-      this.changed.fire();
+      if (changed) {
+        this.changed.fire();
+      }
     };
     const later = (): void => {
       clearTimeout(settle);
@@ -372,11 +383,15 @@ export class Workspace implements vscode.Disposable {
     return compiled;
   }
 
-  /** Recursively collects local PHP and Magento XML files under `dir`, respecting `openphp.index.exclude`. */
-  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0, exclude?: RegExp[]): Promise<vscode.Uri[]> {
+  /** Recursively collects local PHP and Magento XML files under `dir`, respecting `openphp.index.exclude` and following symlinks safely. */
+  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0, exclude?: RegExp[], visited = new Set<string>()): Promise<vscode.Uri[]> {
     const found: vscode.Uri[] = [];
     if (depth > 32) {
       return found;
+    }
+    if (depth === 0) {
+      const rootReal = await realpath(dir).catch(() => dir);
+      visited.add(process.platform === 'win32' ? rootReal.toLowerCase() : rootReal);
     }
     const patterns = exclude ?? this.excludePatterns(vscode.Uri.file(dir));
     const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -385,15 +400,34 @@ export class Workspace implements vscode.Disposable {
         continue;
       }
       const full = path.join(dir, item.name);
-      if (item.isDirectory()) {
+      let isDir = item.isDirectory();
+      let isFile = item.isFile();
+      const isLink = item.isSymbolicLink();
+      if (isLink) {
+        const target = await stat(full).catch(() => undefined);
+        if (!target) {
+          continue;
+        }
+        isDir = target.isDirectory();
+        isFile = target.isFile();
+      }
+      if (isDir) {
         if (patterns.length > 0) {
           const rel = vscode.workspace.asRelativePath(vscode.Uri.file(full), false);
           if (matchesAny(rel, patterns) || matchesAny(`${rel}/\0`, patterns)) {
             continue;
           }
         }
-        found.push(...await this.walkLocalFiles(full, seen, depth + 1, patterns));
-      } else if (item.isFile() && (item.name.toLowerCase().endsWith('.php') || isMagentoXml(full))) {
+        if (isLink) {
+          const real = await realpath(full).catch(() => undefined);
+          const key = real && (process.platform === 'win32' ? real.toLowerCase() : real);
+          if (!key || visited.has(key)) {
+            continue;
+          }
+          visited.add(key);
+        }
+        found.push(...await this.walkLocalFiles(full, seen, depth + 1, patterns, visited));
+      } else if (isFile && (item.name.toLowerCase().endsWith('.php') || isMagentoXml(full))) {
         const uri = vscode.Uri.file(full);
         const key = uri.toString();
         if (!seen.has(key) && (patterns.length === 0 || !matchesAny(vscode.workspace.asRelativePath(uri, false), patterns))) {

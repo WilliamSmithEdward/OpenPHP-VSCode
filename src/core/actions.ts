@@ -28,6 +28,8 @@ export interface Action {
   declares?: { fqn: string; kind: 'class' | 'interface' | 'trait' };
   /** Whether this is the single unambiguous fix, enabling VS Code's Auto Fix (`isPreferred`). */
   preferred?: boolean;
+  /** Offset in the post-edit document to trigger inline rename (`F2`) after applying an extract refactoring. */
+  renameAt?: number;
 }
 
 /** How many single-letter edits, a swap of two neighbours counting as one, turn one name into the other, ignoring case. */
@@ -760,7 +762,8 @@ function extractFunction(service: Service, doc: Doc, span: Span): Action | undef
   const declared = `${eol}${eol}${outer}${method ? `private ${isStatic ? 'static ' : ''}` : ''}function ${name}(${params})${eol}${outer}{${eol}${body}${eol}${outer}}`;
   const edits: Edit[] = [{ start, end: last, text: call }, { start: fn.end, end: fn.end, text: declared }];
   const after = [...edits].sort((a, b) => b.start - a.start).reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), src);
-  return openDoc(doc.uri, after).errors.length === 0 ? { title: `Extract to ${method ? 'method' : 'function'} ${name}()`, edits, refactor: 'extract' } : undefined;
+  const renameAt = start + call.indexOf(name);
+  return openDoc(doc.uri, after).errors.length === 0 ? { title: `Extract to ${method ? 'method' : 'function'} ${name}()`, edits, refactor: 'extract', renameAt } : undefined;
 }
 
 /**
@@ -985,6 +988,7 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
         edits: statement.start === start ? [{ start, end, text: `${assignment}$${name}` }]
           : [{ start: statement.start, end: statement.start, text: assignment }, { start, end, text: `$${name}` }],
         refactor: 'extract',
+        renameAt: statement.start + 1,
       });
     }
   }
@@ -1010,6 +1014,7 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
         title: `Extract constant ${name}`,
         edits: [{ start: lineStart, end: lineStart, text: `${indent}private const ${name} = ${text(literal)};${eolOf(src)}${eolOf(src)}` }, { start: literal.start, end: literal.end, text: `self::${name}` }],
         refactor: 'extract',
+        renameAt: lineStart + indent.length + 'private const '.length,
       });
     }
   }
