@@ -17,6 +17,7 @@ import { ideSources, watchIdeSources } from './idejson';
 import type { Workspace } from './workspace';
 
 const SELECTOR: vscode.DocumentSelector = { language: 'blade' };
+const DIRECTIVE_BY_NAME = new Map(DIRECTIVES.map((d) => [d.name.toLowerCase(), d]));
 
 const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
 
@@ -594,6 +595,21 @@ export function registerBlade(workspace: Workspace): vscode.Disposable[] {
     }),
     vscode.languages.registerHoverProvider([{ language: 'blade' }, { language: 'php' }], {
       async provideHover(document, position) {
+        if (document.languageId === 'blade') {
+          const wordRange = document.getWordRangeAtPosition(position, /(?<![@\w])@[A-Za-z_]\w*/);
+          if (wordRange) {
+            const raw = document.getText(wordRange);
+            const directive = DIRECTIVE_BY_NAME.get(raw.slice(1).toLowerCase());
+            if (directive) {
+              const hasArgs = directive.snippet.includes('(');
+              const endTag = /@(end\w+)/.exec(directive.snippet)?.[1];
+              const md = new vscode.MarkdownString();
+              md.appendMarkdown(`\`@${directive.name}${hasArgs ? '(...)' : ''}\`${endTag ? ` ... \`@${endTag}\`` : ''}\n\n`);
+              md.appendText(directive.summary);
+              return new vscode.Hover(md, wordRange);
+            }
+          }
+        }
         const offset = document.offsetAt(position);
         const startLine = Math.max(0, position.line - 1);
         const windowStart = document.offsetAt(new vscode.Position(startLine, 0));

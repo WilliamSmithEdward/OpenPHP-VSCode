@@ -12,6 +12,14 @@
   - Surface silent non-zero test runner startup failures in the Test Explorer when PHPUnit/Pest exits before emitting TeamCity events.
   - Polish OpenPHP Settings webview: fix silent config dirty-write on input blur, display manifest `enumItemLabels`, enforce string `pattern` regex validation with inline errors, add High Contrast theme borders, highlight search terms in descriptions, guard `Reset section` with a confirmation modal, and route all remaining labels through `vscode.l10n.t`.
   - Polish Xdebug Profile view (code-formatted tooltips so underscores do not mangle Markdown, orange heat icons in the tree, total cost + sort mode + truncation notice in the view header), localize Quick Fix titles, show live analyzer problem counts in the Language Status Bar with an `Open Settings` button on missing-analyzer warnings, show the resolved `composer.json` PHP version in `Auto` for `openphp.selectPhpVersion`, and point walkthrough links to OpenPHP Settings.
+- **Debugger Exception Widget, Blade/Twig/Refactor UX, and incremental indexing fixes (`src/core/service.ts`, `src/core/index.ts`, `src/core/ranges.ts`, `src/workspace.ts`, `src/debugger.ts`, `src/blade.ts`, `src/twig.ts`, `src/providers.ts`, `src/move.ts`, `src/launchpad.ts`):**
+  - Prevent `dotCompletions` from hijacking spaced PHP string concatenation (`$a . tr`) or triggering inside `//`, `#`, and `/*` comments.
+  - Ignore `start`/`end` offsets on framework `keys`, `columns`, `loads`, `extensions`, `preferences`, and `plugins` in `sameFileDeclarations()` (syncing their offsets in place) so body-only edits in Laravel/Symfony/WordPress/CodeIgniter files keep incremental indexing fast without wiping cross-file caches.
+  - Guard `Workspace.eachMentioning()` against parsing open Magento XML files as PHP, and route non-local workspace URIs in `settled()` to `indexFile()` instead of local `worker_threads`.
+  - Short-circuit `todos()` before lexing when no TODO keyword appears in the file and skip comment-free inter-token gaps in `todos()` and `folds()`.
+  - Implement DAP `exceptionInfo` (`supportsExceptionInfoRequest: true`) for VS Code's native Exception Widget and add an `Open Settings` prompt when the configured PHP executable is missing (`ENOENT`).
+  - Add Blade `@directive` hovers, Twig route completion replacement ranges, Twig block tag snippets, and Twig document link tooltips.
+  - Add multi-file Refactor Preview and a no-op guard to `Change Signature`, automatically open files created by `Create class/interface/trait` and `Extract interface`, add `Always`/`Never` options and status-bar summaries to PSR-4 moves, and select the generated placeholder line when `Go to Test` creates a new test file.
 
 ## 1.2.0
 

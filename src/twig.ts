@@ -50,7 +50,26 @@ export function registerTwig(workspace: Workspace): vscode.Disposable[] {
         const ctx = twigCompletionContext(src, offset);
         const needle = ctx.prefix.toLowerCase();
         if (ctx.kind === 'tag') {
-          return TWIG_TAGS.filter((t) => t.startsWith(needle)).map((label) => new vscode.CompletionItem(label, vscode.CompletionItemKind.Keyword));
+          const BLOCK_SNIPPETS: Record<string, string> = {
+            if: 'if $1 %}\n\t$0\n{% endif',
+            for: 'for $1 in $2 %}\n\t$0\n{% endfor',
+            block: 'block $1 %}\n\t$0\n{% endblock',
+            macro: 'macro $1($2) %}\n\t$0\n{% endmacro',
+            embed: "embed '$1' %}\n\t$0\n{% endembed",
+            with: 'with $1 %}\n\t$0\n{% endwith',
+            apply: 'apply $1 %}\n\t$0\n{% endapply',
+            autoescape: "autoescape '$1' %}\n\t$0\n{% endautoescape",
+            verbatim: 'verbatim %}\n\t$0\n{% endverbatim',
+            sandbox: 'sandbox %}\n\t$0\n{% endsandbox',
+            cache: "cache '$1' %}\n\t$0\n{% endcache",
+          };
+          return TWIG_TAGS.filter((t) => t.startsWith(needle)).map((label) => {
+            const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Keyword);
+            if (Object.prototype.hasOwnProperty.call(BLOCK_SNIPPETS, label)) {
+              item.insertText = new vscode.SnippetString(BLOCK_SNIPPETS[label]);
+            }
+            return item;
+          });
         }
         if (ctx.kind === 'filter') {
           return TWIG_FILTERS.filter((f) => f.startsWith(needle)).map((label) => new vscode.CompletionItem(label, vscode.CompletionItemKind.Function));
@@ -63,7 +82,12 @@ export function registerTwig(workspace: Workspace): vscode.Disposable[] {
           });
         }
         if (ctx.kind === 'route') {
-          return workspace.index.definedKeys('route').map((name) => new vscode.CompletionItem(name, vscode.CompletionItemKind.Reference));
+          const range = new vscode.Range(document.positionAt(Math.max(0, offset - ctx.prefix.length)), position);
+          return workspace.index.definedKeys('route').map((name) => {
+            const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Reference);
+            item.range = range;
+            return item;
+          });
         }
         if (ctx.kind === 'template') {
           const folder = vscode.workspace.getWorkspaceFolder(document.uri);
@@ -132,14 +156,18 @@ export function registerTwig(workspace: Workspace): vscode.Disposable[] {
           if (ref.kind === 'template') {
             const target = await resolveTemplateFile(document, ref.name);
             if (target) {
-              links.push(new vscode.DocumentLink(range, target));
+              const link = new vscode.DocumentLink(range, target);
+              link.tooltip = vscode.l10n.t('Open {0}', vscode.workspace.asRelativePath(target));
+              links.push(link);
             }
           } else if (ref.kind === 'route') {
             const declared = workspace.index.keys('route', ref.name).find(({ use }) => use.declares);
             if (declared) {
               const targetRange = workspace.rangeAt(declared.uri, declared.use);
               const target = vscode.Uri.parse(declared.uri);
-              links.push(new vscode.DocumentLink(range, targetRange ? target.with({ fragment: `L${targetRange.start.line + 1}` }) : target));
+              const link = new vscode.DocumentLink(range, targetRange ? target.with({ fragment: `L${targetRange.start.line + 1}` }) : target);
+              link.tooltip = vscode.l10n.t('Open {0}', vscode.workspace.asRelativePath(target));
+              links.push(link);
             }
           }
         }

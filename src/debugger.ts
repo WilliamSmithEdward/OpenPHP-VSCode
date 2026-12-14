@@ -134,6 +134,8 @@ class Engine {
   /** The engine's breakpoint ids by local file, so a file's set can be replaced. */
   readonly breakpoints = new Map<string, string[]>();
   exceptionBreakpoint?: string;
+  /** The exception that paused this engine on the current break, for DAP `exceptionInfo`. */
+  lastException?: { id: string; message?: string };
   /** What the function a step just left returned, when Xdebug says. */
   returned?: Xml;
   /** The name of Xdebug's control socket, which can pause a running script on the machine PHP runs on. */
@@ -227,8 +229,32 @@ class Session implements vscode.DebugAdapter {
       supportsEvaluateForHovers: true,
       supportsSetVariable: true,
       supportsSetExpression: true,
+      supportsExceptionInfoRequest: true,
       exceptionBreakpointFilters: [{ filter: 'all', label: vscode.l10n.t('Exceptions and Errors') }],
     }),
+    exceptionInfo: async (args) => {
+      const engine = this.engine(args.threadId);
+      const info = engine.lastException;
+      if (!info) {
+        return { exceptionId: 'Exception', breakMode: 'always' };
+      }
+      const stack = await engine.send('stack_get').catch(() => undefined);
+      const frames = stack?.children.filter((child) => child.name === 'stack').map((frame) => {
+        const local = toLocalPath(frame.attrs.filename ?? '', this.args.pathMappings) ?? frame.attrs.filename ?? '';
+        const where = frame.attrs.where ?? '{main}';
+        return `${where} (${local}:${frame.attrs.lineno ?? '?'})`;
+      }) ?? [];
+      return {
+        exceptionId: info.id,
+        description: info.message || undefined,
+        breakMode: 'always',
+        details: {
+          typeName: info.id,
+          message: info.message || undefined,
+          stackTrace: frames.length > 0 ? frames.join('\n') : undefined,
+        },
+      };
+    },
     launch: async (args) => {
       this.args = args;
       this.port = await this.listen(args.port ?? 9003, args.hostname ?? '127.0.0.1');
@@ -706,6 +732,7 @@ class Session implements vscode.DebugAdapter {
 
   /** Tells the editor the engine has paused, and why: the reason, unless an exception paused it. */
   private stopped(engine: Engine, reason: string, exception?: string, text?: string): void {
+    engine.lastException = exception ? { id: exception, message: text } : undefined;
     this.event('stopped', {
       reason: exception ? 'exception' : reason,
       description: exception ? vscode.l10n.t('Paused on {0}', exception) : undefined,
@@ -745,8 +772,14 @@ class Session implements vscode.DebugAdapter {
     }
     child.stdout.on('data', (chunk: Buffer) => this.output('stdout', chunk.toString()));
     child.stderr.on('data', (chunk: Buffer) => this.output('stderr', chunk.toString()));
-    child.on('error', (error) => {
+    child.on('error', (error: NodeJS.ErrnoException) => {
       this.output('stderr', `${vscode.l10n.t("Could not start '{0}': {1}", executable, error.message)}\n`);
+      if (error.code === 'ENOENT') {
+        const open = vscode.l10n.t('Open Settings');
+        void vscode.window.showWarningMessage(
+          vscode.l10n.t("PHP was not found at '{0}'. Set openphp.php.executable to the PHP to run.", executable), open,
+        ).then((chosen) => chosen === open && vscode.commands.executeCommand('openphp.openSettings', 'openphp.php.executable'));
+      }
       this.event('terminated');
     });
     child.on('close', (code) => {

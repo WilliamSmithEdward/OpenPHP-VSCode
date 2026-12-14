@@ -43,15 +43,22 @@ export const followed: Set<string> = new ExpiringSet();
 export function registerMove(workspace: Workspace): vscode.Disposable[] {
   return [vscode.workspace.onDidRenameFiles(async (event) => {
     const files = event.files.filter(({ newUri }) => !followed.delete(newUri.toString()));
+    let updated = 0;
     const edit = await update(workspace, files);
-    if (edit) {
-      await vscode.workspace.applyEdit(edit, { isRefactoring: true });
+    if (edit && await vscode.workspace.applyEdit(edit, { isRefactoring: true })) {
+      updated += edit.size;
     }
     for (const { oldUri, newUri } of files) {
       const renamed = await classRenamed(workspace, oldUri, newUri);
-      if (renamed) {
-        await vscode.workspace.applyEdit(renamed, { isRefactoring: true });
+      if (renamed && await vscode.workspace.applyEdit(renamed, { isRefactoring: true })) {
+        updated += renamed.size;
       }
+    }
+    if (updated > 0) {
+      vscode.window.setStatusBarMessage(
+        updated === 1 ? vscode.l10n.t('Updated references in 1 file.') : vscode.l10n.t('Updated references in {0} files.', updated),
+        4000,
+      );
     }
   })];
 }
@@ -174,13 +181,21 @@ export async function namespaceRenamed(workspace: Workspace, at: vscode.Uri, was
     moving = setting(at, 'moveWithNamespace') === 'always';
     if (!moving) {
       const both = vscode.l10n.t('Rename and Move');
+      const only = vscode.l10n.t('Rename Only');
+      const always = vscode.l10n.t('Always');
+      const never = vscode.l10n.t('Never');
       const answer = await vscode.window.showInformationMessage(
         vscode.l10n.t('Rename the namespace {0} to {1} in {2} files, and move {3} to {4}?', was, will, moves.length, vscode.workspace.asRelativePath(oldRoot), vscode.workspace.asRelativePath(newRoot)),
-        { modal: true }, both, vscode.l10n.t('Rename Only'));
+        { modal: true }, both, only, always, never);
       if (answer === undefined) {
         return edit;
       }
-      moving = answer === both;
+      if (answer === always) {
+        await vscode.workspace.getConfiguration('openphp.files').update('moveWithNamespace', 'always', vscode.ConfigurationTarget.Global);
+      } else if (answer === never) {
+        await vscode.workspace.getConfiguration('openphp.files').update('moveWithNamespace', 'never', vscode.ConfigurationTarget.Global);
+      }
+      moving = answer === both || answer === always;
     }
   }
 

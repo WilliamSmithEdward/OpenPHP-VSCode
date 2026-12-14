@@ -1391,8 +1391,14 @@ class Order {
     // String concatenation does not trigger dot object/postfix completions.
     const str = file('dotstr.php', '<?php $s = "hello".|');
     expect(service.complete(str.doc, str.at)).toEqual([]);
+    // Spaced string concatenation `$a . tr` does not hijack normal completions with postfix templates.
+    const spaced = file('dotspaced.php', '<?php function trim_custom(): string { return ""; } $a = "hi"; $b = $a . tr|');
+    const spacedLabels = service.complete(spaced.doc, spaced.at).map((c) => c.label);
+    expect(spacedLabels).toContain('trim_custom');
+    expect(spacedLabels).not.toContain('throw');
     index.delete('dot.php');
     index.delete('dotstr.php');
+    index.delete('dotspaced.php');
   });
 
   test('.phpstorm.meta.php overrides resolve container and factory return types', () => {

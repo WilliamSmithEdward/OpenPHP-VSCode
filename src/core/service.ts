@@ -2177,13 +2177,16 @@ export class Service {
         (candidate.kind === 'Member' || candidate.kind === 'Static') && candidate.opEnd === opEnd);
       return node ? this.memberCompletions(doc, scope, node, item) : [];
     }
-    // `.` after an expression (not `..`, `...`, float, string or comment): offer object members replacing `.` with `->`, plus postfix templates.
-    const dot = /(?<![.\d])\.\s*([A-Za-z_]\w*)?$/.exec(before);
+    // `.` directly attached to an expression (not `..`, `...`, float, string, comment, or spaced concatenation):
+    // offer object members replacing `.` with `->`, plus postfix templates.
+    const dot = /(?<![.\d\s])\.([A-Za-z_]\w*)?$/.exec(before);
     if (dot) {
       const dotOffset = offset - dot[0].length;
-      const commentStart = doc.src.lastIndexOf('/**', dotOffset);
-      const inComment = commentStart >= 0 && doc.src.lastIndexOf('*/', dotOffset) < commentStart;
-      if (!inComment) {
+      const blockStart = doc.src.lastIndexOf('/*', dotOffset);
+      const inBlock = blockStart >= 0 && doc.src.lastIndexOf('*/', dotOffset) < blockStart;
+      const lineStart = doc.src.lastIndexOf('\n', dotOffset) + 1;
+      const inLine = /(?:^|[^:'"\\])(?:\/\/|#)/.test(doc.src.slice(lineStart, dotOffset));
+      if (!inBlock && !inLine) {
         const dotResults = this.dotCompletions(doc, scope, dotOffset, dot[1] ?? '', item);
         if (dotResults.length > 0) {
           return dotResults;

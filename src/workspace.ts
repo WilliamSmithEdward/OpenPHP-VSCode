@@ -207,7 +207,11 @@ export class Workspace implements vscode.Disposable {
           const files = uri.scheme === 'file'
             ? (await this.walkLocalFiles(uri.fsPath)).filter((file) => !this.open.has(file.toString()))
             : (await vscode.workspace.findFiles(new vscode.RelativePattern(uri, INDEXED), this.excludeGlob())).filter((file) => !this.open.has(file.toString()));
-          await this.indexLocalWithWorkers(files, maxSize);
+          if (uri.scheme === 'file') {
+            await this.indexLocalWithWorkers(files, maxSize);
+          } else if (files.length > 0) {
+            await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
+          }
           for (const archive of await vscode.workspace.findFiles(new vscode.RelativePattern(uri, '**/*.phar'), this.excludeGlob())) {
             await this.indexArchive(archive, maxSize).catch(() => undefined);
           }
@@ -639,7 +643,7 @@ export class Workspace implements vscode.Disposable {
     };
     const open = new Map(vscode.workspace.textDocuments.map((document) => [document.uri.toString(), document]));
     const uris = [...this.index.files.keys()].filter((uri) => {
-      if (!includeStubs && this.stubs.has(uri)) {
+      if ((!includeStubs && this.stubs.has(uri)) || isMagentoXml(uri)) {
         return false;
       }
       const filter = this.words.get(uri);

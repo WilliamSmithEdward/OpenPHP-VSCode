@@ -493,9 +493,17 @@ async function goToTest(request: GoToTestRequest = {}): Promise<vscode.Uri | und
   // A project that has Pest gets a Pest test.
   const pest = await exists(vscode.Uri.joinPath(root, 'tests', 'Pest.php')) || await exists(vscode.Uri.joinPath(root, 'vendor', 'pestphp', 'pest'));
   const name = relative.slice(relative.lastIndexOf('/') + 1).replace(/\.php$/i, '');
+  const content = testSource(name, await namespaceOf(folder), pest);
   await vscode.workspace.fs.createDirectory(folder);
-  await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(testSource(name, await namespaceOf(folder), pest)));
-  await vscode.window.showTextDocument(uri);
+  await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
+  const editor = await vscode.window.showTextDocument(uri);
+  const placeholder = /self::markTestIncomplete\([^)]*\);|->todo\(\)/.exec(content);
+  if (placeholder) {
+    editor.selection = new vscode.Selection(
+      editor.document.positionAt(placeholder.index),
+      editor.document.positionAt(placeholder.index + placeholder[0].length),
+    );
+  }
   return uri;
 }
 

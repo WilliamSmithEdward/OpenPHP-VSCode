@@ -12,6 +12,16 @@ const OPENS: Record<string, string> = { '{': '}', '[': ']', '(': ')', '#[': ']' 
 const REGION = /^(?:#|\/\/)\s*(end)?region\b/i;
 const COMMENT = /\/\*[\s\S]*?(?:\*\/|$)|(?:\/\/|#)[^\r\n]*/g;
 
+function hasCommentMarker(src: string, from: number, to: number): boolean {
+  for (let i = from; i < to; i++) {
+    const c = src.charCodeAt(i);
+    if (c === 47 /* / */ || c === 35 /* # */) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Each of `words`, as TODO or FIXME, written in upper case in a comment, with a colon after it if there is one. Only
  * comments and white space lie between two tokens, so a word found there is in a comment.
@@ -22,9 +32,18 @@ export function todos(src: string, words: readonly string[]): Span[] {
     return [];
   }
   const pattern = new RegExp(`\\b(?:${usable.join('|')})\\b:?`, 'g');
+  // Fast path: skip lexing completely when no keyword appears anywhere in the file.
+  if (!pattern.test(src)) {
+    return [];
+  }
+  pattern.lastIndex = 0;
+  const minLen = Math.min(...usable.map((word) => word.length));
   const out: Span[] = [];
   let last = 0;
   const scan = (from: number, to: number): void => {
+    if (to - from < minLen || !hasCommentMarker(src, from, to)) {
+      return;
+    }
     for (const found of src.slice(from, to).matchAll(pattern)) {
       out.push({ start: from + found.index, end: from + found.index + found[0].length });
     }
@@ -83,6 +102,9 @@ export function folds(doc: Doc): Fold[] {
   };
   // Comments are not tokens: they are what lies between two.
   const between = (from: number, to: number): void => {
+    if (to - from < 2 || !hasCommentMarker(src, from, to)) {
+      return;
+    }
     for (const found of src.slice(from, to).matchAll(COMMENT)) {
       const start = from + found.index;
       const end = start + found[0].length;
