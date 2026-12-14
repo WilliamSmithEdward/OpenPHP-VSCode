@@ -345,10 +345,29 @@ export function registerTesting(workspace: Workspace): Testing {
                     failure.expectedOutput = attrs.expected;
                     failure.actualOutput = attrs.actual;
                   }
+                  // Parse stack frames from PHPUnit/Pest trace lines (`path:line` or `path(line)`) for clickable Test Results.
+                  const frames: vscode.TestMessageStackFrame[] = [];
+                  for (const rawLine of (attrs.details ?? '').split(/\r?\n/)) {
+                    const match = /^\s*(?:#\d+\s+)?(.+?\.php)(?::(\d+)|\((\d+)\))(?:\s*:\s*(.*))?$/.exec(rawLine);
+                    if (!match) {
+                      continue;
+                    }
+                    const uri = localFile(match[1].trim(), folder);
+                    const lineNo = Number(match[2] ?? match[3]);
+                    if (uri && Number.isInteger(lineNo) && lineNo > 0) {
+                      const label = match[4]?.trim() || vscode.workspace.asRelativePath(uri, false);
+                      frames.push(new vscode.TestMessageStackFrame(label, uri, new vscode.Position(lineNo - 1, 0)));
+                    }
+                  }
+                  if (frames.length > 0) {
+                    failure.stackTrace = frames;
+                  }
                   // The trace names the file as the PHP that ran it sees it, which may be inside a container: the line is what carries over.
                   const line = item?.uri && new RegExp(`${item.uri.path.split('/').pop()!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\d+)`).exec(attrs.details ?? '');
                   if (item?.uri && line) {
                     failure.location = new vscode.Location(item.uri, new vscode.Position(Number(line[1]) - 1, 0));
+                  } else if (frames[0]?.uri && frames[0].position) {
+                    failure.location = new vscode.Location(frames[0].uri, frames[0].position);
                   }
                   settled.add(id ?? '');
                   settled.add(attrs.name);
@@ -440,21 +459,40 @@ export function registerTesting(workspace: Workspace): Testing {
       if (!request.continuous) {
         return execute(request, token, mode).then(() => undefined);
       }
-      // Watch mode: the tests run now, and again each time a PHP file is saved, until the watch is stopped. A save
-      // while a run is going waits for it to end.
+      // Watch mode: the tests run now, and again each time a PHP file is saved, until the watch is stopped.
+      // Multiple saves during an active run coalesce into at most one follow-up rerun.
       return new Promise<void>((stopped) => {
         let rerun: NodeJS.Timeout | undefined;
-        let running = execute(request, token, mode);
+        let inFlight = false;
+        let pending = false;
+        const kick = (initial: boolean): void => {
+          if (token.isCancellationRequested) {
+            return;
+          }
+          if (inFlight) {
+            pending = true;
+            return;
+          }
+          inFlight = true;
+          pending = false;
+          const next = initial ? request : new vscode.TestRunRequest(request.include, request.exclude, request.profile, true);
+          void execute(next, token, mode).finally(() => {
+            inFlight = false;
+            if (pending && !token.isCancellationRequested) {
+              kick(false);
+            }
+          });
+        };
+        kick(true);
         const saved = vscode.workspace.onDidSaveTextDocument((document) => {
           if (document.languageId === 'php' && vscode.workspace.getWorkspaceFolder(document.uri)) {
             clearTimeout(rerun);
-            rerun = setTimeout(() => {
-              running = running.then(() => (token.isCancellationRequested ? new Map() : execute(new vscode.TestRunRequest(request.include, request.exclude, request.profile, true), token, mode)));
-            }, SYNC_DELAY_MS);
+            rerun = setTimeout(() => kick(false), SYNC_DELAY_MS);
           }
         });
         token.onCancellationRequested(() => {
           clearTimeout(rerun);
+          pending = false;
           saved.dispose();
           stopped();
         });

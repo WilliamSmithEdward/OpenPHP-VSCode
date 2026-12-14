@@ -451,4 +451,23 @@ endswitch;
     expect(once).toBeDefined();
     expect(formatted(once!)).toBe(once);
   });
+
+  test('keeps opening brace on its own line for multi-line class headers under PER brace style', () => {
+    const src = [
+      '<?php',
+      'class Foo',
+      '    extends Bar',
+      '    implements Baz, Qux',
+      '{',
+      '    public function f(',
+      '        int $a,',
+      '        int $b',
+      '    ): void {',
+      '        return;',
+      '    }',
+      '}',
+      '',
+    ].join('\n');
+    expect(formatted(src, { ...spaces, braces: 'per' })).toBe(src);
+  });
 });

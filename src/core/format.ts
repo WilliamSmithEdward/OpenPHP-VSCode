@@ -125,8 +125,8 @@ function placeBraces(src: string, tokens: Token[], style: Exclude<BraceStyle, 'k
         continue;
       }
       let below = style === 'allman' || (style === 'per' && head.declares);
-      // PER: `) {` stays together after a head that runs over lines.
-      if (below && style === 'per') {
+      // PER: `) {` stays together after a function/method head that runs over lines; class-like headers keep `{` on its own line.
+      if (below && style === 'per' && head.word === 'function') {
         let start = n - 1;
         while (start > 0 && !(tokens[start].kind === 'name' && tokens[start].text.toLowerCase() === head.word)) {
           start--;

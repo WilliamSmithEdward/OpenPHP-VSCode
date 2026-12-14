@@ -32,21 +32,37 @@ export function toolCommand(folder: vscode.WorkspaceFolder, section: string, bin
  * The file here that a tool names by its path as PHP saw it. Inside a container the folder is mounted somewhere
  * else: the longest tail of the path that is a file here is the file.
  */
-const canonicalUri = (fsPath: string): vscode.Uri => {
+const realPath = (fsPath: string): string => {
   try {
-    return vscode.Uri.file(realpathSync.native(fsPath));
+    return realpathSync.native(fsPath);
   } catch {
-    return vscode.Uri.file(fsPath);
+    return fsPath;
   }
+};
+
+/** Maps a resolved path inside `folder` back onto `folder.uri` so symlinked workspaces keep matching URIs. */
+const mapIntoFolder = (fsPath: string, folder: vscode.WorkspaceFolder): vscode.Uri | undefined => {
+  const real = realPath(fsPath).replace(/\\/g, '/');
+  const rootReal = realPath(folder.uri.fsPath).replace(/\\/g, '/').replace(/\/+$/, '');
+  const cmpReal = IS_WIN ? real.toLowerCase() : real;
+  const cmpRoot = IS_WIN ? rootReal.toLowerCase() : rootReal;
+  if (cmpReal === cmpRoot) {
+    return folder.uri;
+  }
+  if (cmpReal.startsWith(`${cmpRoot}/`)) {
+    const rel = real.slice(rootReal.length + 1).split('/').filter(Boolean);
+    return vscode.Uri.joinPath(folder.uri, ...rel);
+  }
+  return undefined;
 };
 
 export function localFile(name: string, folder: vscode.WorkspaceFolder): vscode.Uri | undefined {
   if (existsSync(name)) {
-    return canonicalUri(name);
+    return mapIntoFolder(name, folder) ?? vscode.Uri.file(realPath(name));
   }
   const parts = name.split(/[\\/]/).filter(Boolean);
   const found = parts.map((_, n) => vscode.Uri.joinPath(folder.uri, ...parts.slice(n))).find((candidate) => existsSync(candidate.fsPath));
-  return found && canonicalUri(found.fsPath);
+  return found ? (mapIntoFolder(found.fsPath, folder) ?? found) : undefined;
 }
 
 interface Analyzer {
