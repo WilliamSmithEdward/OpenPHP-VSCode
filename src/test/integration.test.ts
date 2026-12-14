@@ -2812,4 +2812,30 @@ suite('OpenPHP settings page', () => {
       await vscode.workspace.fs.delete(vendor, { recursive: true });
     }
   });
+
+  test('clears OpenPHP diagnostics when a file with problems is deleted externally while open', async function () {
+    this.timeout(15000);
+    const target = fileUri('src/DeletedWithProblems.php');
+    await vscode.workspace.fs.writeFile(target, Buffer.from('<?php\nnamespace App;\nfunction deletedProblem(): void { new MissingDeletedTarget(); }\n'));
+    try {
+      const doc = await vscode.workspace.openTextDocument(target);
+      await vscode.window.showTextDocument(doc);
+      await until(async () => {
+        const diags = vscode.languages.getDiagnostics(target).filter((d) => d.source === 'OpenPHP');
+        return diags.length > 0 ? diags : undefined;
+      }, 'diagnostic appears for undefined class before deletion', 8000);
+      // Delete directly on disk while the editor tab is still open (simulating git/terminal/agent deletion).
+      await vscode.workspace.fs.delete(target);
+      await until(async () => {
+        const diags = vscode.languages.getDiagnostics(target).filter((d) => d.source === 'OpenPHP');
+        return diags.length === 0 ? true : undefined;
+      }, 'diagnostics clear after external file deletion', 8000);
+      // Wait past the diagnostic debounce to prove workspace.onDidChange does not resurrect diagnostics on the deleted tab.
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      assert.deepEqual(vscode.languages.getDiagnostics(target).filter((d) => d.source === 'OpenPHP'), []);
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(target).then(() => undefined, () => undefined);
+    }
+  });
 });
