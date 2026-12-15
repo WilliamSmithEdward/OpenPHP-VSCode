@@ -399,11 +399,19 @@ function elementOf(type: string | undefined, key?: string): string | undefined {
  */
 function bind(type: string | undefined, bound: ReadonlyMap<string, string>, templates: readonly string[]): string | undefined {
   let open = false;
+  let outLen = 0;
+  let overflow = false;
   const out = type?.replace(/(?<![\w\\-])[A-Za-z_]\w*(?![\w\\-])/g, (word) => {
     open ||= templates.includes(word) && !bound.has(word);
-    return bound.get(word) ?? word;
+    const repl = bound.get(word) ?? word;
+    outLen += repl.length;
+    if (outLen > 4096) {
+      overflow = true;
+      return word;
+    }
+    return repl;
   });
-  return open ? undefined : out;
+  return open || overflow ? undefined : out;
 }
 
 /**

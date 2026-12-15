@@ -127,3 +127,8 @@ test('PacketReader handles multi-chunk frames and rejects malformed length flood
   expect(got).toEqual([payload]);
   expect(() => reader.push(Buffer.from('9'.repeat(40), 'latin1'))).toThrow(/Malformed DBGp packet length/);
 });
+
+test('parseXml rejects excessively nested XML without overflowing the call stack', () => {
+  const deep = `${'<a>'.repeat(600)}${'</a>'.repeat(600)}`;
+  expect(() => parseXml(deep)).toThrow(/Malformed XML/);
+});

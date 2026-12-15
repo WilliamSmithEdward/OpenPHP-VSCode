@@ -138,7 +138,11 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     }));
     editor.setDecorations(hot, options(true));
     editor.setDecorations(cool, options(false));
-    shown.set(document.uri.toString(), marks.map((made) => `${made.line + 1}: ${made.text}${made.hot ? ' hot' : ''}`));
+    if (marks.length === 0) {
+      shown.delete(document.uri.toString());
+    } else {
+      shown.set(document.uri.toString(), marks.map((made) => `${made.line + 1}: ${made.text}${made.hot ? ' hot' : ''}`));
+    }
   };
   const markAll = (): void => vscode.window.visibleTextEditors.forEach(mark);
 
@@ -256,6 +260,7 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     cool,
     hot,
     vscode.window.onDidChangeVisibleTextEditors(markAll),
+    vscode.workspace.onDidCloseTextDocument((document) => shown.delete(document.uri.toString())),
     vscode.commands.registerCommand('openphp.openProfile', async (uri?: vscode.Uri) => {
       const chosen = uri ?? (await vscode.window.showOpenDialog({
         title: vscode.l10n.t('Open Xdebug Profile'), openLabel: vscode.l10n.t('Open Profile'), canSelectMany: false,
@@ -271,6 +276,7 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
       source = undefined;
       byName.clear();
       byFile.clear();
+      shown.clear();
       view.description = undefined;
       view.message = undefined;
       await vscode.commands.executeCommand('setContext', 'openphp.profileOpen', false);

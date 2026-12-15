@@ -259,7 +259,7 @@ export function foldBinary(op: string, left: Folded, right: Folded): Folded | un
     const text = (of: Folded): string | undefined => (of.type === 'null' ? '' : of.type === 'bool' ? (of.value === undefined ? undefined : of.value ? '1' : '')
       : of.type === 'float' || of.value === undefined ? undefined : String(of.value));
     const [a, b] = [text(left), text(right)];
-    return { type: 'string', value: a === undefined || b === undefined ? undefined : a + b };
+    return { type: 'string', value: a === undefined || b === undefined || a.length + b.length > 65536 ? undefined : a + b };
   }
   if (op === '<=>') {
     return { type: 'int' };

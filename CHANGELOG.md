@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Memory leak, resource cleanup, and Extension Host crash guards (`src/debugger.ts`, `src/tools.ts`, `src/workspace.ts`, `src/testing.ts`, `src/profiler.ts`, `src/providers.ts`, `src/move.ts`, `src/settings.ts`, `src/phar.ts`, `src/launchpad.ts`, `src/core/parser.ts`, `src/core/fold.ts`, `src/core/symbols.ts`, `src/core/service.ts`, `src/core/embedded.ts`, `src/core/format.ts`, `src/core/dbgp.ts`, `src/core/checks.ts`):**
+  - Attach a persistent `net.Server` `'error'` listener after debugger startup, dispose `Session`'s `EventEmitter`, resolve `configured`, and track/destroy accepted TCP sockets on teardown.
+  - Cap external analyzer/formatter stdout/stderr buffering at 32 MiB, add execution timeouts, kill active tool processes on dispose, skip post-dispose queued runs, and forward formatting `CancellationToken`s to `tools.format()`.
+  - Track and terminate `worker_threads` workers on `Workspace.dispose()` and worker errors, guard `Workspace.open` against caching already-closed documents, prune `Workspace.reads` on scan, evict removed workspace folders on `onDidChangeWorkspaceFolders`, and clear exclude-regex caches on config changes.
+  - Track and kill active PHPUnit/Pest child processes and watch-mode listeners on dispose, close `readline` interfaces on finish, dispose `CancellationTokenSource` in `run()`, prune `profiler.ts` `shown` entries on close, dispose `phar.ts` `EventEmitter` and cache on dispose, retain `launchpad.ts` `installed.json` watcher listener disposables, stop in-flight `checkWorkspace()` on dispose, and guard async listeners in `move.ts`, `workspace.ts`, `settings.ts`, and `testing.ts` against unhandled promise rejections.
+  - Guard `Parser.primary()` chained `$` recursion with `deepen()`, cap folded string concatenation (`fold.ts`) and `@phpstan-type`/template expansion (`symbols.ts`, `service.ts`) against exponential OOM, eliminate exponential ReDoS in `embedded.ts:indentBlade()`, replace `Math.max(...candidates)` argument spread in `format.ts:align()` with a loop, cap `parseXml()` recursion depth in `dbgp.ts`, and catch malformed `%` URIs in `checks.ts:autoloadProblems()`.
+
 ## 1.2.1
 
 - **Clear diagnostics immediately when files or folders are deleted (`src/providers.ts`, `src/tools.ts`):**

@@ -58,7 +58,13 @@ export function autoloadProblems(doc: Doc, expected: string): Problem[] {
       ...(space && expected ? { replacement: expected } : {}),
     });
   }
-  const file = decodeURIComponent(doc.uri.slice(doc.uri.lastIndexOf('/') + 1));
+  const rawFile = doc.uri.slice(doc.uri.lastIndexOf('/') + 1);
+  let file = rawFile;
+  try {
+    file = decodeURIComponent(rawFile);
+  } catch {
+    // Malformed percent-encoding in URI; keep raw segment.
+  }
   if (/\.php$/i.test(file) && file.slice(0, -4) !== cls.name.name) {
     problems.push({ start: cls.name.start, end: cls.name.end, code: 'psr4', severity: 'warning', message: `The autoloader looks for ${cls.name.name} in ${cls.name.name}.php, and this file is ${file}.`, fileName: `${cls.name.name}.php` });
   }

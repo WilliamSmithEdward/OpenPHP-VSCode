@@ -42,23 +42,27 @@ export const followed: Set<string> = new ExpiringSet();
 
 export function registerMove(workspace: Workspace): vscode.Disposable[] {
   return [vscode.workspace.onDidRenameFiles(async (event) => {
-    const files = event.files.filter(({ newUri }) => !followed.delete(newUri.toString()));
-    let updated = 0;
-    const edit = await update(workspace, files);
-    if (edit && await vscode.workspace.applyEdit(edit, { isRefactoring: true })) {
-      updated += edit.size;
-    }
-    for (const { oldUri, newUri } of files) {
-      const renamed = await classRenamed(workspace, oldUri, newUri);
-      if (renamed && await vscode.workspace.applyEdit(renamed, { isRefactoring: true })) {
-        updated += renamed.size;
+    try {
+      const files = event.files.filter(({ newUri }) => !followed.delete(newUri.toString()));
+      let updated = 0;
+      const edit = await update(workspace, files);
+      if (edit && await vscode.workspace.applyEdit(edit, { isRefactoring: true })) {
+        updated += edit.size;
       }
-    }
-    if (updated > 0) {
-      vscode.window.setStatusBarMessage(
-        updated === 1 ? vscode.l10n.t('Updated references in 1 file.') : vscode.l10n.t('Updated references in {0} files.', updated),
-        4000,
-      );
+      for (const { oldUri, newUri } of files) {
+        const renamed = await classRenamed(workspace, oldUri, newUri);
+        if (renamed && await vscode.workspace.applyEdit(renamed, { isRefactoring: true })) {
+          updated += renamed.size;
+        }
+      }
+      if (updated > 0) {
+        vscode.window.setStatusBarMessage(
+          updated === 1 ? vscode.l10n.t('Updated references in 1 file.') : vscode.l10n.t('Updated references in {0} files.', updated),
+          4000,
+        );
+      }
+    } catch {
+      // Ignore transient filesystem/editor errors during rename refactoring.
     }
   })];
 }

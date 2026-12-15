@@ -59,6 +59,9 @@ export function registerTesting(workspace: Workspace): Testing {
   const within = (item: vscode.TestItem, id: string): vscode.TestItem | undefined => (item.id === id ? item
     : [...item.children].map(([, child]) => within(child, id)).find((found) => found !== undefined));
 
+  const activeChildren = new Set<ReturnType<typeof spawn>>();
+  const watchCleanups = new Set<() => void>();
+
   /** A test made again from its file keeps the data set rows the last run gave it. */
   const keepRows = (before: vscode.TestItem | undefined, after: vscode.TestItem): vscode.TestItem => {
     before?.children.forEach((row) => void (dataSets.has(row) && rowFor(after, row.label)));
@@ -303,6 +306,7 @@ export function registerTesting(workspace: Workspace): Testing {
           run.appendOutput(`> ${[command, ...all].join(' ')}\r\n`);
           await new Promise<void>((done) => {
             const child = spawn(command, all, { cwd: folder.uri.fsPath, env: { ...process.env, ...env }, windowsHide: true });
+            activeChildren.add(child);
             const cancel = token.onCancellationRequested(() => child.kill());
             const names = new Map<string, string>();
             const settled = new Set<string>();
@@ -314,7 +318,8 @@ export function registerTesting(workspace: Workspace): Testing {
                 firstErrorLine = trimmed.length > 200 ? `${trimmed.slice(0, 197)}...` : trimmed;
               }
             };
-            createInterface({ input: child.stdout }).on('line', (line) => {
+            const rl = createInterface({ input: child.stdout });
+            rl.on('line', (line) => {
               const message = parseTeamCity(line);
               if (!message) {
                 captureError(line);
@@ -409,6 +414,8 @@ export function registerTesting(workspace: Workspace): Testing {
               }
               finished = true;
               cancel.dispose();
+              rl.close();
+              activeChildren.delete(child);
               if (problem) {
                 run.appendOutput(`${problem}\r\n`);
                 const failure = new vscode.TestMessage(problem);
@@ -477,7 +484,7 @@ export function registerTesting(workspace: Workspace): Testing {
           inFlight = true;
           pending = false;
           const next = initial ? request : new vscode.TestRunRequest(request.include, request.exclude, request.profile, true);
-          void execute(next, token, mode).finally(() => {
+          void execute(next, token, mode).catch(() => undefined).finally(() => {
             inFlight = false;
             if (pending && !token.isCancellationRequested) {
               kick(false);
@@ -491,19 +498,35 @@ export function registerTesting(workspace: Workspace): Testing {
             rerun = setTimeout(() => kick(false), SYNC_DELAY_MS);
           }
         });
-        token.onCancellationRequested(() => {
+        const stopWatch = (): void => {
           clearTimeout(rerun);
           pending = false;
           saved.dispose();
+          watchCleanups.delete(stopWatch);
           stopped();
-        });
+        };
+        watchCleanups.add(stopWatch);
+        token.onCancellationRequested(stopWatch);
       });
     // A profile run is the second way to run tests, chosen from the run button's menu, and is not watched.
     }, mode !== 'profile', undefined, mode === 'run'));
   profiles[2].loadDetailedCoverage = async (_run, file) => statements.get(file) ?? [];
 
   return {
-    disposables: [controller, ...profiles, changed, vscode.window.onDidChangeVisibleTextEditors(resolveVisible), { dispose: () => clearTimeout(timer) }],
+    disposables: [
+      controller,
+      ...profiles,
+      changed,
+      vscode.window.onDidChangeVisibleTextEditors(resolveVisible),
+      {
+        dispose: () => {
+          clearTimeout(timer);
+          [...watchCleanups].forEach((stop) => stop());
+          activeChildren.forEach((child) => child.kill());
+          activeChildren.clear();
+        },
+      },
+    ],
     covered,
     runs: () => ended,
     run: async (ids, mode) => {
@@ -513,7 +536,12 @@ export function registerTesting(workspace: Workspace): Testing {
         const file = controller.items.get(id.split('::')[0]);
         return file && within(file, id);
       }).filter((item) => item !== undefined);
-      return execute(new vscode.TestRunRequest(tests), new vscode.CancellationTokenSource().token, mode);
+      const cts = new vscode.CancellationTokenSource();
+      try {
+        return await execute(new vscode.TestRunRequest(tests), cts.token, mode);
+      } finally {
+        cts.dispose();
+      }
     },
   };
 }

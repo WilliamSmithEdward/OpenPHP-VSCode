@@ -736,7 +736,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
   // rewrites installed.json, and the hints follow.
   const installs = vscode.workspace.createFileSystemWatcher('**/composer/installed.json');
   const reinstalled = new vscode.EventEmitter<void>();
-  [installs.onDidCreate, installs.onDidChange, installs.onDidDelete].forEach((event) => event(() => reinstalled.fire()));
+  const installListeners = [installs.onDidCreate, installs.onDidChange, installs.onDidDelete].map((event) => event(() => reinstalled.fire()));
   const versionHints: vscode.InlayHintsProvider = {
     onDidChangeInlayHints: reinstalled.event,
     provideInlayHints: async (document) => {
@@ -843,6 +843,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     vscode.languages.registerCodeLensProvider({ language: 'json', pattern: '**/composer.json' }, scriptLenses),
     vscode.languages.registerHoverProvider({ language: 'json', pattern: '**/composer.json' }, packageHover),
     installs,
+    ...installListeners,
     reinstalled,
     vscode.languages.registerInlayHintsProvider({ language: 'json', pattern: '**/composer.json' }, versionHints),
     vscode.window.onDidChangeActiveTextEditor(() => {

@@ -1464,7 +1464,10 @@ class Parser {
               this.error('Expected a variable name', this.prevEnd);
               return this.node('Variable', start, { name: '' });
             }
-            return this.node('Variable', start, { name: '', expr: this.primary() });
+            this.deepen(NESTING);
+            const inner = this.primary();
+            this.depth -= NESTING;
+            return this.node('Variable', start, { name: '', expr: inner });
           }
           const expr = this.expr();
           this.expect('}');

@@ -186,7 +186,7 @@ export function indentBlade(formatted: string, laid: Layout, unit: string): stri
       return 'middle';
     }
     // A section, push or slot given its content as a second argument is whole as it is.
-    if (/^@(section|push|prepend|slot)\b/.test(source) && /,/.test(source.replace(/(['"])(?:\\.|(?!\1).)*\1/g, ''))) {
+    if (/^@(section|push|prepend|slot)\b/.test(source) && /,/.test(source.replace(/(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")/g, ''))) {
       return undefined;
     }
     // `@empty($list)` opens a block of its own; a bare `@empty` inside `@forelse` is a middle, matched above.

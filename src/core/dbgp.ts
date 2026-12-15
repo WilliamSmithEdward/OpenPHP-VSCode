@@ -31,7 +31,10 @@ export function parseXml(src: string): Xml {
   const fail = (): never => {
     throw new Error(`Malformed XML at ${at}`);
   };
-  const element = (): Xml => {
+  const element = (depth = 0): Xml => {
+    if (depth > 512) {
+      fail();
+    }
     const open = /<([\w:.-]+)/y;
     open.lastIndex = at;
     const name = open.exec(src)?.[1] ?? fail();
@@ -70,7 +73,7 @@ export function parseXml(src: string): Xml {
         const end = src.indexOf('-->', at + 4);
         at = end < 0 ? fail() : end + 3;
       } else if (src[at] === '<') {
-        node.children.push(element());
+        node.children.push(element(depth + 1));
       } else {
         const end = src.indexOf('<', at);
         node.text += unescape(src.slice(at, end < 0 ? fail() : end));

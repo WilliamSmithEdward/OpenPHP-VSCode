@@ -266,22 +266,22 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
    * the HTML's around it, which win where the two would change the same white space. A file with a syntax error is
    * left as it is.
    */
-  const formatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions, range?: vscode.Range, typing = false): Promise<vscode.TextEdit[]> => {
+  const formatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions, range?: vscode.Range, typing = false, token?: vscode.CancellationToken): Promise<vscode.TextEdit[]> => {
     const html = typing ? [] : await htmlFormatEdits(document, options);
     const inRange = (edit: vscode.TextEdit): boolean => !range || (edit.range.start.line >= range.start.line && edit.range.end.line <= range.end.line);
     if (document.languageId === 'blade') {
       return html.filter(inRange);
     }
-    const php = (await phpFormatEdits(document, options, typing)).filter((edit) => !html.some((other) => other.range.intersection(edit.range)));
+    const php = (await phpFormatEdits(document, options, typing, token)).filter((edit) => !html.some((other) => other.range.intersection(edit.range)));
     return [...php, ...html].filter(inRange);
   };
 
-  const phpFormatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions, typing = false): Promise<vscode.TextEdit[]> => {
+  const phpFormatEdits = async (document: vscode.TextDocument, options: vscode.FormattingOptions, typing = false, token?: vscode.CancellationToken): Promise<vscode.TextEdit[]> => {
     const config = vscode.workspace.getConfiguration('openphp.format', document);
     // The project's PHP CS Fixer or phpcbf, when the settings choose one, formats the PHP instead; a line being typed
     // is left to it at the next format.
     if (config.get<string>('engine', 'openphp') !== 'openphp') {
-      return typing ? [] : await tools.format(document) ?? [];
+      return typing ? [] : await tools.format(document, token) ?? [];
     }
     const preset = presetOf(document);
     const trailingCommas = formatSetting(document, 'trailingCommas', false);
@@ -781,8 +781,11 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
     workspace.onDidChange(checkAll),
     workspace.onDidChange(checkWorkspaceSoon),
-    { dispose: () => { clearTimeout(rerun); timers.forEach(clearTimeout); } },
+    { dispose: () => { run++; clearTimeout(rerun); timers.forEach(clearTimeout); timers.clear(); } },
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('openphp.diagnostics.exclude')) {
+        diagnosticExcludes.clear();
+      }
       if (event.affectsConfiguration('openphp.php.version')) {
         reread();
       } else if (event.affectsConfiguration('openphp.diagnostics')) {
@@ -1517,10 +1520,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
 
     vscode.languages.registerDocumentFormattingEditProvider([{ language: 'php' }, { language: 'blade' }], {
-      provideDocumentFormattingEdits: (document, options) => formatEdits(document, options),
+      provideDocumentFormattingEdits: (document, options, token) => formatEdits(document, options, undefined, false, token),
     }),
     vscode.languages.registerDocumentRangeFormattingEditProvider([{ language: 'php' }, { language: 'blade' }], {
-      provideDocumentRangeFormattingEdits: (document, range, options) => formatEdits(document, options, range),
+      provideDocumentRangeFormattingEdits: (document, range, options, token) => formatEdits(document, options, range, false, token),
     }),
 
     // With editor.formatOnType on, the line a `}` or `;` ends is formatted as it is typed.
