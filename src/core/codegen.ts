@@ -34,10 +34,13 @@ export interface GeneratedFile {
   stub?: { path: string; fallbackPath?: string; parameters: Record<string, string> };
 }
 
+export type InputFilter = 'classNameWithNamespace' | 'className' | 'migration' | 'custom';
+
 export interface Generation {
   id: string;
   name: string;
   classSuffix?: string;
+  inputFilter: InputFilter;
   /** What the name typed must look like. */
   pattern: RegExp;
   parameters: Parameter[];
@@ -67,10 +70,13 @@ export function readGenerations(value: unknown): Generation[] {
     if (!entry || !id || !name) {
       continue;
     }
-    let pattern = FILTERS[text(entry.inputFilter) ?? 'classNameWithNamespace'] ?? FILTERS.classNameWithNamespace;
+    const rawFilter = text(entry.inputFilter) ?? 'classNameWithNamespace';
+    let inputFilter: InputFilter = Object.prototype.hasOwnProperty.call(FILTERS, rawFilter) ? rawFilter as InputFilter : 'classNameWithNamespace';
+    let pattern = FILTERS[inputFilter];
     if (text(entry.regex)) {
       try {
         pattern = new RegExp(text(entry.regex)!);
+        inputFilter = 'custom';
       } catch {
         continue;
       }
@@ -111,7 +117,7 @@ export function readGenerations(value: unknown): Generation[] {
         } : undefined,
       }];
     });
-    out.push({ id, name, classSuffix: text(entry.classSuffix), pattern, parameters, files });
+    out.push({ id, name, classSuffix: text(entry.classSuffix), inputFilter, pattern, parameters, files });
   }
   return out;
 }

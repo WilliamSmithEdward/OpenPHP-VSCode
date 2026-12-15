@@ -62,4 +62,13 @@ describe('prose', () => {
     expect(parsed.notes.params?.['$name']).toBe('User name');
     expect(parsed.returns).toBe('int');
   });
+
+  it('reads union and intersection types with spaces around | and &', () => {
+    const parsed = parseDoc('/**\n * @param int | string $id Identifier\n * @param Foo & Bar $both Both\n * @return User | null The user\n */');
+    expect(parsed.params.get('$id')).toBe('int|string');
+    expect(parsed.notes.params?.['$id']).toBe('Identifier');
+    expect(parsed.params.get('$both')).toBe('Foo&Bar');
+    expect(parsed.returns).toBe('User|null');
+    expect(parsed.notes.returns).toBe('The user');
+  });
 });

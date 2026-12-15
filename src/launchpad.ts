@@ -286,7 +286,9 @@ async function composer(subcommand?: string, script?: string, manifest?: vscode.
     return;
   }
   const folder = manifest ? vscode.workspace.getWorkspaceFolder(manifest) : activeFolder();
-  const json = manifest ?? (folder && vscode.Uri.joinPath(folder.uri, 'composer.json'));
+  const active = vscode.window.activeTextEditor?.document.uri;
+  const nearest = !manifest && active?.scheme === 'file' ? await composerOf(vscode.Uri.joinPath(active, '..')) : undefined;
+  const json = manifest ?? (nearest ? vscode.Uri.joinPath(nearest.at, 'composer.json') : folder && vscode.Uri.joinPath(folder.uri, 'composer.json'));
   // Without a composer.json Composer has nothing to work on, except `require`, which writes one.
   if (chosen !== 'require' && !(json && await exists(json))) {
     void vscode.window.showWarningMessage(folder ? vscode.l10n.t('There is no composer.json in {0}.', folder.name)
@@ -374,6 +376,14 @@ export async function classFileOf(folder: vscode.Uri, fqn: string): Promise<vsco
   return file && !(await exists(file)) ? file : undefined;
 }
 
+/** The PHP version composer.json declares via `config.platform.php` or `require.php`, ignoring `openphp.php.version`. */
+async function composerPhpVersion(folder: vscode.Uri): Promise<string | undefined> {
+  const json = (await composerOf(folder))?.json as { config?: { platform?: { php?: unknown } }; require?: { php?: unknown } } | undefined;
+  const platform = json?.config?.platform?.php;
+  const required = json?.require?.php;
+  return typeof platform === 'string' ? lowestVersion(platform) : typeof required === 'string' ? lowestVersion(required) : undefined;
+}
+
 /**
  * The PHP version a folder's code is written for: the `openphp.php.version`
  * setting, else composer.json's `config.platform.php`, else the lowest version
@@ -384,14 +394,17 @@ export async function phpVersionOf(folder: vscode.Uri): Promise<string | undefin
   if (/^\d+\.\d+$/.test(set)) {
     return set;
   }
-  const json = (await composerOf(folder))?.json as { config?: { platform?: { php?: unknown } }; require?: { php?: unknown } } | undefined;
-  const platform = json?.config?.platform?.php;
-  const required = json?.require?.php;
-  return typeof platform === 'string' ? lowestVersion(platform) : typeof required === 'string' ? lowestVersion(required) : undefined;
+  return composerPhpVersion(folder);
 }
 
 const composerCache = new Map<string, Promise<{ at: vscode.Uri; json: unknown } | undefined>>();
 const manifestCache = new Map<string, Promise<{ at: vscode.Uri; json: unknown } | undefined>>();
+
+/** Drops cached `composer.json` lookups so subsequent reads see changes on disk immediately. */
+export function clearComposerCache(): void {
+  composerCache.clear();
+  manifestCache.clear();
+}
 
 /** The nearest composer.json at or above a folder, inside its workspace folder, and where it is. */
 function composerOf(folder: vscode.Uri): Promise<{ at: vscode.Uri; json: unknown } | undefined> {
@@ -856,7 +869,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
       const uri = vscode.window.activeTextEditor?.document.uri;
       const current = vscode.workspace.getConfiguration('openphp.php', uri).get<string>('version', '').trim();
       const folderUri = uri?.scheme === 'file' ? vscode.Uri.joinPath(uri, '..') : vscode.workspace.workspaceFolders?.[0]?.uri;
-      const detected = folderUri ? await phpVersionOf(folderUri) : undefined;
+      const detected = folderUri ? await composerPhpVersion(folderUri) : undefined;
       const autoLabel = detected
         ? vscode.l10n.t('Auto (PHP {0} from composer.json)', detected)
         : vscode.l10n.t('Auto (from composer.json)');

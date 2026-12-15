@@ -278,7 +278,7 @@ export function registerTesting(workspace: Workspace): Testing {
         const listen: vscode.DebugConfiguration | undefined = mode === 'debug' ? {
           type: 'openphp', request: 'launch', name: 'Debug Tests',
           ...vscode.workspace.getConfiguration('launch', folder).get<vscode.DebugConfiguration[]>('configurations', [])
-            .find((configuration) => configuration.type === 'openphp' && configuration.request === 'launch' && !configuration.program),
+            .find((configuration) => configuration.type === 'openphp' && configuration.request === 'launch' && !configuration.program && !configuration.serve),
         } : undefined;
         // A profile run names its profiles after the run's start, in the folder the tests run in, as PHP sees it.
         const stamp = `${Date.now()}`;

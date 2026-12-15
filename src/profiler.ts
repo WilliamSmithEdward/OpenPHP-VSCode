@@ -64,17 +64,6 @@ async function localFile(path: string): Promise<vscode.Uri | undefined> {
 /** A function's share of the run from which its cost in the source is shown as hot. */
 const HOT_SHARE = 0.1;
 
-/**
- * Whether PHP's path names the editor's file: the same path, or one that ends with the file's path in its workspace
- * folder, as `/app/src/User.php` does for `src/User.php` when the folder was mounted at `/app`.
- */
-function sameFile(phpPath: string, uri: vscode.Uri): boolean {
-  const relative = vscode.workspace.asRelativePath(uri, false);
-  const own = uri.fsPath.replace(/\\/g, '/');
-  const theirs = phpPath.replace(/\\/g, '/');
-  return theirs.toLowerCase() === own.toLowerCase() || (relative !== uri.fsPath && theirs.endsWith(`/${relative}`));
-}
-
 export function registerProfiler(): { disposables: vscode.Disposable[]; shown: ReadonlyMap<string, string[]> } {
   const changed = new vscode.EventEmitter<void>();
   /** What each editor's document shows of the open profile, as `line: text`, for the integration suite. */
@@ -91,6 +80,7 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   let source: vscode.Uri | undefined;
   let order: Order = 'inclusive';
   let byName = new Map<string, ProfiledFunction>();
+  let byFile = new Map<string, ProfiledFunction[]>();
 
   const cost = (values: number[]): string => formatCost(values[0] ?? 0, profile?.nanoseconds);
   const times = (n: number): string => (n === 1 ? vscode.l10n.t('1 call') : vscode.l10n.t('{0} calls', n.toLocaleString('en-US')));
@@ -114,11 +104,22 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   const mark = (editor: vscode.TextEditor): void => {
     const { document } = editor;
     const byLine = new Map<number, ProfiledFunction>();
-    for (const fn of profile && document.languageId === 'php' ? profile.functions : []) {
-      const line = (fn.line ?? 0) - 1;
-      if (fn.file && line >= 0 && line < document.lineCount && sameFile(fn.file, document.uri)
-        && (fn[order][0] ?? 0) > (byLine.get(line)?.[order][0] ?? -1)) {
-        byLine.set(line, fn);
+    if (profile && document.languageId === 'php' && byFile.size > 0) {
+      const own = document.uri.fsPath.replace(/\\/g, '/').toLowerCase();
+      const relative = vscode.workspace.asRelativePath(document.uri, false).replace(/\\/g, '/');
+      const hasRel = relative !== document.uri.fsPath;
+      const relTail = `/${process.platform === 'win32' ? relative.toLowerCase() : relative}`;
+      for (const [fileKey, fns] of byFile) {
+        const cmpKey = process.platform === 'win32' ? fileKey.toLowerCase() : fileKey;
+        if (fileKey.toLowerCase() !== own && !(hasRel && cmpKey.endsWith(relTail))) {
+          continue;
+        }
+        for (const fn of fns) {
+          const line = (fn.line ?? 0) - 1;
+          if (line >= 0 && line < document.lineCount && (fn[order][0] ?? 0) > (byLine.get(line)?.[order][0] ?? -1)) {
+            byLine.set(line, fn);
+          }
+        }
       }
     }
     const marks = [...byLine].sort(([a], [b]) => a - b).map(([line, fn]) => ({
@@ -209,6 +210,19 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     }
     source = uri;
     byName = new Map(profile.functions.map((fn) => [fn.name, fn]));
+    byFile = new Map<string, ProfiledFunction[]>();
+    for (const fn of profile.functions) {
+      if (!fn.file) {
+        continue;
+      }
+      const key = fn.file.replace(/\\/g, '/');
+      const list = byFile.get(key);
+      if (list) {
+        list.push(fn);
+      } else {
+        byFile.set(key, [fn]);
+      }
+    }
     total = profile.functions.reduce((most, fn) => Math.max(most, fn.inclusive[0] ?? 0), 1);
     view.title = vscode.l10n.t('Profile');
     updateViewHeader();
@@ -246,6 +260,8 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
     vscode.commands.registerCommand('openphp.profile.close', async () => {
       profile = undefined;
       source = undefined;
+      byName.clear();
+      byFile.clear();
       view.description = undefined;
       view.message = undefined;
       await vscode.commands.executeCommand('setContext', 'openphp.profileOpen', false);

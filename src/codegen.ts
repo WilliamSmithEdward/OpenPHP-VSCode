@@ -62,6 +62,10 @@ async function ask(workspace: Workspace, parameter: Parameter, values: Record<st
       } else {
         workspace.index.each('class', (sym) => void (sym.kind === 'class' && add(sym.fqn)));
       }
+      if (classes.length === 0 && !parameter.optional) {
+        void vscode.window.showWarningMessage(vscode.l10n.t('No matching classes are indexed for {0}.', parameter.name));
+        return undefined;
+      }
       return pick(classes.sort((a, b) => a.value.localeCompare(b.value)));
     }
     case 'calculated': {
@@ -98,19 +102,37 @@ async function newFromTemplate(workspace: Workspace, request: TemplateRequest = 
     return [];
   }
   const generation: Generation = chosen.generation;
+  const totalSteps = 1 + generation.parameters.filter((p) => !p.hidden).length;
+  const stepTitle = (step: number): string => (totalSteps > 1 ? vscode.l10n.t('{0} ({1}/{2})', generation.name, step, totalSteps) : generation.name);
+  const namePrompt = generation.inputFilter === 'migration'
+    ? vscode.l10n.t('Migration name in snake_case, such as create_orders_table')
+    : generation.inputFilter === 'className'
+      ? (generation.classSuffix
+        ? vscode.l10n.t('Class name without folders; {0} is added to it', generation.classSuffix)
+        : vscode.l10n.t('Class name without folders, such as Report'))
+      : (generation.classSuffix
+        ? vscode.l10n.t('Name of the new class, with folders as Admin/Report; {0} is added to it', generation.classSuffix)
+        : vscode.l10n.t('Name of the new class, with folders as Admin/Report'));
+  const nameError = generation.inputFilter === 'migration'
+    ? vscode.l10n.t('Use lowercase letters, digits, and underscores only (e.g. create_orders_table).')
+    : generation.inputFilter === 'className'
+      ? vscode.l10n.t('Use a valid PHP class name without slashes.')
+      : vscode.l10n.t('This template does not take that name.');
   const name = request.name ?? await vscode.window.showInputBox({
-    title: generation.name,
-    prompt: generation.classSuffix
-      ? vscode.l10n.t('Name of the new class, with folders as Admin/Report; {0} is added to it', generation.classSuffix)
-      : vscode.l10n.t('Name of the new class, with folders as Admin/Report'),
-    validateInput: (value) => (generation.pattern.test(value) ? undefined : vscode.l10n.t('This template does not take that name.')),
+    title: stepTitle(1),
+    prompt: namePrompt,
+    validateInput: (value) => (generation.pattern.test(value) ? undefined : nameError),
   });
   if (!name || !generation.pattern.test(name)) {
     return [];
   }
   const values: Record<string, string> = {};
+  let step = 1;
   for (const parameter of generation.parameters) {
-    const value = request.values?.[parameter.variable] ?? await ask(workspace, parameter, values, generation.name);
+    if (!parameter.hidden) {
+      step++;
+    }
+    const value = request.values?.[parameter.variable] ?? await ask(workspace, parameter, values, stepTitle(step));
     if (value === undefined) {
       return [];
     }
@@ -162,6 +184,12 @@ async function newFromTemplate(workspace: Workspace, request: TemplateRequest = 
     return [];
   }
   await vscode.window.showTextDocument(written[0]);
+  if (written.length > 1) {
+    vscode.window.setStatusBarMessage(
+      vscode.l10n.t('Created {0} files: {1}', written.length, written.map((u) => vscode.workspace.asRelativePath(u, false)).join(', ')),
+      5000,
+    );
+  }
   return written;
 }
 
