@@ -121,14 +121,23 @@ export function moveEdits(moves: readonly Moved[], docs: readonly Doc[], declare
         const typeStart = match.index + match[0].length;
         const lineEnd = raw.indexOf('\n', typeStart);
         const rest = raw.slice(typeStart, lineEnd < 0 ? raw.length : lineEnd).replace(/\*\/\s*$/, '');
-        // Isolate the type expression at the start of the tag (respecting spaces inside `<...>` / `(...)`, stopping at tabs).
+        // Isolate the type expression at the start of the tag (respecting spaces inside `<...>`/`(...)`, spaced `|`/`&`, and callable returns).
         const normalized = rest.replace(/\t/g, ' ');
         const words = splitTop(normalized, ' ');
-        const typeText = words[0] ?? '';
-        if (!typeText || typeText.startsWith('$')) {
+        const firstWord = words.shift() ?? '';
+        if (!firstWord || firstWord.startsWith('$')) {
           continue;
         }
-        const typeOffset = docStart + typeStart + normalized.indexOf(typeText);
+        const firstIdx = normalized.indexOf(firstWord);
+        let typeHead = firstWord;
+        let endInRest = firstIdx + firstWord.length;
+        while (words.length > 0 && (/\):$|[|&]$/.test(typeHead) || /^[|&]/.test(words[0]))) {
+          const next = words.shift()!;
+          typeHead += ` ${next}`;
+          endInRest = normalized.indexOf(next, endInRest) + next.length;
+        }
+        const typeText = rest.slice(firstIdx, endInRest);
+        const typeOffset = docStart + typeStart + firstIdx;
         for (const id of typeText.matchAll(/\\?[A-Za-z_][\w\\]*/g)) {
           if (id.index > 0 && typeText[id.index - 1] === '$') {
             continue;

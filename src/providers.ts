@@ -457,8 +457,41 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     return item;
   };
 
+  const shortType = (type: string): string =>
+    type.replace(/(^|[|&(<,\s?])\\(?:[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*\\)*/g, '$1');
+
+  const symbolDetail = (sym: Sym): string => {
+    if (sym.kind === 'function' || sym.kind === 'method') {
+      const params = (sym.params ?? []).map((p) => `${p.type ? `${shortType(p.type)} ` : ''}${p.byRef ? '&' : ''}${p.variadic ? '...' : ''}${p.name}`).join(', ');
+      return `(${params})${sym.type ? `: ${shortType(sym.type)}` : ''}`;
+    }
+    if (sym.kind === 'property') {
+      return sym.type ? shortType(sym.type) : '';
+    }
+    if (sym.kind === 'const' || sym.kind === 'classConst' || sym.kind === 'case') {
+      if (sym.type && sym.value !== undefined) {
+        return `${shortType(sym.type)} = ${sym.value}`;
+      }
+      if (sym.value !== undefined) {
+        return `= ${sym.value}`;
+      }
+      return sym.type ? shortType(sym.type) : '';
+    }
+    const parts: string[] = [];
+    if (sym.extends?.length) {
+      parts.push(`extends ${sym.extends.map((e) => e.slice(e.lastIndexOf('\\') + 1)).join(', ')}`);
+    }
+    if (sym.implements?.length) {
+      parts.push(`implements ${sym.implements.map((e) => e.slice(e.lastIndexOf('\\') + 1)).join(', ')}`);
+    }
+    if (parts.length === 0 && sym.modifiers.length > 0) {
+      parts.push(sym.modifiers.join(' '));
+    }
+    return parts.join(' ');
+  };
+
   const documentSymbol = (doc: Doc, sym: Sym): vscode.DocumentSymbol => {
-    const made = new vscode.DocumentSymbol(sym.name, sym.type ?? '', KINDS[sym.kind][0], rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
+    const made = new vscode.DocumentSymbol(sym.name, symbolDetail(sym), KINDS[sym.kind][0], rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }));
     if (sym.deprecated) {
       made.tags = [vscode.SymbolTag.Deprecated];
     }
@@ -1224,14 +1257,26 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             const part = new vscode.InlayHintLabelPart(text);
             part.location = new vscode.Location(vscode.Uri.parse(hint.target.uri), targetRange);
             label = [part];
+          } else if (hint.jumpOffset !== undefined) {
+            const part = new vscode.InlayHintLabelPart(text);
+            const jumpPos = document.positionAt(hint.jumpOffset);
+            part.location = new vscode.Location(document.uri, new vscode.Range(jumpPos, jumpPos));
+            label = [part];
           }
           const made = new vscode.InlayHint(position, label,
             braceHint ? undefined : hint.kind === 'type' ? vscode.InlayHintKind.Type : vscode.InlayHintKind.Parameter);
           made.paddingLeft = braceHint;
           made.paddingRight = hint.kind === 'parameter';
+          const tipParts: string[] = [];
+          if (hint.tooltip) {
+            tipParts.push(hint.tooltip);
+          }
           if (hint.insert !== undefined) {
             made.textEdits = [vscode.TextEdit.insert(position, hint.insert)];
-            made.tooltip = vscode.l10n.t('Double-click to insert `{0}`', hint.insert.trim());
+            tipParts.push(vscode.l10n.t('Double-click to insert `{0}`', hint.insert.trim()));
+          }
+          if (tipParts.length > 0) {
+            made.tooltip = new vscode.MarkdownString(tipParts.join('\n\n'));
           }
           return made;
         });
@@ -1436,6 +1481,15 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         const stop = document.offsetAt(document.lineAt(context.stoppedLocation.end.line).range.end);
         return service.inlineValues(doc, document.offsetAt(viewPort.start), stop)
           .map(({ span, name }) => new vscode.InlineValueVariableLookup(rangeOf(doc, span), name, false));
+      },
+    }),
+
+    // While debugging, hovering over `$user->profile->name`, `Config::$host`, or `$arr['key']` evaluates the full side-effect-free expression.
+    vscode.languages.registerEvaluatableExpressionProvider(SELECTOR, {
+      provideEvaluatableExpression(document, position) {
+        const doc = workspace.doc(document);
+        const found = service.evaluatableExpression(doc, document.offsetAt(position));
+        return found ? new vscode.EvaluatableExpression(rangeOf(doc, found.span), found.expression) : undefined;
       },
     }),
 

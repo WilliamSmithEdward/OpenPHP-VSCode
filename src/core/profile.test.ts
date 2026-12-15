@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { formatCost, parseProfile } from './profile';
+import { formatBytes, formatCost, parseProfile } from './profile';
 
 test('reads the profile Xdebug 3.5 wrote of fixtures/workspace/public/debug.php', () => {
   // Made with: php -dzend_extension=xdebug -dxdebug.mode=profile -dxdebug.start_with_request=yes public/debug.php, in the openphp-php image.
@@ -39,4 +39,11 @@ test('writes a cost as a time when the unit is known', () => {
   expect(formatCost(1_250_000, 10)).toBe('12.5 ms');
   expect(formatCost(3e8, 10)).toBe('3.00 s');
   expect(formatCost(12345, undefined)).toBe('12,345');
+});
+
+test('formats memory byte counts and signed deltas', () => {
+  expect(formatBytes(424)).toBe('424 B');
+  expect(formatBytes(2048)).toBe('2.0 KB');
+  expect(formatBytes(1_572_864)).toBe('1.5 MB');
+  expect(formatBytes(-4096)).toBe('-4.0 KB');
 });

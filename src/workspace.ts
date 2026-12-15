@@ -259,13 +259,13 @@ export class Workspace implements vscode.Disposable {
       composerWatcher.onDidChange(reconcileComposer),
       { dispose: () => pendingVendors.forEach((t) => clearTimeout(t)) },
       anyWatcher.onDidCreate((uri) => {
-        if (!/\.(php|phar)$/i.test(uri.path) && !this.excluded(uri)) {
+        if (!/\.(php|phar)$/i.test(uri.path) && !/(?:^|\/)(?:\.git|node_modules)(?:\/|$)/i.test(uri.path) && !this.excluded(uri)) {
           created.add(uri.toString());
           later();
         }
       }),
       anyWatcher.onDidDelete((uri) => {
-        if (!/\.(php|phar)$/i.test(uri.path)) {
+        if (!/\.(php|phar)$/i.test(uri.path) && !/(?:^|\/)(?:\.git|node_modules)(?:\/|$)/i.test(uri.path) && !this.excluded(uri)) {
           // Files inside an archive are keyed by the archive's path under the phar: scheme.
           deleted.add(uri.toString()).add(vscode.Uri.from({ scheme: PHAR, path: uri.path }).toString());
           later();

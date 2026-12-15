@@ -143,10 +143,12 @@ async function laravelLinks(workspace: Workspace, document: vscode.TextDocument)
   /** Links to the line of `at` in `file`. */
   const linkAt = (reference: NamedReference, file: vscode.Uri, text: string, at: number): void =>
     link(reference.start, reference.end, file.with({ fragment: `L${text.slice(0, at).split('\n').length}` }), file);
-  const config = await nearest(document, 'config');
+  const hasConfig = named.some((reference) => reference.kind === 'config');
+  const hasLang = named.some((reference) => reference.kind === 'lang');
+  const config = hasConfig || hasLang ? await nearest(document, 'config') : undefined;
   // Translations live in lang/<locale>, or resources/lang before Laravel 9, under the locale config/app.php sets.
-  const locale = config && appLocale((await source(vscode.Uri.joinPath(config, 'app.php'))) ?? '');
-  const lang = named.some((reference) => reference.kind === 'lang') && locale
+  const locale = hasLang && config ? appLocale((await source(vscode.Uri.joinPath(config, 'app.php'))) ?? '') : undefined;
+  const lang = hasLang && locale
     ? (await nearest(document, 'lang', locale)) ?? (await nearest(document, 'resources', 'lang', locale)) : undefined;
   const routeFiles = named.some((reference) => reference.kind === 'route') ? await routeSources(document) : [];
   const routeTexts = routeFiles.length > 0
