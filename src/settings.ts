@@ -109,6 +109,7 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
       if (!msg || typeof msg.type !== 'string') {
         return;
       }
+      try {
       switch (msg.type) {
         case 'ready':
           postState(pendingQuery || undefined);
@@ -266,6 +267,9 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
           });
           break;
         }
+      }
+      } catch {
+        // Ignore transient VS Code UI/clipboard/command rejections from webview messages.
       }
     });
 

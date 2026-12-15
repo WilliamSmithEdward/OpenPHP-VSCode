@@ -417,8 +417,7 @@ export class Workspace implements vscode.Disposable {
   }
 
   /** Recursively collects local PHP and Magento XML files under `dir`, respecting `openphp.index.exclude` and following symlinks safely. */
-  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0, exclude?: RegExp[], visited = new Set<string>()): Promise<vscode.Uri[]> {
-    const found: vscode.Uri[] = [];
+  private async walkLocalFiles(dir: string, seen = new Set<string>(), depth = 0, exclude?: RegExp[], visited = new Set<string>(), found: vscode.Uri[] = []): Promise<vscode.Uri[]> {
     if (depth > 32) {
       return found;
     }
@@ -459,7 +458,7 @@ export class Workspace implements vscode.Disposable {
           }
           visited.add(key);
         }
-        found.push(...await this.walkLocalFiles(full, seen, depth + 1, patterns, visited));
+        await this.walkLocalFiles(full, seen, depth + 1, patterns, visited, found);
       } else if (isFile && (item.name.toLowerCase().endsWith('.php') || isMagentoXml(full))) {
         const uri = vscode.Uri.file(full);
         const key = uri.toString();
@@ -541,7 +540,7 @@ export class Workspace implements vscode.Disposable {
       }
       const st = await stat(resolved).catch(() => undefined);
       if (st?.isDirectory()) {
-        found.push(...await this.walkLocalFiles(resolved, seen));
+        await this.walkLocalFiles(resolved, seen, 0, undefined, new Set(), found);
       } else if (st?.isFile() && resolved.toLowerCase().endsWith('.php')) {
         const uri = vscode.Uri.file(resolved);
         const key = uri.toString();

@@ -2136,7 +2136,7 @@ class Compiler {
         return;
       case 'Loop':
         [...node.init, ...node.cond, ...node.step].forEach((expr) => this.visit(expr));
-        return this.loop(node, node.body);
+        return this.loop(node, [node.body]);
       case 'Foreach':
         if (node.byRef) {
           this.referred(node.subject);
@@ -2150,10 +2150,10 @@ class Compiler {
         }
         this.notThis(node.value);
         this.visit(node.value, Mode.Write);
-        return this.loop(node, node.body);
+        return this.loop(node, [node.body]);
       case 'Switch':
         this.visit(node.subject);
-        return this.loop(node, ...node.cases);
+        return this.loop(node, node.cases);
       case 'Try':
         node.body.forEach((stmt) => this.visit(stmt));
         node.catches.forEach((handler) => {
@@ -2345,7 +2345,7 @@ class Compiler {
     }
   }
 
-  private loop(node: Node, ...body: Node[]): void {
+  private loop(node: Node, body: readonly Node[]): void {
     this.frame.loops.push(node);
     body.forEach((part) => this.visit(part));
     this.frame.loops.pop();
