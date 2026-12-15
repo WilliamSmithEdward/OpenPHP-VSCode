@@ -72,9 +72,10 @@ describe('prose', () => {
     expect(parsed.notes.returns).toBe('The user');
   });
 
-  it('handles adversarial banner, heading, table-rule, and @method inputs in linear time', () => {
+  it('handles adversarial banner, heading, table-rule, inline tags, and @method inputs in linear time', () => {
     const start = performance.now();
     prose(`${'='.repeat(5000)}a\n# ${' '.repeat(20000)}\n${' '.repeat(20000)}!`);
+    prose(`{@link https://a${' '.repeat(20000)}\n{@see a${' '.repeat(20000)}\n${'<code>'.repeat(10000)}`);
     parseDoc(`/**\n * @method a${' '.repeat(20000)}b\n */`);
     expect(performance.now() - start).toBeLessThan(200);
   });

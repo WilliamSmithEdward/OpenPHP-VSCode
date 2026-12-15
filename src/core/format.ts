@@ -769,7 +769,10 @@ function indent(src: string, options: FormatOptions): Edit[] | undefined {
 
   // The whitespace after the last token becomes one line end, unless the file closes its PHP tag.
   const eol = src.includes('\r\n') ? '\r\n' : '\n';
-  const tail = /\s*$/.exec(src)!.index;
+  let tail = src.length;
+  while (tail > 0 && /\s/.test(src[tail - 1])) {
+    tail--;
+  }
   const closes = last.kind === 'close' || tail < last.end;
   const body = closes ? src.length : tail;
   for (let lineStart = 0; lineStart < body;) {

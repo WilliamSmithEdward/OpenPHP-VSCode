@@ -125,17 +125,18 @@ const BOX = /^\s*\+[-=+]{2,}\+\s*$/;
 const TABLE_RULE = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
 /** The HTML doc comments are written with, as the Markdown that means the same. */
 const HTML: [RegExp, string][] = [
-  [/<code>(.*?)<\/code>/gi, '`$1`'], [/<\/?(?:b|strong)>/gi, '**'], [/<\/?(?:i|em)>/gi, '*'], [/<br\s*\/?>/gi, '  \n'],
+  [/<\/?(?:b|strong)>/gi, '**'], [/<\/?(?:i|em)>/gi, '*'], [/<br\s*\/?>/gi, '  \n'],
   [/<\/?p>/gi, '\n\n'], [/<li>/gi, '\n- '], [/<\/li>|<\/?[uo]l>/gi, '\n'],
 ];
 
 /** The words of one line outside its code spans: HTML as Markdown, inline tags as what they name, and no `<` left to be taken for a tag. */
 function inline(line: string): string {
-  const converted = HTML.reduce((text, [from, to]) => text.replace(from, to), line);
+  const withCode = line.replace(/<code>(.*?)(?:(<\/code>)|$)/gi, (full, body: string, close?: string) => (close ? `\`${body}\`` : full));
+  const converted = HTML.reduce((text, [from, to]) => text.replace(from, to), withCode);
   return converted.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 === 1 ? part : part
     .replace(/\{@inheritdoc\}/gi, '')
-    .replace(/\{@link\s+(https?:\/\/\S+?)(?:\s+([^}]+))?\}/gi, (_, url: string, label?: string) => `[${label?.trim() || url}](${url})`)
-    .replace(/\{@\w+\s+([^}\s]+)(?:\s+([^}]+))?\}/g, (_, name: string, label?: string) => label?.trim() || `\`${name}\``)
+    .replace(/\{@link\s+(https?:\/\/[^\s}]+)(?:\s+([^\s}][^}]*))?\}/gi, (_, url: string, label?: string) => `[${label?.trim() || url}](${url})`)
+    .replace(/\{@\w+\s+([^}\s]+)(?:\s+([^\s}][^}]*))?\}/g, (_, name: string, label?: string) => label?.trim() || `\`${name}\``)
     .replace(/<(?!https?:\/\/)/g, '&lt;'))).join('');
 }
 

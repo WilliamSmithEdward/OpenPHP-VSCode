@@ -177,7 +177,7 @@ export function registerTesting(workspace: Workspace): Testing {
       run.appendOutput('PHPUnit wrote no coverage report. Coverage needs Xdebug or PCOV in the PHP that runs the tests, and a <source> element in phpunit.xml.\r\n');
       return;
     }
-    await vscode.workspace.fs.delete(report);
+    await Promise.resolve(vscode.workspace.fs.delete(report)).catch(() => undefined);
     for (const [name, lines] of parseClover(xml)) {
       const uri = localFile(name, folder);
       if (uri) {
@@ -195,18 +195,41 @@ export function registerTesting(workspace: Workspace): Testing {
    * view. A run of several PHP processes leaves one each, and the largest is the one that did the most.
    */
   const addProfile = async (run: vscode.TestRun, folder: vscode.WorkspaceFolder, stamp: string): Promise<void> => {
-    const size = (name: string): number => statSync(join(folder.uri.fsPath, name)).size;
-    const written = readdirSync(folder.uri.fsPath).filter((name) => name.startsWith(`${PROFILE_PREFIX}${stamp}.`));
+    let written: string[];
+    try {
+      written = readdirSync(folder.uri.fsPath).filter((name) => name.startsWith(`${PROFILE_PREFIX}${stamp}.`));
+    } catch (error) {
+      run.appendOutput(`Could not read Xdebug profiles: ${error instanceof Error ? error.message : String(error)}\r\n`);
+      return;
+    }
     if (written.length === 0) {
       run.appendOutput('Xdebug wrote no profile. Profiling needs Xdebug in the PHP that runs the tests; in a container, the command must hand on XDEBUG_MODE and XDEBUG_CONFIG (-e).\r\n');
       return;
     }
+    const size = (name: string): number => {
+      try {
+        return statSync(join(folder.uri.fsPath, name)).size;
+      } catch {
+        return -1;
+      }
+    };
     const largest = written.reduce((most, name) => (size(name) > size(most) ? name : most));
     const output = join(tmpdir(), 'openphp-profiles');
-    mkdirSync(output, { recursive: true });
     const kept = join(output, `cachegrind.out.${largest.slice(PROFILE_PREFIX.length)}`);
-    copyFileSync(join(folder.uri.fsPath, largest), kept);
-    written.forEach((name) => rmSync(join(folder.uri.fsPath, name), { force: true }));
+    try {
+      mkdirSync(output, { recursive: true });
+      copyFileSync(join(folder.uri.fsPath, largest), kept);
+      written.forEach((name) => {
+        try {
+          rmSync(join(folder.uri.fsPath, name), { force: true });
+        } catch {
+          // Ignore transient unlink errors on Windows.
+        }
+      });
+    } catch (error) {
+      run.appendOutput(`Could not save Xdebug profile: ${error instanceof Error ? error.message : String(error)}\r\n`);
+      return;
+    }
     await vscode.commands.executeCommand('openphp.openProfile', vscode.Uri.file(kept));
   };
 

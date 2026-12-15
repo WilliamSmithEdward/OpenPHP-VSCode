@@ -152,7 +152,10 @@ export function bladeFolds(text: string): BladeFold[] {
     return nl > 0 && text[nl - 1] === '\r' ? nl - 1 : nl;
   };
   const comments: { start: number; end: number }[] = [];
-  for (const match of text.matchAll(/\{\{--[\s\S]*?--\}\}/g)) {
+  for (const match of text.matchAll(/\{\{--[\s\S]*?(?:--\}\}|$)/g)) {
+    if (!match[0].endsWith('--}}')) {
+      continue;
+    }
     const start = match.index;
     const end = start + match[0].length;
     comments.push({ start, end });
@@ -344,7 +347,7 @@ export function signatureParameters(signature: string): string[] {
  * are left out first, and a number such as `.5em`, or a file's extension, is no class.
  */
 export function cssClasses(css: string): string[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/url\([^)]*\)/gi, ' ').replace(/"[^"\n]*"|'[^'\n]*'/g, ' ');
+  const text = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m.endsWith('*/') ? ' ' : m)).replace(/url\([^)]*\)/gi, ' ').replace(/"[^"\n]*"|'[^'\n]*'/g, ' ');
   const out = new Set<string>();
   for (const match of text.matchAll(/(?<![\w-])\.(-?[_a-zA-Z][\w-]*)/g)) {
     out.add(match[1]);

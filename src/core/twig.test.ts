@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { twigCompletionContext, twigOutline, twigRefs } from './twig';
+import { twigCompletionContext, twigFolds, twigOutline, twigRefs } from './twig';
 
 describe('twig', () => {
   test('extracts block and macro symbols for the outline while ignoring comments', () => {
@@ -42,5 +42,13 @@ describe('twig', () => {
     expect(at("<script>include('foo^')</script>")).toEqual({ kind: 'none', prefix: '' });
     expect(at("{% extends 'base\nbar^").kind).not.toBe('template');
     expect(at("{% extends 'layout/ba^")).toEqual({ kind: 'template', prefix: 'layout/ba' });
+  });
+
+  test('handles unclosed Twig delimiters in linear time', () => {
+    const start = performance.now();
+    expect(twigOutline('{% block a '.repeat(15000))).toEqual([]);
+    expect(twigRefs('{{'.repeat(15000))).toEqual([]);
+    expect(twigFolds('{#'.repeat(15000))).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(200);
   });
 });

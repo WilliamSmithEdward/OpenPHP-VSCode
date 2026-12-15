@@ -342,14 +342,20 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       for (const uri of files) {
         const other = uri === doc.uri ? doc : await workspace.docAt(uri);
         if (other) {
-          found.push(...inDoc(other));
+          for (const loc of inDoc(other)) {
+            found.push(loc);
+          }
         }
       }
       return found;
     }
     const found: vscode.Location[] = [];
     const includeStubs = target.syms.some((sym) => workspace.isStub(sym.uri));
-    await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => void found.push(...inDoc(other)), includeStubs);
+    await workspace.eachMentioning(target.syms.map((sym) => sym.name), token, (other) => {
+      for (const loc of inDoc(other)) {
+        found.push(loc);
+      }
+    }, includeStubs);
     return found;
   };
 
@@ -749,6 +755,17 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         }
       }
     }
+    if (folders.size > 0) {
+      for (const key of [...folders.keys()]) {
+        const norm = uriKey(key);
+        if (norm === target || norm.startsWith(prefix)) {
+          folders.delete(key);
+          autoloaded.delete(key);
+          owned.delete(key);
+          versions.delete(key);
+        }
+      }
+    }
     for (const [existing] of diagnostics) {
       const norm = uriKey(existing.toString());
       if (norm === target || norm.startsWith(prefix)) {
@@ -785,6 +802,11 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     // Clear diagnostics immediately when files or folders are renamed or deleted.
     vscode.workspace.onDidDeleteFiles((event) => event.files.forEach(clearTree)),
     vscode.workspace.onDidRenameFiles((event) => event.files.forEach(({ oldUri }) => clearTree(oldUri))),
+    vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+      for (const removed of event.removed) {
+        clearTree(removed.uri);
+      }
+    }),
     // A closed file keeps its problems only when the whole workspace is checked, from what is on disk.
     vscode.workspace.onDidCloseTextDocument((document) => {
       const key = document.uri.toString();
@@ -795,7 +817,20 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
     workspace.onDidChange(checkAll),
     workspace.onDidChange(checkWorkspaceSoon),
-    { dispose: () => { disposed = true; run++; clearTimeout(rerun); timers.forEach(clearTimeout); timers.clear(); } },
+    {
+      dispose: () => {
+        disposed = true;
+        run++;
+        clearTimeout(rerun);
+        timers.forEach(clearTimeout);
+        timers.clear();
+        folders.clear();
+        autoloaded.clear();
+        owned.clear();
+        versions.clear();
+        diagnosticExcludes.clear();
+      },
+    },
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('openphp.diagnostics.exclude')) {
         diagnosticExcludes.clear();
