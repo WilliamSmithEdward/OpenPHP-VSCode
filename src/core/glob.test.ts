@@ -16,3 +16,10 @@ test('matches the globs the index settings use', () => {
   expect(hit('abc.php')).toBe(false);
   expect(hit('aXphp')).toBe(false);
 });
+
+test('collapses consecutive **/ runs to prevent exponential backtracking', () => {
+  const re = globToRegExp(`${'**/'.repeat(20)}x`);
+  const start = performance.now();
+  expect(re.test(`${'a/'.repeat(30)}b`)).toBe(false);
+  expect(performance.now() - start).toBeLessThan(100);
+});

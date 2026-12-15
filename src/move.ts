@@ -32,10 +32,38 @@ const stem = (uri: vscode.Uri): string => uri.path.slice(uri.path.lastIndexOf('/
 
 /** The files and folders a rename of a class or a namespace is taking with it, by their new names: the names in them follow already, and nothing is asked. Entries expire if a previewed rename is cancelled. */
 class ExpiringSet extends Set<string> {
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+
   override add(value: string): this {
+    const existing = this.timers.get(value);
+    if (existing) {
+      clearTimeout(existing);
+    }
     super.add(value);
-    setTimeout(() => super.delete(value), 30_000).unref();
+    const timer = setTimeout(() => {
+      this.timers.delete(value);
+      super.delete(value);
+    }, 30_000);
+    timer.unref();
+    this.timers.set(value, timer);
     return this;
+  }
+
+  override delete(value: string): boolean {
+    const existing = this.timers.get(value);
+    if (existing) {
+      clearTimeout(existing);
+      this.timers.delete(value);
+    }
+    return super.delete(value);
+  }
+
+  override clear(): void {
+    for (const timer of this.timers.values()) {
+      clearTimeout(timer);
+    }
+    this.timers.clear();
+    super.clear();
   }
 }
 export const followed: Set<string> = new ExpiringSet();

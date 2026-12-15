@@ -555,13 +555,14 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }
     return !matchesAny(vscode.workspace.asRelativePath(uri, false), compiled);
   };
+  let disposed = false;
   const check = (document: vscode.TextDocument): void => {
-    if (document.languageId !== 'php') {
+    if (disposed || document.languageId !== 'php') {
       return;
     }
     const folder = vscode.Uri.joinPath(document.uri, '..').toString();
     if (document.uri.scheme === 'file' && !folders.has(folder)) {
-      void readFolder(document.uri).then(() => check(document));
+      void readFolder(document.uri).then(() => !disposed && check(document));
     }
     const key = document.uri.toString();
     clearTimeout(timers.get(key));
@@ -651,6 +652,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       return;
     }
     await workspace.ready;
+    if (disposed || mine !== run) {
+      return;
+    }
     const keys = [...index.files.keys()].filter((key) => !workspace.isFixed(key) && !open.has(key));
     for (const key of [...fromDisk].filter((key) => !index.files.has(key))) {
       diagnostics.delete(vscode.Uri.parse(key));
@@ -688,13 +692,19 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       // The editor stays responsive: other work runs whenever a frame's worth of checking has been done.
       if (Date.now() - since > WORKSPACE_CHECK_SLICE_MS) {
         await new Promise((resolve) => setImmediate(resolve));
+        if (disposed || mine !== run) {
+          return;
+        }
         since = Date.now();
       }
     }
   };
   const checkWorkspaceSoon = (): void => {
+    if (disposed) {
+      return;
+    }
     clearTimeout(rerun);
-    rerun = setTimeout(() => void checkWorkspace(), WORKSPACE_CHECK_DELAY_MS);
+    rerun = setTimeout(() => void checkWorkspace().catch(() => undefined), WORKSPACE_CHECK_DELAY_MS);
   };
   // What one file reports depends on the others: a class it uses may have just been declared, renamed or removed.
   const checkAll = (): void => vscode.workspace.textDocuments.forEach(check);
@@ -781,7 +791,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
     workspace.onDidChange(checkAll),
     workspace.onDidChange(checkWorkspaceSoon),
-    { dispose: () => { run++; clearTimeout(rerun); timers.forEach(clearTimeout); timers.clear(); } },
+    { dispose: () => { disposed = true; run++; clearTimeout(rerun); timers.forEach(clearTimeout); timers.clear(); } },
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('openphp.diagnostics.exclude')) {
         diagnosticExcludes.clear();

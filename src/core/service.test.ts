@@ -1526,4 +1526,20 @@ override(\\App\\identity(0), type(0));
     const constDoc = openDoc('const_bomb.php', `<?php\nclass ConstBomb {\n${consts}\n}\n`);
     expect(constDoc.info.symbols[0].name).toBe('ConstBomb');
   });
+
+  test('bounds cyclic passedType -> callee -> resolve recursion without stack overflow', () => {
+    const src = [
+      '<?php',
+      'class CycleBox {',
+      '  /** @template T @param callable(T): void $a @param mixed $b @param T $c */',
+      '  public function f($a, $b, $c) {}',
+      '}',
+      '$box = new CycleBox();',
+      '$box->f(fn($x) => $x, $x->f(fn($y) => $y, 1, 1), $y);',
+    ].join('\n');
+    const doc = openDoc('cycle_passed.php', src);
+    index.set(doc.info);
+    expect(() => service.hover(doc, src.lastIndexOf('$y'))).not.toThrow();
+    index.delete('cycle_passed.php');
+  });
 });

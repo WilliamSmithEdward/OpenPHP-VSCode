@@ -101,11 +101,27 @@ const errorOf = (response: Xml): string | undefined => {
  * Sends one command over a connection of its own and reads the answer, which `read` recognizes once it is whole.
  * The other end may close the connection once it has answered.
  */
+const MAX_ASK_BYTES = 1024 * 1024;
+
 function ask<T>(target: net.NetConnectOpts, command: string, read: (text: string) => T | undefined, who: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
     const socket = net.connect(target, () => socket.write(command));
+    const fail = (err: Error): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      socket.destroy();
+      reject(err);
+    };
     const settle = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
       socket.destroy();
       const reply = read(Buffer.concat(chunks).toString('utf8'));
       if (reply) {
@@ -116,13 +132,21 @@ function ask<T>(target: net.NetConnectOpts, command: string, read: (text: string
     };
     socket.setTimeout(ASK_TIMEOUT_MS, settle);
     socket.on('data', (chunk: Buffer) => {
+      if (settled) {
+        return;
+      }
+      totalBytes += chunk.byteLength;
+      if (totalBytes > MAX_ASK_BYTES) {
+        fail(new Error(vscode.l10n.t("No answer to '{0}' from {1}.", command.split(/[\s\0]/)[0], who)));
+        return;
+      }
       chunks.push(chunk);
       if (read(Buffer.concat(chunks).toString('utf8'))) {
         settle();
       }
     });
     socket.on('end', settle);
-    socket.on('error', (error) => reject(new Error(vscode.l10n.t('Could not reach {0}: {1}', who, error.message))));
+    socket.on('error', (error) => fail(new Error(vscode.l10n.t('Could not reach {0}: {1}', who, error.message))));
   });
 }
 
@@ -274,6 +298,10 @@ class Session implements vscode.DebugAdapter {
           this.server?.close();
           throw new Error(reply.message ? vscode.l10n.t("The DBGp proxy refused the key '{0}': {1}", this.proxyKey(), reply.message)
             : vscode.l10n.t("The DBGp proxy refused the key '{0}'.", this.proxyKey()));
+        }
+        if (this.shuttingDown || this.disposed) {
+          void this.toProxy(`proxystop -k ${this.proxyKey()}`).catch(() => undefined);
+          return;
         }
         this.registered = true;
         this.output('console', `${vscode.l10n.t("Registered with the DBGp proxy for the key '{0}'.", this.proxyKey())}\n`);
@@ -584,6 +612,11 @@ class Session implements vscode.DebugAdapter {
       server.once('error', onStartError);
       server.listen(port, hostname, () => {
         server.off('error', onStartError);
+        if (this.shuttingDown || this.disposed) {
+          server.close();
+          reject(new Error(vscode.l10n.t('Could not listen for Xdebug on {0}: {1}', `${hostname}:${port}`, 'closed')));
+          return;
+        }
         server.on('error', (error: NodeJS.ErrnoException) => this.output('stderr', `${error.message}\n`));
         this.server = server;
         resolve((server.address() as net.AddressInfo).port);
@@ -616,7 +649,7 @@ class Session implements vscode.DebugAdapter {
     this.connected = true;
     const engine: Engine = new Engine(this.nextEngine++, socket, (packet) => {
       if (packet.name === 'init') {
-        void this.start(engine, packet);
+        void this.start(engine, packet).catch(() => undefined);
       } else if (packet.name === 'stream') {
         this.output(packet.attrs.type === 'stderr' ? 'stderr' : 'stdout', textOf(packet));
       }
@@ -635,9 +668,16 @@ class Session implements vscode.DebugAdapter {
     // PHP in a container or on a server names its files by its own paths. Said once: nothing set in a file the editor cannot find is hit.
     if (local && !this.warnedUnmapped && !existsSync(local)) {
       this.warnedUnmapped = true;
+      const rawUri = init.attrs.fileuri!.replace(/^file:\/\//, '');
+      let remotePath = rawUri;
+      try {
+        remotePath = decodeURIComponent(rawUri);
+      } catch {
+        // Malformed percent-encoding in Xdebug fileuri; keep raw path.
+      }
       this.output('console', `${vscode.l10n.t(
         'Xdebug is running {0}, which is not a file here as {1}. Breakpoints are hit only in files the editor can find: add a "pathMappings" entry from where PHP sees the files to where they are here.',
-        decodeURIComponent(init.attrs.fileuri!.replace(/^file:\/\//, '')), local)}\n`);
+        remotePath, local)}\n`);
     }
     // Breakpoints reach the adapter before configurationDone; the script must not start ahead of them.
     await this.configured;
@@ -742,7 +782,7 @@ class Session implements vscode.DebugAdapter {
         void interpolate(logpoint, (expression) => this.value(engine, expression)).then((text) => {
           this.output('console', `${text}\n`);
           this.resume(engine, 'run', firstStop);
-        });
+        }).catch(() => undefined);
         return;
       }
       // An exception `ignoreExceptions` names runs on. A step that lands in a file `skipFiles` names steps out of it,
@@ -762,11 +802,11 @@ class Session implements vscode.DebugAdapter {
           } else {
             this.stopped(engine, firstStop ?? 'step');
           }
-        })();
+        })().catch(() => undefined);
         return;
       }
       this.stopped(engine, command === 'run' ? 'breakpoint' : firstStop ?? 'step', exception, message?.text);
-    });
+    }).catch(() => undefined);
   }
 
   /** Tells the editor the engine has paused, and why: the reason, unless an exception paused it. */

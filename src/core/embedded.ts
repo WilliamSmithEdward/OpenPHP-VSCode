@@ -88,7 +88,9 @@ export function layout(src: string, blade = false): Layout {
     at = end;
   }
   if (blade) {
-    code.push(...bladeSpans(embedded(src).html));
+    for (const span of bladeSpans(embedded(src).html)) {
+      code.push(span);
+    }
     code.sort((a, b) => a.start - b.start);
   }
   let tag = 'p';

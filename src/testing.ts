@@ -294,8 +294,11 @@ export function registerTesting(workspace: Workspace): Testing {
             session = started;
             once.dispose();
           });
-          await vscode.debug.startDebugging(folder, listen);
-          once.dispose();
+          try {
+            await vscode.debug.startDebugging(folder, listen);
+          } finally {
+            once.dispose();
+          }
         }
         for (const { runner, args: chosen, items } of runs) {
           if (token.isCancellationRequested) {

@@ -158,7 +158,9 @@ function expandTags(lines: string[]): string[] {
   for (const line of lines) {
     if (line.startsWith('@') && INLINE_BLOCK_TAG.test(line)) {
       INLINE_BLOCK_TAG.lastIndex = 0;
-      out.push(...line.split(INLINE_BLOCK_TAG));
+      for (const part of line.split(INLINE_BLOCK_TAG)) {
+        out.push(part);
+      }
     } else {
       out.push(line);
     }

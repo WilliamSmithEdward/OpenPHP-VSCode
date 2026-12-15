@@ -4,13 +4,15 @@
  * only when it searches; a single changed file has to be tested here.
  */
 export function globToRegExp(glob: string): RegExp {
+  // Collapse consecutive `**/` and `**` runs to prevent exponential backtracking.
+  const normalized = glob.replace(/(?:\*\*\/)+/g, '**/').replace(/\*{2,}/g, '**');
   let source = '';
   let depth = 0;
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*' && glob[i + 1] === '*') {
+  for (let i = 0; i < normalized.length; i++) {
+    const c = normalized[i];
+    if (c === '*' && normalized[i + 1] === '*') {
       // `**/` also matches no folder at all, so `**/vendor/**` covers a top-level vendor.
-      const slash = glob[i + 2] === '/';
+      const slash = normalized[i + 2] === '/';
       source += slash ? '(?:.*/)?' : '.*';
       i += slash ? 2 : 1;
     } else if (c === '*') {
