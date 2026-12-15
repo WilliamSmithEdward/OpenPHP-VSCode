@@ -1451,4 +1451,40 @@ override(\\App\\identity(0), type(0));
       index.delete(k);
     }
   });
+
+  test('null-coalescing strips null from the left operand and normalizes ?T in unions', () => {
+    const f = file('coalesce.php', '<?php function f(?string $a, int $b) { $x = $a ?? "fallback"; $y = $a ?? $b; $z = true ? $a : null; $x; $y; $z; }');
+    expect(service.hover(f.doc, f.doc.src.lastIndexOf('$x'))?.code).toBe('(local variable) string $x');
+    expect(service.hover(f.doc, f.doc.src.lastIndexOf('$y'))?.code).toBe('(local variable) string|int $y');
+    expect(service.hover(f.doc, f.doc.src.lastIndexOf('$z'))?.code).toBe('(local variable) string|null $z');
+    index.delete('coalesce.php');
+  });
+
+  test('evaluatableExpression returns side-effect-free debugger hover expressions', () => {
+    const src = '<?php $a->b->c; $a->call()->d; $a?->e; Foo::$bar; Foo::CONST; $arr["k"];';
+    const doc = file('eval_expr.php', src).doc;
+    expect(service.evaluatableExpression(doc, src.indexOf('$a'))?.expression).toBe('$a');
+    expect(service.evaluatableExpression(doc, src.indexOf('->b') + 2)?.expression).toBe('$a->b');
+    expect(service.evaluatableExpression(doc, src.indexOf('->c') + 2)?.expression).toBe('$a->b->c');
+    expect(service.evaluatableExpression(doc, src.indexOf('call') + 1)).toBeUndefined();
+    expect(service.evaluatableExpression(doc, src.indexOf('->d') + 2)).toBeUndefined();
+    expect(service.evaluatableExpression(doc, src.indexOf('?->e') + 3)).toBeUndefined();
+    expect(service.evaluatableExpression(doc, src.indexOf('$bar') + 1)?.expression).toBe('Foo::$bar');
+    expect(service.evaluatableExpression(doc, src.indexOf('CONST') + 1)?.expression).toBe('Foo::CONST');
+    expect(service.evaluatableExpression(doc, src.indexOf('"k"') + 1)?.expression).toBe('$arr["k"]');
+    index.delete('eval_expr.php');
+  });
+
+  test('parameter inlay hints carry tooltips and closing-brace hints carry jump offsets', () => {
+    const body = Array.from({ length: 16 }, (_, i) => `    $x = ${i};`).join('\n');
+    const src = `<?php\n/** @param int $count Number of items */\nfunction repeatItem(int $count = 1): void {\n${body}\n}\nrepeatItem(3);\n`;
+    const doc = file('hint_meta.php', src).doc;
+    const hints = service.inlayHints(doc, { start: 0, end: src.length }, { names: 'literals', variables: false, returns: false, closingBraces: true });
+    const paramHint = hints.find((h) => h.kind === 'parameter');
+    expect(paramHint?.tooltip).toContain('int $count = 1');
+    expect(paramHint?.tooltip).toContain('Number of items');
+    const braceHint = hints.find((h) => h.label.includes('repeatItem'));
+    expect(braceHint?.jumpOffset).toBe(src.indexOf('function repeatItem'));
+    index.delete('hint_meta.php');
+  });
 });

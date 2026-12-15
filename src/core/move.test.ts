@@ -182,4 +182,11 @@ test('updates moved class names in PHPDoc type tags while leaving strings, HTML 
     '<?php\nnamespace New;\n\n/** @property C $c */\nclass B {}\n?>\n<p>Old\\B</p>\n',
     '<?php\nnamespace App;\n\n/** @var \\New\\B $b @return array<int, \\New\\B> */\n$a = ["Old\\\\B", \'\\Old\\B\', \\New\\B::class]; // \\Old\\B\n',
   ]);
+  expect(moved({
+    'B.php': '<?php\nnamespace Old;\n\nclass B {}\n',
+    'u.php': '<?php\nnamespace App;\n\n/** @param \\Old\\B | null $x @return callable(int): \\Old\\B */\nfunction f($x) {}\n',
+  })).toEqual([
+    '<?php\nnamespace New;\n\nclass B {}\n',
+    '<?php\nnamespace App;\n\n/** @param \\New\\B | null $x @return callable(int): \\New\\B */\nfunction f($x) {}\n',
+  ]);
 });

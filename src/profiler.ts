@@ -5,7 +5,7 @@
  */
 import { gunzipSync } from 'node:zlib';
 import * as vscode from 'vscode';
-import { formatCost, parseProfile, type Profile, type ProfiledCall, type ProfiledFunction } from './core/profile';
+import { formatBytes, formatCost, parseProfile, type Profile, type ProfiledCall, type ProfiledFunction } from './core/profile';
 
 /** The view shows this many functions, the costliest first; the rest cost less than any shown. */
 const SHOWN = 300;
@@ -87,14 +87,21 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   // The whole run's cost is the costliest function's, callees included: the entry point's.
   let total = 1;
   const share = (value: number): string => `${((value / total) * 100).toFixed(1)}%`;
+  const memoryIndex = (): number => profile?.events.findIndex((event) => /^Memory/i.test(event)) ?? -1;
   /** A function's costs as a table, for the view's tooltip and the hover on its line. */
   const summary = (fn: ProfiledFunction): vscode.MarkdownString => {
     const safeName = fn.name.replace(/`/g, "'");
+    const memIdx = memoryIndex();
+    const memoryRows = memIdx >= 0 ? [
+      `| ${vscode.l10n.t('Memory (with callees)')} | ${formatBytes(fn.inclusive[memIdx] ?? 0)} |`,
+      `| ${vscode.l10n.t('Memory (itself)')} | ${formatBytes(fn.self[memIdx] ?? 0)} |`,
+    ] : [];
     return new vscode.MarkdownString([
       `\`${safeName}\``, '',
       `| | |`, `| --- | ---: |`,
       `| ${vscode.l10n.t('With callees')} | ${cost(fn.inclusive)} (${share(fn.inclusive[0] ?? 0)}) |`,
       `| ${vscode.l10n.t('Itself')} | ${cost(fn.self)} (${share(fn.self[0] ?? 0)}) |`,
+      ...memoryRows,
       `| ${vscode.l10n.t('Calls')} | ${fn.calls.toLocaleString('en-US')} |`,
       ...(fn.file ? ['', `\`${fn.file.replace(/`/g, "'")}${fn.line ? `:${fn.line}` : ''}\``] : ['', vscode.l10n.t('Built into PHP')]),
     ].join('\n'));
@@ -164,11 +171,13 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
       const expandable = fn && (fn.callers.length > 0 || fn.callees.length > 0);
       const item = new vscode.TreeItem('call' in row ? row.call.name : row.fn.name, expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
       if ('call' in row) {
-        item.description = `${cost(row.call.cost)}, ${times(row.call.calls)}`;
+        const callVal = row.call.cost[0] ?? 0;
+        const isHot = callVal / total >= HOT_SHARE;
+        item.description = `${cost(row.call.cost)} (${share(callVal)}), ${times(row.call.calls)}`;
         item.tooltip = row.direction === 'callers'
           ? vscode.l10n.t('{0} called this {1}, costing {2} with what it called.', row.call.name, times(row.call.calls), cost(row.call.cost))
           : vscode.l10n.t('This called {0} {1}, costing {2} with what it called.', row.call.name, times(row.call.calls), cost(row.call.cost));
-        item.iconPath = new vscode.ThemeIcon('symbol-method');
+        item.iconPath = new vscode.ThemeIcon('symbol-method', isHot ? new vscode.ThemeColor('charts.orange') : undefined);
       } else {
         const shown = order === 'inclusive' ? row.fn.inclusive : row.fn.self;
         const isHot = (shown[0] ?? 0) / total >= HOT_SHARE;

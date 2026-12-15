@@ -258,6 +258,10 @@ export interface InlayHint {
   insert?: string;
   /** The single class, interface, trait or enum a type hint refers to, so clicking it jumps to its declaration. */
   target?: Sym;
+  /** Extra markdown shown on hover (for example, a parameter's type and doc comment). */
+  tooltip?: string;
+  /** For a closing-brace hint, the offset of the block's opening header so Ctrl+Click jumps there. */
+  jumpOffset?: number;
 }
 
 /** The editor's standard semantic token types, by the kind of declaration a name resolves to. A global constant is a read-only variable. */
@@ -327,7 +331,10 @@ export function paramsEnd(src: string, fn: FunctionDecl, uses = true): number | 
 }
 
 const union = (...types: (string | undefined)[]): string | undefined =>
-  [...new Set(types.flatMap((type) => (type ? splitTop(type, '|') : [])))].join('|') || undefined;
+  [...new Set(types.flatMap((type) => (type ? splitTop(type, '|').flatMap((part) => (part.startsWith('?') ? [part.slice(1), 'null'] : [part])) : [])))].join('|') || undefined;
+
+const nonNull = (type: string | undefined): string | undefined =>
+  type ? splitTop(type, '|').map((part) => (part.startsWith('?') ? part.slice(1) : part)).filter((part) => part.toLowerCase() !== 'null').join('|') || undefined : undefined;
 
 /** Splits a union, intersection, or DNF type into its atomic type parts (stripping outer parens). */
 function atomicParts(type: string | undefined): string[] {
@@ -1044,7 +1051,7 @@ export class Service {
       case 'Match':
         return union(...expr.arms.map((arm) => of(arm.body)));
       case 'Binary':
-        return expr.op === '??' ? union(of(expr.left), of(expr.right))
+        return expr.op === '??' ? union(nonNull(of(expr.left)), of(expr.right))
           : expr.op === '.' ? 'string'
           : /^(&&|\|\||and|or|xor|instanceof|[=!<>]=*|<>)$/.test(expr.op) ? 'bool'
           : undefined;
@@ -1779,6 +1786,68 @@ export class Service {
     return out;
   }
 
+  /**
+   * The side-effect-free PHP expression at `offset` for the debugger to evaluate on hover
+   * (`$var`, `$a->b->c`, `Foo::$bar`, `Foo::CONST`, `$arr['key']`). Method calls and
+   * nullsafe chains are skipped so hovering never triggers side effects.
+   */
+  evaluatableExpression(doc: Doc, offset: number): { span: Span; expression: string } | undefined {
+    const isSafe = (node: Node): boolean => {
+      switch (node.kind) {
+        case 'Variable':
+          return !node.expr && node.name !== '';
+        case 'Literal':
+          return true;
+        case 'Member':
+          return doc.src.slice(node.opEnd - 3, node.opEnd) !== '?->' && node.name.kind === 'Ident' && isSafe(node.object);
+        case 'Static':
+          return !node.braced
+            && (node.class.kind === 'Name' || isSafe(node.class))
+            && (node.member.kind === 'Ident' || (node.member.kind === 'Variable' && !node.member.expr));
+        case 'Index':
+          return node.index !== undefined && isSafe(node.object) && isSafe(node.index);
+        default:
+          return false;
+      }
+    };
+    const path = pathAt(doc.program, offset);
+    if (path.length === 0) {
+      return undefined;
+    }
+    const leaf = path[path.length - 1];
+    const parent = path[path.length - 2];
+    const grand = path[path.length - 3];
+    let target: Node | undefined;
+    if (leaf.kind === 'Variable' && !leaf.expr) {
+      if (parent?.kind === 'Static' && parent.member === leaf && !parent.braced) {
+        target = parent;
+      } else {
+        target = leaf;
+      }
+    } else if (leaf.kind === 'Ident') {
+      if (parent?.kind === 'Member' && parent.name === leaf) {
+        if (grand?.kind === 'Call' && grand.callee === parent) {
+          return undefined;
+        }
+        target = parent;
+      } else if (parent?.kind === 'Static' && parent.member === leaf && !parent.braced) {
+        if (grand?.kind === 'Call' && grand.callee === parent) {
+          return undefined;
+        }
+        target = parent;
+      }
+    } else if (leaf.kind === 'Index') {
+      target = leaf;
+    } else if (leaf.kind === 'Literal' && parent?.kind === 'Index' && parent.index === leaf) {
+      target = parent;
+    }
+    if (!target || !isSafe(target)) {
+      return undefined;
+    }
+    const expression = doc.src.slice(target.start, target.end).trim();
+    return expression ? { span: { start: target.start, end: target.end }, expression } : undefined;
+  }
+
   /** The function or method an offset is inside, the innermost one. */
   enclosing(doc: Doc, offset: number): Sym | undefined {
     let found: Sym | undefined;
@@ -1857,7 +1926,8 @@ export class Service {
         return false;
       }
       if ((node.kind === 'Call' || node.kind === 'New') && node.args.length > 0 && show.names !== 'none') {
-        const params = this.callee(doc, [...ancestors, node], true)?.params ?? [];
+        const callee = this.callee(doc, [...ancestors, node], true);
+        const params = callee?.params ?? [];
         for (let n = 0; n < node.args.length && n < params.length; n++) {
           const arg = node.args[n];
           const param = params[n];
@@ -1869,10 +1939,13 @@ export class Service {
           const same = arg.value.kind === 'Variable' && arg.value.name.toLowerCase() === param.name.toLowerCase();
           // A named argument may stand only where every argument after it is named too.
           const insert = !param.variadic && node.args.slice(n + 1).every((later) => later.name) ? `${name}: ` : undefined;
+          const paramSig = `${param.type ? `${shown(param.type)} ` : ''}${param.byRef ? '&' : ''}${param.variadic ? '...' : ''}${param.name}${param.default !== undefined ? ` = ${param.default}` : ''}`;
+          const paramNote = callee?.notes?.params?.[param.name];
+          const tooltip = `\`\`\`php\n${paramSig}\n\`\`\`${paramNote ? `\n\n${paramNote}` : ''}`;
           if (same && param.byRef) {
-            out.push({ offset: arg.start, label: '&', kind: 'parameter' });
+            out.push({ offset: arg.start, label: '&', kind: 'parameter', tooltip });
           } else if (!same && (show.names === 'all' || literal(arg.value) || param.byRef)) {
-            out.push({ offset: arg.start, label: `${param.byRef ? '&' : ''}${param.variadic ? '...' : ''}${name}:`, kind: 'parameter', insert });
+            out.push({ offset: arg.start, label: `${param.byRef ? '&' : ''}${param.variadic ? '...' : ''}${name}:`, kind: 'parameter', insert, tooltip });
           }
         }
       }
@@ -1941,7 +2014,7 @@ export class Service {
                   : node.kind === 'Switch' ? 'switch'
                     : node.kind === 'Match' ? 'match'
                       : doc.src.slice(node.start, node.start + 6).match(/^(?:for|while|do)\b/i)?.[0].toLowerCase() ?? 'loop';
-          out.push({ offset: node.end, label: ` // ${label}`, kind: 'type' });
+          out.push({ offset: node.end, label: ` // ${label}`, kind: 'type', jumpOffset: node.start });
         }
       }
       return true;

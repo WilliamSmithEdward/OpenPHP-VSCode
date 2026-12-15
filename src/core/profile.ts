@@ -174,3 +174,19 @@ export function formatCost(value: number, nanoseconds: number | undefined): stri
   const ns = value * nanoseconds;
   return ns >= 1e9 ? `${(ns / 1e9).toFixed(2)} s` : ns >= 1e6 ? `${(ns / 1e6).toFixed(1)} ms` : ns >= 1e3 ? `${(ns / 1e3).toFixed(1)} µs` : `${ns} ns`;
 }
+
+/** A byte count or signed memory delta as a person reads it: `424 B`, `12.4 KB`, `-4.0 KB`, `1.5 MB`. */
+export function formatBytes(bytes: number): string {
+  const sign = bytes < 0 ? '-' : '';
+  const abs = Math.abs(bytes);
+  if (abs >= 1024 * 1024 * 1024) {
+    return `${sign}${(abs / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (abs >= 1024 * 1024) {
+    return `${sign}${(abs / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (abs >= 1024) {
+    return `${sign}${(abs / 1024).toFixed(1)} KB`;
+  }
+  return `${sign}${abs} B`;
+}

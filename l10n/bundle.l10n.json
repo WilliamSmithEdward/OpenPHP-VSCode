@@ -121,6 +121,8 @@
   "Itself": "Itself",
   "Listen for Xdebug": "Listen for Xdebug",
   "Manage Workspace Trust": "Manage Workspace Trust",
+  "Memory (itself)": "Memory (itself)",
+  "Memory (with callees)": "Memory (with callees)",
   "Migration name in snake_case, such as create_orders_table": "Migration name in snake_case, such as create_orders_table",
   "Modified": "Modified",
   "More than one file is named {0}.php": "More than one file is named {0}.php",

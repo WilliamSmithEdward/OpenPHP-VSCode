@@ -574,6 +574,7 @@ export class Index {
     for (const column of [...this.columnsOf(hierarchy), ...this.loadedBy(hierarchy)]) {
       if (!seen.has(memberKey(column))) {
         seen.add(memberKey(column));
+        this.hasCopiedMembers = true;
         out.push(column);
       }
     }
