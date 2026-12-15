@@ -103,7 +103,9 @@ export class Index {
         if (key.startsWith('hook:')) {
           const other = key.slice(5);
           if (!other.includes('*') && hookPatternMatch(name, other)) {
-            matched.push(...uses);
+            for (const use of uses) {
+              matched.push(use);
+            }
           }
         }
       }
@@ -115,7 +117,10 @@ export class Index {
     let matched: { uri: string; use: KeyUse }[] | undefined;
     for (const [pattern, uses] of this.hookPatterns) {
       if (hookPatternMatch(pattern, name)) {
-        (matched ??= [...exact]).push(...uses);
+        const dest = (matched ??= [...exact]);
+        for (const use of uses) {
+          dest.push(use);
+        }
       }
     }
     return matched ?? exact;
@@ -776,7 +781,9 @@ export class Index {
       const waiting = started.has(cls) ? [] : parents.filter((parent) => !this.lineages.has(parent) && !started.has(parent));
       started.add(cls);
       if (waiting.length > 0) {
-        pending.push(...waiting);
+        for (const parent of waiting) {
+          pending.push(parent);
+        }
         continue;
       }
       // Known in full only where each name is declared once: with two, the members are a union and none is surely missing.

@@ -153,7 +153,7 @@ export function resolveType(text: string | undefined, context: NameContext, self
   return text.replace(/\$this\b/g, 'static').replace(/(?<![$\w])\\?[A-Za-z_][\w\\-]*/g, (word, at: number, whole: string) => {
     const lower = word.toLowerCase();
     // A key of an array shape, `array{name: string}`, is not a type.
-    if (/^\s*\??\s*:(?!:)/.test(whole.slice(at + word.length)) || (whole.slice(0, at).match(/['"]/g)?.length ?? 0) % 2 === 1) {
+    if (/^\s*(?:\?\s*)?:(?!:)/.test(whole.slice(at + word.length)) || (whole.slice(0, at).match(/['"]/g)?.length ?? 0) % 2 === 1) {
       return word;
     }
     if (lower === 'self' && self) {
@@ -239,7 +239,7 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
     }
     let outLen = 0;
     let overflow = false;
-    const expanded = text.replace(/(?<![\w\\$'"-])[A-Za-z_]\w*(?![\w\\'"-]|\s*\??\s*:(?!:))/g, (word) => {
+    const expanded = text.replace(/(?<![\w\\$'"-])[A-Za-z_]\w*(?![\w\\'"-]|\s*(?:\?\s*)?:(?!:))/g, (word) => {
       const repl = aliases.get(word) ?? word;
       outLen += repl.length;
       if (outLen > 4096) {

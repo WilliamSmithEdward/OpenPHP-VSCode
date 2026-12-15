@@ -386,7 +386,7 @@ function classParts(type: string | undefined): string[] {
 function shapeEntries(part: string): { name: string; type: string; named: boolean }[] | undefined {
   const shape = /^\??(?:array|list)\{(.*)\}$/s.exec(part);
   return shape ? splitTop(shape[1], ',').map((entry, n) => {
-    const named = /^(?:'([^']*)'|"([^"]*)"|([\w-]+))\s*\??\s*:\s*(.+)$/s.exec(entry);
+    const named = /^(?:'([^']*)'|"([^"]*)"|([\w-]+))\s*(?:\?\s*)?:\s*(.+)$/s.exec(entry);
     return named ? { name: named[1] ?? named[2] ?? named[3], type: named[4].trim(), named: true } : { name: String(n), type: entry, named: false };
   }) : undefined;
 }

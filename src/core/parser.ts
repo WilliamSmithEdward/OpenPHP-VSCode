@@ -1854,7 +1854,9 @@ class Parser {
       if (!parser.eof) {
         parser.error(`Unexpected '${parser.t.text}'`);
       }
-      this.errors.push(...parser.errors);
+      for (const err of parser.errors) {
+        this.errors.push(err);
+      }
       return expr;
     };
     const parts: ast.Expr[] = [];

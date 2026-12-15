@@ -165,7 +165,9 @@ export function fixerEdits(output: string, src: string): Edit[] | undefined {
     if (!made) {
       return undefined;
     }
-    edits.push(...made);
+    for (const edit of made) {
+      edits.push(edit);
+    }
   }
   return edits;
 }

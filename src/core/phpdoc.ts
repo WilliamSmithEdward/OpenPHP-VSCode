@@ -82,12 +82,47 @@ function leadingType(text: string): [type: string, rest: string] {
 
 /** A line that is nothing but a rule: `=====`, `-----`, `*****`. Under a line of words, Markdown reads the first two as "make that a heading". */
 const RULE = /^\s*(?:=+|-{2,}|([*_#~])\1{2,})\s*$/;
-/** Words between two rules on one line, `===== Title =====`, and a Markdown heading, `## Title`. */
-const BANNER = /^\s*([=\-#])\1{2,}\s*(.*?\S)\s*\1{3,}\s*$/;
-const HEADING = /^ {0,3}#{1,6}\s+(.*?\S)\s*#*\s*$/;
+/** Words between two rules on one line, `===== Title =====`, in O(n) without regex backtracking. */
+function bannerTitle(line: string): string | undefined {
+  const s = line.trim();
+  if (s.length < 7) {
+    return undefined;
+  }
+  const ch = s[0];
+  if (ch !== '=' && ch !== '-' && ch !== '#') {
+    return undefined;
+  }
+  let left = 0;
+  while (left < s.length && s[left] === ch) {
+    left++;
+  }
+  if (left < 3) {
+    return undefined;
+  }
+  let right = s.length;
+  while (right > left && s[right - 1] === ch) {
+    right--;
+  }
+  if (s.length - right < 3) {
+    return undefined;
+  }
+  const inner = s.slice(left, right).trim();
+  return inner || undefined;
+}
+
+/** A Markdown heading (`## Title`), in O(n). */
+function headingTitle(line: string): string | undefined {
+  const m = /^ {0,3}#{1,6}[ \t]+(\S.*)$/.exec(line);
+  if (!m) {
+    return undefined;
+  }
+  const stripped = m[1].replace(/[ \t]+#+[ \t]*$/, '').trimEnd();
+  return stripped || undefined;
+}
+
 /** The border of a table drawn with characters, `+----+----+`, and the row that tells Markdown the lines around it are a table. */
 const BOX = /^\s*\+[-=+]{2,}\+\s*$/;
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+const TABLE_RULE = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
 /** The HTML doc comments are written with, as the Markdown that means the same. */
 const HTML: [RegExp, string][] = [
   [/<code>(.*?)<\/code>/gi, '`$1`'], [/<\/?(?:b|strong)>/gi, '**'], [/<\/?(?:i|em)>/gi, '*'], [/<br\s*\/?>/gi, '  \n'],
@@ -124,8 +159,8 @@ export function prose(text: string): string {
       fence = mark?.startsWith(fence) ? undefined : fence;
     } else if (RULE.test(line)) {
       out.push('');
-    } else if (BANNER.test(line) || HEADING.test(line)) {
-      out.push('', `**${inline((BANNER.exec(line)?.[2] ?? HEADING.exec(line)![1]))}**`, '');
+    } else if (bannerTitle(line) !== undefined || headingTitle(line) !== undefined) {
+      out.push('', `**${inline((bannerTitle(line) ?? headingTitle(line))!)}**`, '');
     } else if (mark) {
       fence = mark;
       out.push(line);
@@ -134,7 +169,11 @@ export function prose(text: string): string {
       while (end + 1 < lines.length && /^\s*[+|]/.test(lines[end + 1])) {
         end++;
       }
-      out.push('', '```', ...lines.slice(i, end + 1), '```', '');
+      out.push('', '```');
+      for (let k = i; k <= end; k++) {
+        out.push(lines[k]);
+      }
+      out.push('```', '');
       i = end;
     } else {
       if (TABLE_RULE.test(lines[i + 1] ?? '') && line.includes('|') && out.length > 0 && out[out.length - 1] !== '') {
@@ -150,13 +189,13 @@ export function prose(text: string): string {
 }
 
 /** Known block tags that may start a new tag even when written after another tag on the same line. */
-const INLINE_BLOCK_TAG = /\s+(?=@(?:param|return|throws|var|deprecated|mixin|property(?:-read|-write)?|method|template(?:-covariant|-contravariant)?|(?:phpstan|psalm)-(?:type|import-type)|(?:\w+-)?(?:template-)?(?:extends|implements|use))\b)/g;
+const INLINE_BLOCK_TAG = /(?<!\s)\s+(?=@(?:param|return|throws|var|deprecated|mixin|property(?:-read|-write)?|method|template(?:-covariant|-contravariant)?|(?:phpstan|psalm)-(?:type|import-type)|(?:\w+-)?(?:template-)?(?:extends|implements|use))\b)/g;
 
 /** Splits lines that hold multiple block tags (e.g. `@param int $a @return string`) into one tag per line. */
 function expandTags(lines: string[]): string[] {
   const out: string[] = [];
   for (const line of lines) {
-    if (line.startsWith('@') && INLINE_BLOCK_TAG.test(line)) {
+    if (line.startsWith('@') && line.indexOf('@', 1) > 0 && INLINE_BLOCK_TAG.test(line)) {
       INLINE_BLOCK_TAG.lastIndex = 0;
       for (const part of line.split(INLINE_BLOCK_TAG)) {
         out.push(part);
@@ -251,18 +290,29 @@ export function parseDoc(doc: string | undefined): DocInfo {
     } else if (/^property(-read|-write)?$/.test(name) && variable) {
       info.properties.push({ name: variable.slice(1), type });
     } else if (name === 'method') {
-      const method = /^(static\s+)?(?:(\S.*?)\s+)?(\w+)\s*\((.*?)\)/.exec(text);
-      if (method) {
-        info.methods.push({
-          name: method[3],
-          type: method[2],
-          isStatic: method[1] !== undefined,
-          params: splitTop(method[4], ',').map((param) => {
-            const paramName = /\$\w+/.exec(param)?.[0] ?? param;
-            const paramType = param.slice(0, param.indexOf(paramName)).trim();
-            return { name: paramName, type: paramType || undefined };
-          }),
-        });
+      const open = text.indexOf('(');
+      const close = open >= 0 ? text.indexOf(')', open + 1) : -1;
+      if (open > 0 && close > open) {
+        let prefix = text.slice(0, open).trim();
+        const isStatic = /^static\s+/.test(prefix);
+        if (isStatic) {
+          prefix = prefix.replace(/^static\s+/, '');
+        }
+        const nameMatch = /(?:^|\s)(\w+)$/.exec(prefix);
+        if (nameMatch) {
+          const methodName = nameMatch[1];
+          const retType = prefix.slice(0, prefix.length - methodName.length).trim() || undefined;
+          info.methods.push({
+            name: methodName,
+            type: retType,
+            isStatic,
+            params: splitTop(text.slice(open + 1, close), ',').map((param) => {
+              const paramName = /\$\w+/.exec(param)?.[0] ?? param;
+              const paramType = param.slice(0, param.indexOf(paramName)).trim();
+              return { name: paramName, type: paramType || undefined };
+            }),
+          });
+        }
       }
     }
   }

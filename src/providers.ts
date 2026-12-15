@@ -250,15 +250,19 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }
     const uri = vscode.Uri.from({ scheme: HTML_SCHEME, path: `/${encodeURIComponent(document.uri.toString())}.format.html` });
     await serve(uri, laid.text);
-    const copy = await vscode.workspace.openTextDocument(uri);
-    const edits = await vscode.commands.executeCommand<vscode.TextEdit[] | undefined>('vscode.executeFormatDocumentProvider', uri, options) ?? [];
-    let formatted = [...edits].sort((a, b) => copy.offsetAt(b.range.start) - copy.offsetAt(a.range.start))
-      .reduce((text, edit) => text.slice(0, copy.offsetAt(edit.range.start)) + edit.newText + text.slice(copy.offsetAt(edit.range.end)), copy.getText());
-    if (blade) {
-      formatted = indentBlade(formatted, laid, options.insertSpaces ? ' '.repeat(options.tabSize) : '\t');
+    try {
+      const copy = await vscode.workspace.openTextDocument(uri);
+      const edits = await vscode.commands.executeCommand<vscode.TextEdit[] | undefined>('vscode.executeFormatDocumentProvider', uri, options) ?? [];
+      let formatted = [...edits].sort((a, b) => copy.offsetAt(b.range.start) - copy.offsetAt(a.range.start))
+        .reduce((text, edit) => text.slice(0, copy.offsetAt(edit.range.start)) + edit.newText + text.slice(copy.offsetAt(edit.range.end)), copy.getText());
+      if (blade) {
+        formatted = indentBlade(formatted, laid, options.insertSpaces ? ' '.repeat(options.tabSize) : '\t');
+      }
+      return (layoutEdits(laid, formatted) ?? [])
+        .map((edit) => vscode.TextEdit.replace(new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)), edit.text));
+    } finally {
+      htmlText.delete(uri.toString());
     }
-    return (layoutEdits(laid, formatted) ?? [])
-      .map((edit) => vscode.TextEdit.replace(new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)), edit.text));
   };
 
   /**

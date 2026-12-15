@@ -235,7 +235,7 @@ export function viewReferences(text: string): ViewReference[] {
     const start = match.index + match[0].lastIndexOf(match[2]);
     out.push({ view: match[2].replace(/\//g, '.'), start, end: start + match[2].length });
   }
-  const conditional = /(?<![\w@])@include(?:When|Unless)\s*\([^,]*,\s*(['"])([\w.\-/]+)\1/g;
+  const conditional = /(?<![\w@])@include(?:When|Unless)\s*\([^,)\r\n]{0,200},\s*(['"])([\w.\-/]+)\1/g;
   for (const match of text.matchAll(conditional)) {
     const start = match.index + match[0].lastIndexOf(match[2]);
     out.push({ view: match[2].replace(/\//g, '.'), start, end: start + match[2].length });
@@ -325,9 +325,9 @@ export function arrayKeys(src: string): { key: string; value?: string }[] {
  */
 export function signatureParameters(signature: string): string[] {
   const out: string[] = [];
-  for (const match of signature.matchAll(/\{\s*([^}]*?)\s*\}/g)) {
+  for (const match of signature.matchAll(/\{([^}]*)\}/g)) {
     // A description follows ` : `.
-    const spec = match[1].split(/\s+:\s+/)[0];
+    const spec = match[1].trim().split(/\s+:\s+/)[0];
     const option = /^--(?:\w\|)?([\w-]+)/.exec(spec);
     const argument = /^([\w-]+)/.exec(spec);
     if (option) {

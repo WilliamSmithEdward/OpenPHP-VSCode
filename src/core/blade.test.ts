@@ -180,3 +180,10 @@ test('finds the views and components a template names, and the files they may be
     'components/forms/input.blade.php', 'components/forms/input.php', 'components/forms/input/index.blade.php', 'components/forms/input/input.blade.php',
   ]);
 });
+
+test('handles unclosed Artisan signatures and @includeWhen directives in linear time', () => {
+  const start = performance.now();
+  expect(signatureParameters(`{${' '.repeat(5000)}`)).toEqual([]);
+  expect(viewReferences('@includeWhen('.repeat(5000))).toEqual([]);
+  expect(performance.now() - start).toBeLessThan(200);
+});
