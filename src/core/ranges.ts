@@ -179,11 +179,21 @@ export function folds(doc: Doc): Fold[] {
 /** The spans Expand Selection grows through from an offset, innermost first, each holding the one before. */
 export function selections(doc: Doc, offset: number): Span[] {
   const out: Span[] = [];
-  for (const node of pathAt(doc.program, offset).reverse()) {
+  const push = (start: number, end: number): void => {
     const inner = out[out.length - 1];
-    if (!inner || (node.start <= inner.start && node.end >= inner.end && (node.start < inner.start || node.end > inner.end))) {
-      out.push({ start: node.start, end: node.end });
+    if (!inner || (start <= inner.start && end >= inner.end && (start < inner.start || end > inner.end))) {
+      out.push({ start, end });
     }
+  };
+  for (const node of pathAt(doc.program, offset).reverse()) {
+    // Expand to the inner contents of a quoted string literal before selecting its surrounding quotes.
+    if (node.kind === 'Literal' && node.type === 'string' && node.end - node.start >= 2) {
+      const q = doc.src[node.start];
+      if ((q === '\'' || q === '"') && doc.src[node.end - 1] === q && offset > node.start && offset < node.end) {
+        push(node.start + 1, node.end - 1);
+      }
+    }
+    push(node.start, node.end);
   }
   return out;
 }

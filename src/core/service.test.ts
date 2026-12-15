@@ -1487,4 +1487,33 @@ override(\\App\\identity(0), type(0));
     expect(braceHint?.jumpOffset).toBe(src.indexOf('function repeatItem'));
     index.delete('hint_meta.php');
   });
+
+  test('PHP 8 attributes get signature help, named-argument completions, and parameter inlay hints', () => {
+    file('route_attr.php', '<?php namespace AttrTest; #[\\Attribute] class Route { public function __construct(public string $path, public array $methods = []) {} }');
+    const src = '<?php namespace AttrTest; #[Route("/home", )] class Home {}';
+    const doc = file('route_use.php', src).doc;
+    const sig = service.signature(doc, src.indexOf('"/home"') + 1);
+    expect(sig?.label).toContain('Route::__construct');
+    expect(sig?.active).toBe(0);
+    const comps = service.complete(doc, src.indexOf(', )') + 2).map((c) => c.label);
+    expect(comps).toContain('methods:');
+    const hints = service.inlayHints(doc, { start: 0, end: src.length }, { names: 'literals', variables: false, returns: false });
+    expect(hints.map((h) => h.label)).toContain('path:');
+    index.delete('route_attr.php');
+    index.delete('route_use.php');
+  });
+
+  test('notNullAsOf preserves nested generic unions and metaReturnType works on untyped methods', () => {
+    const narrowSrc = '<?php /** @param array<int|null|string>|null $xs */ function g($xs) { if ($xs !== null) { $xs; } }';
+    const narrowDoc = openDoc('narrow_generic.php', narrowSrc);
+    index.set(narrowDoc.info);
+    expect(service.hover(narrowDoc, narrowSrc.lastIndexOf('$xs'))?.code).toBe('(parameter) array<int|null|string> $xs');
+    file('untyped_c.php', '<?php namespace Untyped; class Box { public function get($id) {} } class Widget { public function ping(): void {} }');
+    file('.phpstorm.meta.php', '<?php namespace PHPSTORM_META; override(\\Untyped\\Box::get(0), map(["w" => \\Untyped\\Widget::class]));');
+    const use = file('untyped_use.php', '<?php $b = new \\Untyped\\Box(); $w = $b->get("w"); $w->pi|');
+    expect(service.complete(use.doc, use.at).map((c) => c.label)).toContain('ping');
+    for (const k of ['narrow_generic.php', 'untyped_c.php', '.phpstorm.meta.php', 'untyped_use.php']) {
+      index.delete(k);
+    }
+  });
 });

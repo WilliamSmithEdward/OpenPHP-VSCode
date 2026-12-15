@@ -377,6 +377,7 @@
   "{0} called this {1}, costing {2} with what it called.": "{0} called this {1}, costing {2} with what it called.",
   "{0} calls": "{0} calls",
   "{0} cannot be named to the engine.": "{0} cannot be named to the engine.",
+  "{0} declared, {1} referenced": "{0} declared, {1} referenced",
   "{0} declares more than classes under one namespace, so the namespace cannot be renamed with a plain edit.": "{0} declares more than classes under one namespace, so the namespace cannot be renamed with a plain edit.",
   "{0} did not format the file with {1}. Set openphp.{2}.command to the command that runs it; the log says what it printed.": "{0} did not format the file with {1}. Set openphp.{2}.command to the command that runs it; the log says what it printed.",
   "{0} exited with code {1}{2}": "{0} exited with code {1}{2}",

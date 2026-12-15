@@ -369,15 +369,16 @@ export function registerTesting(workspace: Workspace): Testing {
                   } else if (frames[0]?.uri && frames[0].position) {
                     failure.location = new vscode.Location(frames[0].uri, frames[0].position);
                   }
+                  const rowKey = `${id ?? ''}\0${attrs.name}`;
                   settled.add(id ?? '');
-                  settled.add(attrs.name);
+                  settled.add(rowKey);
                   set(item, 'failed', (test) => run.failed(test, failure, duration));
                   set(row, 'failed', (test) => run.failed(test, failure, duration));
                   break;
                 }
                 case 'testIgnored':
                   settled.add(id ?? '');
-                  settled.add(attrs.name);
+                  settled.add(`${id ?? ''}\0${attrs.name}`);
                   set(item, 'skipped', (test) => run.skipped(test));
                   set(row, 'skipped', (test) => run.skipped(test));
                   break;
@@ -386,7 +387,7 @@ export function registerTesting(workspace: Workspace): Testing {
                   if (!settled.has(id ?? '')) {
                     set(item, 'passed', (test) => run.passed(test, duration));
                   }
-                  if (!settled.has(attrs.name)) {
+                  if (!settled.has(`${id ?? ''}\0${attrs.name}`)) {
                     set(row, 'passed', (test) => run.passed(test, duration));
                   }
               }

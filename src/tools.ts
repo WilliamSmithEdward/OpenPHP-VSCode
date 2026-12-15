@@ -208,7 +208,7 @@ export interface Tools {
   format(document: vscode.TextDocument, token?: vscode.CancellationToken): Promise<vscode.TextEdit[] | undefined>;
 }
 
-export function registerTools(log: vscode.LogOutputChannel): Tools {
+export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vscode.Event<vscode.Uri>): Tools {
   const collections = new Map(ANALYZERS.map((tool) => [tool, vscode.languages.createDiagnosticCollection(tool.section)]));
   /** For each analyzer and folder that has a run going, the files saved meanwhile, or undefined for the whole project. */
   const running = new Map<string, Set<string> | undefined>();
@@ -480,9 +480,8 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
 
   // External edits (such as AI agents or git writing PHP files directly to disk) do not always fire onDidSaveTextDocument.
   // When any analyzer currently holds diagnostics in that folder, re-analyse the changed file and existing problem files.
-  // Watch both PHP file changes and external folder deletions (git, AI agents, terminal).
   const phpWatcher = vscode.workspace.createFileSystemWatcher('**/*.php');
-  const deleteWatcher = vscode.workspace.createFileSystemWatcher('**', true, true, false);
+  const deleteWatcher = onDidDeletePath ? undefined : vscode.workspace.createFileSystemWatcher('**', true, true, false);
   const excludeCache = new Map<string, RegExp[]>();
   const isExcluded = (uri: vscode.Uri, folder: vscode.WorkspaceFolder): boolean => {
     const key = uriKey(folder.uri.toString());
@@ -546,8 +545,9 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       phpWatcher.onDidChange(onDiskChange),
       phpWatcher.onDidCreate(onDiskChange),
       phpWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri))),
-      deleteWatcher,
-      deleteWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri))),
+      ...(deleteWatcher
+        ? [deleteWatcher, deleteWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri)))]
+        : [onDidDeletePath!((uri) => collections.forEach((problems) => deleteTree(problems, uri)))]),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration('openphp.diagnostics.exclude')) {
           excludeCache.clear();

@@ -300,11 +300,18 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     const nameSpan = { start: sym.nameStart, end: sym.nameEnd };
     const range = workspace.rangeAt(sym.uri, sym);
     const nameRange = workspace.rangeAt(sym.uri, nameSpan);
+    const make = (r: vscode.Range, nr: vscode.Range): vscode.TypeHierarchyItem => {
+      const item = new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), r, nr);
+      if (sym.deprecated) {
+        item.tags = [vscode.SymbolTag.Deprecated];
+      }
+      return item;
+    };
     if (range && nameRange) {
-      return new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), range, nameRange);
+      return make(range, nameRange);
     }
     const doc = await workspace.textAt(sym.uri);
-    return doc && new vscode.TypeHierarchyItem(KINDS[sym.kind][0], sym.name, sym.fqn, vscode.Uri.parse(sym.uri), rangeOf(doc, sym), rangeOf(doc, nameSpan));
+    return doc && make(rangeOf(doc, sym), rangeOf(doc, nameSpan));
   };
   const related = async (item: vscode.TypeHierarchyItem, of: (sym: Sym) => Sym[]): Promise<vscode.TypeHierarchyItem[]> => {
     const sym = index.lookup('class', item.detail ?? '').find((candidate) => candidate.uri === item.uri.toString());
@@ -365,6 +372,9 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       ? new vscode.CallHierarchyItem(KINDS[sym.kind][0], sym.name, sym.container ?? '', uri, rangeOf(doc, sym), rangeOf(doc, { start: sym.nameStart, end: sym.nameEnd }))
       : new vscode.CallHierarchyItem(vscode.SymbolKind.File, vscode.workspace.asRelativePath(uri), '', uri, rangeOf(doc, doc.program), new vscode.Range(0, 0, 0, 0));
     if (sym) {
+      if (sym.deprecated) {
+        item.tags = [vscode.SymbolTag.Deprecated];
+      }
       callables.set(item, sym);
     }
     return item;
@@ -708,17 +718,21 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const clearTree = (uri: vscode.Uri): void => {
     const target = uriKey(uri.toString());
     const prefix = `${target}/`;
-    for (const [key, timer] of [...timers]) {
-      const norm = uriKey(key);
-      if (norm === target || norm.startsWith(prefix)) {
-        clearTimeout(timer);
-        timers.delete(key);
+    if (timers.size > 0) {
+      for (const [key, timer] of [...timers]) {
+        const norm = uriKey(key);
+        if (norm === target || norm.startsWith(prefix)) {
+          clearTimeout(timer);
+          timers.delete(key);
+        }
       }
     }
-    for (const key of [...fromDisk]) {
-      const norm = uriKey(key);
-      if (norm === target || norm.startsWith(prefix)) {
-        fromDisk.delete(key);
+    if (fromDisk.size > 0) {
+      for (const key of [...fromDisk]) {
+        const norm = uriKey(key);
+        if (norm === target || norm.startsWith(prefix)) {
+          fromDisk.delete(key);
+        }
       }
     }
     for (const [existing] of diagnostics) {
@@ -728,7 +742,6 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       }
     }
   };
-  const deleteWatcher = vscode.workspace.createFileSystemWatcher('**', true, true, false);
 
   return [
     diagnostics,
@@ -736,8 +749,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     manifests.onDidChange(reread),
     manifests.onDidCreate(reread),
     manifests.onDidDelete(reread),
-    deleteWatcher,
-    deleteWatcher.onDidDelete(clearTree),
+    workspace.onDidDeletePath(clearTree),
     lensesChanged,
     inlayHintsChanged,
     workspace.onDidChange(() => {
@@ -1024,6 +1036,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
       async provideHover(document, position) {
         const uri = await htmlAt(document, position);
         return uri && (await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', uri, position))[0];
+      },
+    }),
+    vscode.languages.registerLinkedEditingRangeProvider(WITH_BLADE, {
+      async provideLinkedEditingRanges(document, position) {
+        const uri = await htmlAt(document, position);
+        return uri && vscode.commands.executeCommand<vscode.LinkedEditingRanges>('vscode.executeLinkedEditingRangeProvider', uri, position);
       },
     }),
 
@@ -1458,7 +1476,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         const links = await Promise.all(includes(doc).map(async ({ span, path }) => {
           const target = vscode.Uri.joinPath(document.uri, '..', path);
           const exists = await Promise.resolve(vscode.workspace.fs.stat(target)).then(() => true, () => false);
-          return exists ? new vscode.DocumentLink(rangeOf(doc, span), target) : undefined;
+          if (!exists) {
+            return undefined;
+          }
+          const link = new vscode.DocumentLink(rangeOf(doc, span), target);
+          link.tooltip = vscode.l10n.t('Open {0}', vscode.workspace.asRelativePath(target));
+          return link;
         }));
         // `@see` in a doc comment links to the declaration it names, opened at its line.
         const seen = await Promise.all(service.seeReferences(doc).map(async (see) => {

@@ -838,7 +838,27 @@ export class Index {
     }
     const full = /[\\:]/.test(needle);
     const first = needle[0];
-    const tiers: Sym[][] = [[], [], [], []];
+    // 5 tiers: exact, prefix, CamelCase/word-boundary acronym, substring, subsequence.
+    // Within each tier, project symbols rank ahead of vendor/ symbols.
+    const projTiers: Sym[][] = [[], [], [], [], []];
+    const vendorTiers: Sym[][] = [[], [], [], [], []];
+    const isVendor = (uri: string): boolean => /\/vendor\//i.test(uri);
+    const matchesAcronym = (raw: string): boolean => {
+      if (len < 2) {
+        return false;
+      }
+      let at = 0;
+      for (let i = 0; i < raw.length && at < len; i++) {
+        const ch = raw.charCodeAt(i);
+        const prev = i > 0 ? raw.charCodeAt(i - 1) : 0;
+        const boundary = i === 0 || prev === 95 /* _ */ || prev === 92 /* \ */ || prev === 58 /* : */
+          || (ch >= 65 && ch <= 90 && !(prev >= 65 && prev <= 90));
+        if (boundary && (ch | 32) === needle.charCodeAt(at)) {
+          at++;
+        }
+      }
+      return at === len;
+    };
     const inOrder = (text: string, from: number): boolean => {
       let at = 1;
       for (let n = from; n < text.length && at < len; n++) {
@@ -850,6 +870,7 @@ export class Index {
       if (skip?.(file.uri)) {
         continue;
       }
+      const tiers = isVendor(file.uri) ? vendorTiers : projTiers;
       for (const item of file.items) {
         const text = full ? item.fqn : item.name;
         if (text.length < len) {
@@ -861,19 +882,42 @@ export class Index {
         }
         if (start === 0 && text.length === len && text === needle) {
           tiers[0].push(item.sym);
-          if (tiers[0].length >= limit) {
-            return tiers[0];
+          if (projTiers[0].length >= limit) {
+            return projTiers[0].slice(0, limit);
           }
-        } else if (start === 0 && tiers[0].length + tiers[1].length < limit && text.startsWith(needle)) {
-          tiers[1].push(item.sym);
-        } else if (tiers[0].length + tiers[1].length + tiers[2].length < limit && text.includes(needle, start)) {
-          tiers[2].push(item.sym);
-        } else if (tiers[0].length + tiers[1].length + tiers[2].length + tiers[3].length < limit && inOrder(text, start + 1)) {
-          tiers[3].push(item.sym);
+        } else if (start === 0 && text.startsWith(needle)) {
+          if (tiers[1].length < limit) {
+            tiers[1].push(item.sym);
+          }
+        } else if (text.includes(needle, start)) {
+          if (tiers[2].length < limit) {
+            tiers[2].push(item.sym);
+          }
+        } else if (!full && matchesAcronym(item.sym.name)) {
+          if (tiers[3].length < limit) {
+            tiers[3].push(item.sym);
+          }
+        } else if (tiers[4].length < limit && inOrder(text, start + 1)) {
+          tiers[4].push(item.sym);
         }
       }
     }
-    return tiers.flat().slice(0, limit);
+    const out: Sym[] = [];
+    for (let t = 0; t < 5 && out.length < limit; t++) {
+      for (const sym of projTiers[t]) {
+        out.push(sym);
+        if (out.length >= limit) {
+          return out;
+        }
+      }
+      for (const sym of vendorTiers[t]) {
+        out.push(sym);
+        if (out.length >= limit) {
+          return out;
+        }
+      }
+    }
+    return out;
   }
 }
 

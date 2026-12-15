@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { actions, docTemplate, importMissingClasses, type Action } from './actions';
+import { actions, docTemplate, importMissingClasses, organizeImports, type Action } from './actions';
 
 /** The text without its caret marker, the first `|`; a `||` later in the code stays. */
 const unmark = (text: string): string => {
@@ -782,5 +782,30 @@ class Point {
     const bulk = importMissingClasses(service, doc, 1);
     expect(bulk?.title).toBe('Import Lib\\UniqueWidget');
     expect(bulk?.wholeFile).toBe(true);
+  });
+
+  test('converts arrow function to closure with use captures, adds inferred return type, and imports functions/constants', async () => {
+    const toClosure = await refactored('Convert to closure', '<?php\n$offset = 5;\n$fn = f|n(int $x): int => $x + $offset;\n');
+    expect(toClosure).toBe('<?php\n$offset = 5;\n$fn = function (int $x) use ($offset): int {\n    return $x + $offset;\n};\n');
+
+    const addedReturn = await refactored("Add return type 'int'", '<?php\nfunction comp|ute() {\n    return 42;\n}\n');
+    expect(addedReturn).toBe('<?php\nfunction compute(): int {\n    return 42;\n}\n');
+
+    const index = new Index();
+    index.set(openDoc('file:///helpers.php', '<?php\nnamespace Helpers;\nfunction greet(): string { return "hi"; }\nconst MAGIC = 7;\n').info);
+    const service = new Service(index);
+    const doc = openDoc('file:///caller.php', '<?php\nnamespace App;\ngreet();\n$x = MAGIC;\n');
+    const fnFixes = await actions(service, doc, { start: doc.src.indexOf('greet'), end: doc.src.indexOf('greet') }, async () => undefined);
+    expect(fnFixes.find((a) => a.title === 'Import function Helpers\\greet')?.edits[0].text).toContain('use function Helpers\\greet;');
+    const constFixes = await actions(service, doc, { start: doc.src.indexOf('MAGIC'), end: doc.src.indexOf('MAGIC') }, async () => undefined);
+    expect(constFixes.find((a) => a.title === 'Import const Helpers\\MAGIC')?.edits[0].text).toContain('use const Helpers\\MAGIC;');
+  });
+
+  test('organizeImports deduplicates identical use lines in a run', () => {
+    const dupSrc = '<?php\nnamespace App;\n\nuse Lib\\Used;\nuse Lib\\Used;\n\nnew Used();\n';
+    const dupDoc = openDoc('file:///dup.php', dupSrc);
+    const dupEdits = organizeImports(dupDoc);
+    const dupAfter = dupEdits.sort((a, b) => b.start - a.start).reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), dupSrc);
+    expect(dupAfter).toBe('<?php\nnamespace App;\n\nuse Lib\\Used;\n\nnew Used();\n');
   });
 });

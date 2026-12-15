@@ -178,3 +178,15 @@ test('editing a .phpstorm.meta.php file updates Index.metaTable and Index.hasMet
   expect(rules).toHaveLength(1);
   expect(Object.keys(rules[0].map ?? {})).toEqual(['a', 'b']);
 });
+
+test('Index.search ranks project symbols ahead of vendor/ and scores CamelCase acronyms above substrings', () => {
+  const index = new Index();
+  index.set(openDoc('file:///ws/vendor/pkg/UserRepository.php', '<?php namespace Vendor; class UserRepository {}').info);
+  index.set(openDoc('file:///ws/src/UserRepository.php', '<?php namespace App; class UserRepository {}').info);
+  index.set(openDoc('file:///ws/src/UrlHelper.php', '<?php namespace App; class UrlHelper {}').info);
+  const exact = index.search('UserRepository', 10);
+  expect(exact[0].uri).toContain('/src/');
+  expect(exact[1].uri).toContain('/vendor/');
+  const acronym = index.search('UR', 10);
+  expect(acronym.slice(0, 2).map((s) => s.name)).toEqual(['UrlHelper', 'UserRepository']);
+});
