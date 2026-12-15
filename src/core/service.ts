@@ -1724,7 +1724,10 @@ export class Service {
     }
     const out: (Span & { sym: Sym })[] = [];
     const scan = (from: number, to: number): void => {
-      for (const comment of doc.src.slice(from, to).matchAll(/\/\*\*[\s\S]*?\*\//g)) {
+      for (const comment of doc.src.slice(from, to).matchAll(/\/\*\*[\s\S]*?(?:\*\/|$)/g)) {
+        if (!comment[0].endsWith('*/')) {
+          continue;
+        }
         const base = from + comment.index;
         for (const see of comment[0].matchAll(/@see[ \t]+(\\?[A-Za-z_][\w\\]*)(?:::(\$?[A-Za-z_]\w*))?(\(\))?(?![\w\\:/.$])/g)) {
           const start = base + see.index + /@see[ \t]+/.exec(see[0])![0].length;

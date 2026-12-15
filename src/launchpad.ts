@@ -839,6 +839,11 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     composerWatcher.onDidChange(clearComposerCache),
     composerWatcher.onDidCreate(clearComposerCache),
     composerWatcher.onDidDelete(clearComposerCache),
+    vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+      if (event.removed.length > 0) {
+        clearComposerCache();
+      }
+    }),
     { dispose: () => { composerCache.clear(); manifestCache.clear(); } },
     vscode.languages.registerCodeLensProvider({ language: 'json', pattern: '**/composer.json' }, scriptLenses),
     vscode.languages.registerHoverProvider({ language: 'json', pattern: '**/composer.json' }, packageHover),

@@ -115,15 +115,18 @@ export interface TwigRef extends Span {
 
 /** Masks `{# ... #}` Twig comments with spaces while preserving offsets and newlines. */
 function maskComments(src: string): string {
-  return src.replace(/\{#[\s\S]*?#\}/g, (match) => match.replace(/[^\r\n]/g, ' '));
+  return src.replace(/\{#[\s\S]*?(?:#\}|$)/g, (match) => (match.endsWith('#}') ? match.replace(/[^\r\n]/g, ' ') : match));
 }
 
 /** `{% block name %}` and `{% macro name(...) %}` declarations in a Twig template. */
 export function twigOutline(src: string): TwigSymbol[] {
   const clean = maskComments(src);
   const out: TwigSymbol[] = [];
-  const tag = /\{%-?\s*(block|macro)\s+([A-Za-z_]\w*)\b[\s\S]*?-?%\}/g;
+  const tag = /\{%-?\s*(block|macro)\s+([A-Za-z_]\w*)\b[\s\S]*?(?:-?%\}|$)/g;
   for (let m = tag.exec(clean); m; m = tag.exec(clean)) {
+    if (!m[0].endsWith('%}')) {
+      continue;
+    }
     const kind = m[1] as 'block' | 'macro';
     const name = m[2];
     const afterKind = m[0].indexOf(m[1]) + m[1].length;
@@ -143,11 +146,14 @@ export function twigRefs(src: string): TwigRef[] {
     out.push({ kind: 'template', name: m[2], start, end: start + m[2].length });
   }
   // Only scan function calls inside Twig expression/tag delimiters so CSS `url(...)` and JS `path(...)` are ignored.
-  const block = /\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
+  const block = /\{\{[\s\S]*?(?:\}\}|$)|\{%[\s\S]*?(?:%\}|$)/g;
   const tplFn = /\b(?:include|source)\s*\(\s*(['"])([^'"\r\n]+)\1/g;
   const routeFn = /\b(?:path|url)\s*\(\s*(['"])([^'"\r\n]+)\1/g;
   for (let b = block.exec(clean); b; b = block.exec(clean)) {
     const chunk = b[0];
+    if (!chunk.endsWith('}}') && !chunk.endsWith('%}')) {
+      continue;
+    }
     tplFn.lastIndex = 0;
     for (let m = tplFn.exec(chunk); m; m = tplFn.exec(chunk)) {
       const start = b.index + m.index + m[0].length - m[2].length - 1;
@@ -181,7 +187,10 @@ export function twigFolds(src: string): TwigFold[] {
     const nl = src.lastIndexOf('\n', offset - 1);
     return nl > 0 && src[nl - 1] === '\r' ? nl - 1 : nl;
   };
-  for (const m of src.matchAll(/\{#[\s\S]*?#\}/g)) {
+  for (const m of src.matchAll(/\{#[\s\S]*?(?:#\}|$)/g)) {
+    if (!m[0].endsWith('#}')) {
+      continue;
+    }
     const start = m.index;
     const end = start + m[0].length;
     if (lineBefore(end) > start) {
@@ -190,7 +199,10 @@ export function twigFolds(src: string): TwigFold[] {
   }
   const clean = maskComments(src);
   const stack: { name: string; start: number }[] = [];
-  for (const m of clean.matchAll(/\{%-?\s*([A-Za-z_]\w*)\b([\s\S]*?)-?%\}/g)) {
+  for (const m of clean.matchAll(/\{%-?\s*([A-Za-z_]\w*)\b([\s\S]*?)(?:-?%\}|$)/g)) {
+    if (!m[0].endsWith('%}')) {
+      continue;
+    }
     const name = m[1];
     const start = m.index;
     if (name.startsWith('end')) {

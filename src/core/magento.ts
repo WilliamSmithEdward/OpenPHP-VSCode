@@ -161,7 +161,10 @@ export function extensionAttributes(uri: string, xml: string): FileInfo {
   const info = emptyInfo(uri);
   info.extensions = [];
   const live = uncommented(xml);
-  for (const block of live.matchAll(/<extension_attributes\b[^>]*\bfor\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([\s\S]*?)<\/extension_attributes>/g)) {
+  for (const block of live.matchAll(/<extension_attributes\b[^>]*\bfor\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([\s\S]*?)(?:<\/extension_attributes>|$)/g)) {
+    if (!block[0].endsWith('</extension_attributes>')) {
+      continue;
+    }
     const inner = block.index + block[0].indexOf(block[3], block[0].indexOf('>'));
     for (const tag of block[3].matchAll(/<attribute\b[^>]*>/g)) {
       const code = /\scode\s*=\s*(["'])(\w+)\1/.exec(tag[0]);
@@ -179,7 +182,7 @@ export function extensionAttributes(uri: string, xml: string): FileInfo {
 
 /** XML with its comments blanked, so offsets stay true: a comment may hold a tag that was switched off. */
 // The opening is written `<!-{2}`: Semgrep's parser takes `<!--` in a pattern for the start of a comment.
-const uncommented = (xml: string): string => xml.replace(/<!-{2}[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length));
+const uncommented = (xml: string): string => xml.replace(/<!-{2}[\s\S]*?(?:-->|$)/g, (comment) => (comment.endsWith('-->') ? ' '.repeat(comment.length) : comment));
 
 const emptyInfo = (uri: string): FileInfo => ({
   uri, symbols: [], contexts: [{ start: 0, namespace: '', uses: { class: new Map(), function: new Map(), const: new Map() }, insertAt: 0, hasUses: false }], byStart: new Map(), keys: [],
@@ -189,7 +192,10 @@ const emptyInfo = (uri: string): FileInfo => ({
 export function eventsXml(uri: string, xml: string): FileInfo {
   const info = emptyInfo(uri);
   const live = uncommented(xml);
-  for (const block of live.matchAll(/<event\b[^>]*\bname\s*=\s*(["'])([^"'\s]+)\1[^>]*>([\s\S]*?)<\/event>/g)) {
+  for (const block of live.matchAll(/<event\b[^>]*\bname\s*=\s*(["'])([^"'\s]+)\1[^>]*>([\s\S]*?)(?:<\/event>|$)/g)) {
+    if (!block[0].endsWith('</event>')) {
+      continue;
+    }
     const eventName = block[2];
     const inner = block.index + block[0].indexOf(block[3], block[0].indexOf('>'));
     for (const tag of block[3].matchAll(/<observer\b[^>]*>/g)) {
@@ -253,7 +259,10 @@ export function virtualTypes(uri: string, xml: string): FileInfo {
     info.preferences = preferences;
   }
   const plugins: MagentoPlugin[] = [];
-  for (const block of live.matchAll(/<type\b[^>]*\bname\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([\s\S]*?)<\/type>/g)) {
+  for (const block of live.matchAll(/<type\b[^>]*\bname\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1[^>]*>([\s\S]*?)(?:<\/type>|$)/g)) {
+    if (!block[0].endsWith('</type>')) {
+      continue;
+    }
     const target = block[2];
     const inner = block.index + block[0].indexOf(block[3], block[0].indexOf('>'));
     for (const tag of block[3].matchAll(/<plugin\b[^>]*>/g)) {

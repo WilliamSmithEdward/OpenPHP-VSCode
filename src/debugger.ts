@@ -409,7 +409,11 @@ class Session implements vscode.DebugAdapter {
       if (!ref.loaded && ref.fullname !== undefined) {
         for (let page = Math.floor(first / size); page * size < end; page++) {
           const got = (await ref.engine.send('property_get', { ...where, n: ref.fullname, ...(page > 0 ? { p: page } : {}) })).children[0]?.children ?? [];
-          pages.push(...got.filter((node) => node.name === 'property'));
+          for (const node of got) {
+            if (node.name === 'property') {
+              pages.push(node);
+            }
+          }
         }
       }
       const skip = paged ? first - Math.floor(first / size) * size : 0;
