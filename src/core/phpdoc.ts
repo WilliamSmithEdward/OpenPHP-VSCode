@@ -72,12 +72,12 @@ function leadingType(text: string): [type: string, rest: string] {
   const words = splitTop(normalized, ' ');
   let type = words.shift() ?? '';
   let end = normalized.indexOf(type) + type.length;
-  while (/\):$/.test(type) && words.length > 0) {
+  while (words.length > 0 && (/\):$|[|&]$/.test(type) || /^[|&]/.test(words[0]))) {
     const word = words.shift()!;
     type += ` ${word}`;
     end = normalized.indexOf(word, end) + word.length;
   }
-  return [type, text.slice(end).trim()];
+  return [type.replace(/\s*([|&])\s*/g, '$1'), text.slice(end).trim()];
 }
 
 /** A line that is nothing but a rule: `=====`, `-----`, `*****`. Under a line of words, Markdown reads the first two as "make that a heading". */

@@ -12,6 +12,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import * as vscode from 'vscode';
 import type { Edit } from './core/actions';
+import { globToRegExp, matchesAny } from './core/glob';
 import { openDoc } from './core/service';
 import { fixerEdits, phpcsReport, phpstanReport, psalmReport, rewriteEdits, type ToolReport } from './core/tools';
 
@@ -482,6 +483,17 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
   // Watch both PHP file changes and external folder deletions (git, AI agents, terminal).
   const phpWatcher = vscode.workspace.createFileSystemWatcher('**/*.php');
   const deleteWatcher = vscode.workspace.createFileSystemWatcher('**', true, true, false);
+  const excludeCache = new Map<string, RegExp[]>();
+  const isExcluded = (uri: vscode.Uri, folder: vscode.WorkspaceFolder): boolean => {
+    const key = uriKey(folder.uri.toString());
+    let patterns = excludeCache.get(key);
+    if (!patterns) {
+      const globs = vscode.workspace.getConfiguration('openphp.diagnostics', folder).get<string[]>('exclude', []);
+      patterns = globs.map(globToRegExp);
+      excludeCache.set(key, patterns);
+    }
+    return patterns.length > 0 && matchesAny(vscode.workspace.asRelativePath(uri, false).replace(/\\/g, '/'), patterns);
+  };
   const onDiskChange = (uri: vscode.Uri): void => {
     if (uri.scheme !== 'file') {
       return;
@@ -492,7 +504,7 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       return;
     }
     const folder = vscode.workspace.getWorkspaceFolder(uri);
-    if (!folder || !vscode.workspace.isTrusted) {
+    if (!folder || !vscode.workspace.isTrusted || isExcluded(uri, folder)) {
       return;
     }
     const hasPendingProblems = ANALYZERS.some((tool) => existingProblemUris(collections.get(tool)!, folder, 1).length > 0);
@@ -513,7 +525,11 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
         if (hasAnalyzer(folder, tool)
           && vscode.workspace.getConfiguration(`openphp.${tool.section}`, folder).get<string>('run', 'onSave') === 'onSave'
           && existingProblemUris(collections.get(tool)!, folder, 1).length > 0) {
-          runOnSave(tool, folder, changed);
+          // On bulk disk writes (composer update, branch switch), only re-check existing problem files so CLI args stay bounded.
+          const targets = changed.length > RECHECK_LIMIT ? existingProblemUris(collections.get(tool)!, folder) : changed;
+          if (targets.length > 0) {
+            runOnSave(tool, folder, targets);
+          }
         }
       }
     }, DISK_DEBOUNCE_MS);
@@ -533,6 +549,9 @@ export function registerTools(log: vscode.LogOutputChannel): Tools {
       deleteWatcher,
       deleteWatcher.onDidDelete((uri) => collections.forEach((problems) => deleteTree(problems, uri))),
       vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('openphp.diagnostics.exclude')) {
+          excludeCache.clear();
+        }
         if (ANALYZERS.some((tool) => event.affectsConfiguration(`openphp.${tool.section}`))
           || Object.values(FORMATTERS).some((tool) => event.affectsConfiguration(`openphp.${tool.section}`))) {
           told.clear();

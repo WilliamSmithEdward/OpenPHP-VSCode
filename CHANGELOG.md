@@ -27,6 +27,12 @@
   - Trigger inline rename (`F2`) immediately after `Extract to method/function`, `Introduce variable`, and `Extract constant` refactorings.
   - Extend external `Paste with Imports` to support bare expressions and class member fragments, and show the imported class name or count in the paste widget title.
   - Populate clickable `TestMessageStackFrame` entries and fallback failure locations in the Test Explorer, coalesce watch-mode reruns during active test runs, and add a `$(globe) <address>` status bar indicator with `Open in Browser` / `Restart Server` / `Stop Server` controls for PHP's built-in web server.
+- **Cache race, analyzer batch bounds, spaced PHPDoc unions, Rename guards, and Settings/Codegen UX (`src/launchpad.ts`, `src/providers.ts`, `src/tools.ts`, `src/core/phpdoc.ts`, `src/testing.ts`, `src/profiler.ts`, `src/settings.ts`, `src/core/codegen.ts`, `src/codegen.ts`):**
+  - Clear `launchpad.ts`'s `composer.json` cache at the top of `providers.ts:reread()` so `composer.json` edits never re-cache stale PSR-4 or PHP version values, fix `selectPhpVersion` so `Auto` reads `composer.json` directly instead of echoing a pinned `openphp.php.version`, and resolve nested `composer.json` manifests in `composer()`.
+  - Filter `tools.ts:onDiskChange()` against `openphp.diagnostics.exclude` (such as `vendor/**`) and fall back to `existingProblemUris()` on bulk writes so `composer update` or branch switches never overflow Windows CLI limits or lint `vendor/`.
+  - Parse spaced PHPDoc union and intersection types (`@param int | string $id`, `@return User | null`, `@var Foo & Bar $x`) in `phpdoc.ts:leadingType()`, exclude `serve` launch configurations when debugging tests in `testing.ts`, and group `profiler.ts` functions by normalized file path once on load for O(1) editor tab switches (with Windows case-insensitive matching).
+  - Guard `prepareRename` against renaming `$this`, `self`, `static`, `parent`, PHP superglobals, magic methods, and built-in symbols, and validate call-site default expressions in `Change Signature`.
+  - Preserve keyboard focus across Settings webview re-renders, remember selected diagnostic severity overrides, add duplicate-item feedback and ARIA labels, and improve `New from Package Template` with `inputFilter`-aware prompts/validation, step progress, empty class-picker warnings, and multi-file status bar summaries.
 
 ## 1.2.0
 

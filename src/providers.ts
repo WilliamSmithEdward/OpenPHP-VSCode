@@ -14,7 +14,7 @@ import { changeSignatureEdits, functionDeclOf, paramListSpan, parseSignatureInpu
 import type { Sym, SymKind } from './core/symbols';
 import { prose } from './core/phpdoc';
 import { classSource } from './core/psr4';
-import { autoloadsOf, classFileOf, namespaceOf, phpVersionOf } from './launchpad';
+import { autoloadsOf, classFileOf, clearComposerCache, namespaceOf, phpVersionOf } from './launchpad';
 import type { Tools } from './tools';
 import { followed, namespaceAt, namespaceFix, namespaceRenamed } from './move';
 import { rangeOf, type Workspace } from './workspace';
@@ -661,6 +661,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const inlayHintsChanged = new vscode.EventEmitter<void>();
   const manifests = vscode.workspace.createFileSystemWatcher('**/composer.json');
   const reread = (): void => {
+    clearComposerCache();
     folders.clear();
     autoloaded.clear();
     owned.clear();
@@ -1495,9 +1496,24 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         // On a `namespace` line the whole name is renamed, in every file that declares it or one below it.
         const namespace = namespaceAt(doc, offset);
         const target = namespace ? undefined : service.resolveAt(doc, offset);
-        // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
-        if (!namespace && (!target || target.syms.some((sym) => workspace.isFixed(sym.uri) || sym.generated))) {
-          throw new Error(vscode.l10n.t('This cannot be renamed.'));
+        if (!namespace) {
+          if (!target) {
+            throw new Error(vscode.l10n.t('This cannot be renamed.'));
+          }
+          const raw = doc.src.slice(target.start, target.end);
+          if (/^(?:\$this|self|static|parent)$/i.test(raw) || /^\$(?:_(?:GET|POST|FILES|COOKIE|SESSION|REQUEST|SERVER|ENV)|GLOBALS)$/.test(raw)) {
+            throw new Error(vscode.l10n.t("'{0}' is a reserved PHP name and cannot be renamed.", raw));
+          }
+          if (target.syms.some((sym) => sym.kind === 'method' && /^__(?:construct|destruct|call|callstatic|get|set|isset|unset|sleep|wakeup|serialize|unserialize|tostring|invoke|set_state|clone|debuginfo)$/i.test(sym.name))) {
+            throw new Error(vscode.l10n.t('PHP magic methods cannot be renamed.'));
+          }
+          if (target.syms.some((sym) => workspace.isFixed(sym.uri))) {
+            throw new Error(vscode.l10n.t('Built-in PHP symbols cannot be renamed.'));
+          }
+          // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
+          if (target.syms.some((sym) => sym.generated)) {
+            throw new Error(vscode.l10n.t('This cannot be renamed.'));
+          }
         }
         return rangeOf(doc, namespace ?? target!);
       },
@@ -1587,6 +1603,15 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
             title: vscode.l10n.t('Default Value for ${0}', param.name),
             prompt: vscode.l10n.t('Expression to pass at existing call sites for the new required parameter ${0}.', param.name),
             value: 'null',
+            validateInput: (value) => {
+              const trimmed = value.trim();
+              if (!trimmed) {
+                return undefined;
+              }
+              return openDoc('file:///arg.php', `<?php f(${trimmed});`).errors.length === 0
+                ? undefined
+                : vscode.l10n.t('Enter a valid PHP expression.');
+            },
           });
           if (callVal === undefined) {
             return;

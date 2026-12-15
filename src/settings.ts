@@ -316,6 +316,7 @@ function uiStrings(): Record<string, string> {
     testing: vscode.l10n.t('Testing...'),
     wrappingDisabled: vscode.l10n.t('wrapping disabled'),
     columns: vscode.l10n.t('columns'),
+    alreadyInList: vscode.l10n.t('Already in list'),
   };
 }
 
@@ -1235,6 +1236,10 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     const target = els.contentInner.querySelector('[data-setting-card="' + CSS.escape(key) + '"]');
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstControl = target.querySelector('input, select, button');
+      if (firstControl && typeof firstControl.focus === 'function') {
+        firstControl.focus();
+      }
       setTimeout(() => {
         if (state.pulseKey === key) {
           state.pulseKey = '';
@@ -1289,6 +1294,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     }, 280));
   }
 
+  const ruleSeverities = {};
   function renderControl(schema, st, cardRight, cardBody) {
     const value = st ? st.value : schema.defaultValue;
     const err = state.errors[schema.key];
@@ -1298,6 +1304,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       label.className = 'switch';
       const input = document.createElement('input');
       input.type = 'checkbox';
+      input.dataset.focusId = 'bool:' + schema.key;
       input.setAttribute('role', 'switch');
       input.checked = Boolean(value);
       input.setAttribute('aria-label', schema.title);
@@ -1320,6 +1327,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
         schema.enumValues.forEach((opt, i) => {
           const btn = document.createElement('button');
           btn.type = 'button';
+          btn.dataset.focusId = 'enum:' + schema.key + ':' + opt;
           btn.textContent = labelOf(opt, i);
           if (String(value) === opt) btn.className = 'active';
           btn.addEventListener('click', () => sendUpdate(schema.key, opt, true));
@@ -1329,6 +1337,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       } else {
         const sel = document.createElement('select');
         sel.className = 'select-input';
+        sel.dataset.focusId = 'sel:' + schema.key;
         sel.setAttribute('aria-label', schema.title);
         schema.enumValues.forEach((opt, i) => {
           const o = document.createElement('option');
@@ -1477,6 +1486,8 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       const input = document.createElement('input');
       input.type = 'text';
       input.className = 'text-input';
+      input.dataset.focusId = 'arr-add:' + schema.key;
+      input.setAttribute('aria-label', schema.title);
       input.placeholder = state.strings.addItemPlaceholder || 'Add item and press Enter...';
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
@@ -1487,6 +1498,8 @@ function renderHtml(webview: vscode.Webview, version: string): string {
         if (!v) return;
         if (!items.includes(v)) {
           sendUpdate(schema.key, [...items, v], true);
+        } else {
+          flashStatus(state.strings.alreadyInList || 'Already in list', false);
         }
         input.value = '';
       };
@@ -1531,6 +1544,8 @@ function renderHtml(webview: vscode.Webview, version: string): string {
           keyEl.textContent = k;
           const sel = document.createElement('select');
           sel.className = 'select-input';
+          sel.dataset.focusId = 'obj-sel:' + schema.key + ':' + k;
+          sel.setAttribute('aria-label', k);
           for (const opt of options) {
             const o = document.createElement('option');
             o.value = opt;
@@ -1562,6 +1577,8 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       const keyInput = document.createElement('input');
       keyInput.type = 'text';
       keyInput.className = 'text-input';
+      keyInput.dataset.focusId = 'obj-add:' + schema.key;
+      keyInput.setAttribute('aria-label', schema.title);
       keyInput.setAttribute('list', datalistId);
       keyInput.placeholder = state.strings.addRulePlaceholder || 'Diagnostic code (e.g. unused-import)';
       const dl = document.createElement('datalist');
@@ -1575,13 +1592,16 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       }
       const valSel = document.createElement('select');
       valSel.className = 'select-input';
+      valSel.setAttribute('aria-label', schema.title);
+      const savedSeverity = ruleSeverities[schema.key] || 'off';
       for (const opt of options) {
         const o = document.createElement('option');
         o.value = opt;
         o.textContent = opt;
-        if (opt === 'off') o.selected = true;
+        if (opt === savedSeverity) o.selected = true;
         valSel.appendChild(o);
       }
+      valSel.addEventListener('change', () => { ruleSeverities[schema.key] = valSel.value; });
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'btn';
@@ -1828,7 +1848,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
     }
 
     if (focusId) {
-      const nextEl = els.contentInner.querySelector('[data-focus-id="' + CSS.escape(focusId) + '"]');
+      const nextEl = document.querySelector('[data-focus-id="' + CSS.escape(focusId) + '"]');
       if (nextEl) {
         nextEl.focus();
         if (selStart !== null && typeof nextEl.setSelectionRange === 'function') {
