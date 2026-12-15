@@ -137,25 +137,66 @@ interface Ran {
   failed?: string;
 }
 
+const MAX_TOOL_OUTPUT_BYTES = 32 * 1024 * 1024;
+const ANALYZER_TIMEOUT_MS = 300_000;
+const FORMATTER_TIMEOUT_MS = 60_000;
+
 /** Runs a command in a folder to its end, with what to read on stdin. */
-function run(command: string[], args: string[], cwd: string, input: string | undefined, token?: vscode.CancellationToken): Promise<Ran> {
+function run(
+  command: string[],
+  args: string[],
+  cwd: string,
+  input: string | undefined,
+  token?: vscode.CancellationToken,
+  active?: Set<ReturnType<typeof spawn>>,
+  timeoutMs?: number,
+): Promise<Ran> {
   return new Promise((resolve) => {
     const child = spawn(command[0], [...command.slice(1), ...args], { cwd, windowsHide: true });
+    active?.add(child);
     // Kept as bytes until the end, so a character split between two chunks is read whole.
     const out: Buffer[] = [];
     const err: Buffer[] = [];
-    const cancel = token?.onCancellationRequested(() => child.kill());
-    child.stdout.on('data', (chunk: Buffer) => void out.push(chunk));
-    child.stderr.on('data', (chunk: Buffer) => void err.push(chunk));
+    let outBytes = 0;
+    let errBytes = 0;
+    let settled = false;
+    let failed: string | undefined;
     const text = (chunks: Buffer[]): string => Buffer.concat(chunks).toString('utf8');
-    child.on('error', (error: NodeJS.ErrnoException) => {
+    const finish = (code: number | null, errMsg?: string): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
       cancel?.dispose();
-      resolve({ stdout: text(out), stderr: text(err), code: null, failed: error.code === 'ENOENT' ? `'${command[0]}' was not found` : error.message });
+      if (timer) {
+        clearTimeout(timer);
+      }
+      active?.delete(child);
+      resolve({ stdout: text(out), stderr: text(err), code, ...(errMsg ?? failed ? { failed: errMsg ?? failed } : {}) });
+    };
+    const cancel = token?.onCancellationRequested(() => child.kill());
+    const timer = timeoutMs ? setTimeout(() => {
+      failed = `timed out after ${Math.round(timeoutMs / 1000)}s`;
+      child.kill();
+    }, timeoutMs) : undefined;
+    child.stdout.on('data', (chunk: Buffer) => {
+      outBytes += chunk.byteLength;
+      if (outBytes > MAX_TOOL_OUTPUT_BYTES) {
+        failed = 'output exceeded 32 MiB limit';
+        child.kill();
+        return;
+      }
+      out.push(chunk);
     });
-    child.on('close', (code) => {
-      cancel?.dispose();
-      resolve({ stdout: text(out), stderr: text(err), code });
+    child.stderr.on('data', (chunk: Buffer) => {
+      errBytes += chunk.byteLength;
+      if (errBytes <= MAX_TOOL_OUTPUT_BYTES) {
+        err.push(chunk);
+      }
     });
+    child.on('error', (error: NodeJS.ErrnoException) =>
+      finish(null, error.code === 'ENOENT' ? `'${command[0]}' was not found` : error.message));
+    child.on('close', (code) => finish(code));
     child.stdin.on('error', () => undefined);
     child.stdin.end(input);
   });
@@ -218,6 +259,8 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
   const failedRuns = new Set<string>();
   /** Currently running analyzer display names, for the Language Status Bar. */
   const runningNames = new Map<string, string>();
+  const activeProcesses = new Set<ReturnType<typeof spawn>>();
+  let disposed = false;
 
   const status = vscode.languages.createLanguageStatusItem('openphp.analyzers', { language: 'php' });
   status.name = vscode.l10n.t('OpenPHP Analyzers');
@@ -316,7 +359,10 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
       const command = toolCommand(folder, tool.section, tool.bin);
       const args = tool.args((targetFiles ?? []).map(fromFolder));
       log.info(`> ${[...command, ...args].join(' ')}`);
-      const ran = await run(command, args, folder.uri.fsPath, undefined);
+      const ran = await run(command, args, folder.uri.fsPath, undefined, undefined, activeProcesses, ANALYZER_TIMEOUT_MS);
+      if (disposed) {
+        return undefined;
+      }
       const report = ran.failed ? undefined : tool.read(ran.stdout);
       if (!report) {
         failedRuns.add(key);
@@ -387,11 +433,13 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
       const queued = running.get(key);
       running.delete(key);
       runningNames.delete(key);
-      updateStatus();
-      if (queued === undefined) {
-        void analyse(tool, folder);
-      } else if (queued.size > 0) {
-        void analyse(tool, folder, [...queued].map((uri) => vscode.Uri.parse(uri)));
+      if (!disposed) {
+        updateStatus();
+        if (queued === undefined) {
+          void analyse(tool, folder);
+        } else if (queued.size > 0) {
+          void analyse(tool, folder, [...queued].map((uri) => vscode.Uri.parse(uri)));
+        }
       }
     }
   };
@@ -408,7 +456,7 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
       return [];
     }
     const command = toolCommand(folder, tool.section, tool.bin);
-    const ran = await run(command, tool.args(fromFolder(document.uri)), folder.uri.fsPath, src, token);
+    const ran = await run(command, tool.args(fromFolder(document.uri)), folder.uri.fsPath, src, token, activeProcesses, FORMATTER_TIMEOUT_MS);
     const edits = ran.failed || (tool.codes && !tool.codes.includes(ran.code ?? -1)) ? undefined : tool.read(ran.stdout, src);
     // What comes back must still be PHP that parses, or none of it is taken.
     const result = edits && [...edits].sort((a, b) => b.start - a.start).reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), src);
@@ -559,7 +607,15 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
           updateStatus();
         }
       }),
-      { dispose: () => diskPending.forEach((batch) => clearTimeout(batch.timer)) },
+      {
+        dispose: () => {
+          disposed = true;
+          diskPending.forEach((batch) => clearTimeout(batch.timer));
+          diskPending.clear();
+          activeProcesses.forEach((child) => child.kill());
+          activeProcesses.clear();
+        },
+      },
       vscode.workspace.onDidSaveTextDocument(onSave),
       vscode.workspace.onDidCloseTextDocument((document) => {
         if (document.uri.scheme === 'file' && !existsSync(document.uri.fsPath)) {

@@ -211,6 +211,9 @@ class Session implements vscode.DebugAdapter {
   /** Said once that Xdebug runs a file the editor cannot find. */
   private warnedUnmapped = false;
   private readonly engines = new Map<number, Engine>();
+  private readonly sockets = new Set<net.Socket>();
+  private shuttingDown = false;
+  private disposed = false;
   private nextEngine = 1;
   private readonly refs = new Map<number, Ref>();
   private nextRef = 1;
@@ -432,7 +435,7 @@ class Session implements vscode.DebugAdapter {
         this.registered = false;
         await this.toProxy(`proxystop -k ${this.proxyKey()}`).catch(() => undefined);
       }
-      this.dispose();
+      this.shutdown();
     },
   };
 
@@ -446,17 +449,44 @@ class Session implements vscode.DebugAdapter {
       .then((body) => respond(true, { body }), (error: Error) => respond(false, { message: error.message }));
   }
 
-  dispose(): void {
+  private shutdown(): void {
+    if (this.shuttingDown) {
+      return;
+    }
+    this.shuttingDown = true;
+    this.configure();
     for (const engine of this.engines.values()) {
       engine.stop();
     }
     this.engines.clear();
+    const lingering = [...this.sockets];
+    this.sockets.clear();
+    if (lingering.length > 0) {
+      setTimeout(() => {
+        for (const socket of lingering) {
+          if (!socket.destroyed) {
+            socket.destroy();
+          }
+        }
+      }, 250).unref();
+    }
     this.refs.clear();
     this.server?.close();
     this.child?.kill();
   }
 
+  dispose(): void {
+    this.shutdown();
+    if (!this.disposed) {
+      this.disposed = true;
+      this.emitter.dispose();
+    }
+  }
+
   private send(message: object): void {
+    if (this.disposed) {
+      return;
+    }
     this.emitter.fire({ seq: this.seq++, ...message } as vscode.DebugProtocolMessage);
   }
 
@@ -548,10 +578,13 @@ class Session implements vscode.DebugAdapter {
   private listen(port: number, hostname: string): Promise<number> {
     return new Promise((resolve, reject) => {
       const server = net.createServer((socket) => this.accept(socket));
-      server.once('error', (error: NodeJS.ErrnoException) => reject(new Error(error.code === 'EADDRINUSE'
+      const onStartError = (error: NodeJS.ErrnoException): void => reject(new Error(error.code === 'EADDRINUSE'
         ? vscode.l10n.t('Port {0} is in use, so Xdebug cannot reach OpenPHP. Stop the other debug session or set "port" in the launch configuration.', port)
-        : vscode.l10n.t('Could not listen for Xdebug on {0}: {1}', `${hostname}:${port}`, error.message))));
+        : vscode.l10n.t('Could not listen for Xdebug on {0}: {1}', `${hostname}:${port}`, error.message)));
+      server.once('error', onStartError);
       server.listen(port, hostname, () => {
+        server.off('error', onStartError);
+        server.on('error', (error: NodeJS.ErrnoException) => this.output('stderr', `${error.message}\n`));
         this.server = server;
         resolve((server.address() as net.AddressInfo).port);
       });
@@ -574,6 +607,12 @@ class Session implements vscode.DebugAdapter {
   }
 
   private accept(socket: net.Socket): void {
+    if (this.shuttingDown || this.disposed) {
+      socket.destroy();
+      return;
+    }
+    this.sockets.add(socket);
+    socket.once('close', () => this.sockets.delete(socket));
     this.connected = true;
     const engine: Engine = new Engine(this.nextEngine++, socket, (packet) => {
       if (packet.name === 'init') {
@@ -602,7 +641,7 @@ class Session implements vscode.DebugAdapter {
     }
     // Breakpoints reach the adapter before configurationDone; the script must not start ahead of them.
     await this.configured;
-    if (engine.closed) {
+    if (this.shuttingDown || this.disposed || engine.closed) {
       return;
     }
     this.engines.set(engine.id, engine);

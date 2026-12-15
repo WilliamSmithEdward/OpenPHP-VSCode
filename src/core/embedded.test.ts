@@ -95,3 +95,11 @@ test('Blade directive arguments containing @word or {{ ... }} are not corrupted'
   expect(code).toContain("'{{ $x }}'");
   expect(code).not.toContain('native code');
 });
+
+test('indentBlade handles unclosed escaped strings in linear time without ReDoS', () => {
+  const src = `@section("${'\\'.repeat(80)})\n<p>hi</p>\n@endsection\n`;
+  const laid = layout(src);
+  const start = performance.now();
+  indentBlade(laid.text, laid, '    ');
+  expect(performance.now() - start).toBeLessThan(200);
+});

@@ -146,9 +146,13 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
           if (!schema) {
             return;
           }
-          await vscode.workspace.getConfiguration('openphp').update(schema.subKey, undefined, targetFor(scope));
-          void panel?.webview.postMessage({ type: 'saved', key, ok: true });
-          postState();
+          try {
+            await vscode.workspace.getConfiguration('openphp').update(schema.subKey, undefined, targetFor(scope));
+            void panel?.webview.postMessage({ type: 'saved', key, ok: true });
+            postState();
+          } catch (err) {
+            void panel?.webview.postMessage({ type: 'saved', key, ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
           break;
         }
         case 'resetSection': {
@@ -167,13 +171,17 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
           if (chosen !== resetBtn) {
             return;
           }
-          const cfg = vscode.workspace.getConfiguration('openphp');
-          const target = targetFor(scope);
-          for (const item of section.settings) {
-            await cfg.update(item.subKey, undefined, target);
+          try {
+            const cfg = vscode.workspace.getConfiguration('openphp');
+            const target = targetFor(scope);
+            for (const item of section.settings) {
+              await cfg.update(item.subKey, undefined, target);
+            }
+            void panel?.webview.postMessage({ type: 'saved', key: id, ok: true });
+            postState();
+          } catch (err) {
+            void panel?.webview.postMessage({ type: 'saved', key: id, ok: false, error: err instanceof Error ? err.message : String(err) });
           }
-          void panel?.webview.postMessage({ type: 'saved', key: id, ok: true });
-          postState();
           break;
         }
         case 'resetAll': {
@@ -187,13 +195,17 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
           if (chosen !== resetBtn) {
             return;
           }
-          const cfg = vscode.workspace.getConfiguration('openphp');
-          const target = targetFor(scope);
-          for (const schema of byKey.values()) {
-            await cfg.update(schema.subKey, undefined, target);
+          try {
+            const cfg = vscode.workspace.getConfiguration('openphp');
+            const target = targetFor(scope);
+            for (const schema of byKey.values()) {
+              await cfg.update(schema.subKey, undefined, target);
+            }
+            void panel?.webview.postMessage({ type: 'saved', key: '*', ok: true });
+            postState();
+          } catch (err) {
+            void panel?.webview.postMessage({ type: 'saved', key: '*', ok: false, error: err instanceof Error ? err.message : String(err) });
           }
-          void panel?.webview.postMessage({ type: 'saved', key: '*', ok: true });
-          postState();
           break;
         }
         case 'openJson':
@@ -222,9 +234,13 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
             openLabel: vscode.l10n.t('Select Executable'),
           });
           if (picked?.[0]) {
-            await vscode.workspace.getConfiguration('openphp').update(schema.subKey, picked[0].fsPath, targetFor(scope));
-            void panel?.webview.postMessage({ type: 'saved', key: schema.key, ok: true });
-            postState();
+            try {
+              await vscode.workspace.getConfiguration('openphp').update(schema.subKey, picked[0].fsPath, targetFor(scope));
+              void panel?.webview.postMessage({ type: 'saved', key: schema.key, ok: true });
+              postState();
+            } catch (err) {
+              void panel?.webview.postMessage({ type: 'saved', key: schema.key, ok: false, error: err instanceof Error ? err.message : String(err) });
+            }
           }
           break;
         }

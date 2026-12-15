@@ -234,7 +234,21 @@ export function analyze(uri: string, program: Program, src: string, indexed = fa
   /** A doc type with the aliases its class declares or imports written out in full. */
   const expand = (text: string | undefined, container: Sym | undefined): string | undefined => {
     const aliases = container && aliasesOf.get(container.fqn.toLowerCase());
-    return aliases && text ? text.replace(/(?<![\w\\$'"-])[A-Za-z_]\w*(?![\w\\'"-]|\s*\??\s*:(?!:))/g, (word) => aliases.get(word) ?? word) : text;
+    if (!aliases || !text) {
+      return text;
+    }
+    let outLen = 0;
+    let overflow = false;
+    const expanded = text.replace(/(?<![\w\\$'"-])[A-Za-z_]\w*(?![\w\\'"-]|\s*\??\s*:(?!:))/g, (word) => {
+      const repl = aliases.get(word) ?? word;
+      outLen += repl.length;
+      if (outLen > 4096) {
+        overflow = true;
+        return word;
+      }
+      return repl;
+    });
+    return overflow ? text : expanded;
   };
 
   const functionSym = (node: FunctionDecl, container?: Sym): void => {

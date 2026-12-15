@@ -437,8 +437,15 @@ function align(src: string): string {
       j++;
     }
     if (j - i > 1) {
-      const column = Math.max(...candidates.slice(i, j).map((candidate) => candidate.leftEnd)) + 1;
-      for (const candidate of candidates.slice(i, j)) {
+      let maxLeft = 0;
+      for (let k = i; k < j; k++) {
+        if (candidates[k].leftEnd > maxLeft) {
+          maxLeft = candidates[k].leftEnd;
+        }
+      }
+      const column = maxLeft + 1;
+      for (let k = i; k < j; k++) {
+        const candidate = candidates[k];
         const op = tokens[candidate.op];
         edits.push({ start: tokens[candidate.op - 1].end, end: op.start, text: ' '.repeat(column - candidate.leftEnd) });
       }

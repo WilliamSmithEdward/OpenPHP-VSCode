@@ -149,6 +149,11 @@ class Archives {
     }
     return [...children];
   }
+  clear(): void {
+    this.cache.clear();
+    this.pending.clear();
+    this.cachedBytes = 0;
+  }
 }
 
 export const archives = new Archives();
@@ -157,17 +162,26 @@ const readOnly = (uri: vscode.Uri): never => {
   throw vscode.FileSystemError.NoPermissions(uri);
 };
 
-const provider: vscode.FileSystemProvider = {
-  onDidChangeFile: new vscode.EventEmitter<vscode.FileChangeEvent[]>().event,
-  watch: () => new vscode.Disposable(() => undefined),
-  stat: (uri) => archives.stat(uri),
-  readDirectory: (uri) => archives.readDirectory(uri),
-  readFile: (uri) => archives.read(uri),
-  createDirectory: readOnly,
-  writeFile: readOnly,
-  delete: readOnly,
-  rename: readOnly,
-};
+export function registerPhar(): vscode.Disposable[] {
+  const fileChanged = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
+  const provider: vscode.FileSystemProvider = {
+    onDidChangeFile: fileChanged.event,
+    watch: () => new vscode.Disposable(() => undefined),
+    stat: (uri) => archives.stat(uri),
+    readDirectory: (uri) => archives.readDirectory(uri),
+    readFile: (uri) => archives.read(uri),
+    createDirectory: readOnly,
+    writeFile: readOnly,
+    delete: readOnly,
+    rename: readOnly,
+  };
+  return [
+    fileChanged,
+    { dispose: () => archives.clear() },
+    vscode.workspace.registerFileSystemProvider(PHAR, provider, { isReadonly: true, isCaseSensitive: true }),
+    vscode.commands.registerCommand('openphp.browsePhar', browse),
+  ];
+}
 
 /** Lists the files of an archive, the one given or one picked from the workspace's, and opens the file chosen. */
 async function browse(archive?: vscode.Uri): Promise<void> {
@@ -205,11 +219,4 @@ async function browse(archive?: vscode.Uri): Promise<void> {
   if (chosen) {
     await vscode.window.showTextDocument(chosen.uri, { preview: true });
   }
-}
-
-export function registerPhar(): vscode.Disposable[] {
-  return [
-    vscode.workspace.registerFileSystemProvider(PHAR, provider, { isReadonly: true, isCaseSensitive: true }),
-    vscode.commands.registerCommand('openphp.browsePhar', browse),
-  ];
 }

@@ -129,6 +129,8 @@ export class Workspace implements vscode.Disposable {
   /** How many times each file was read or forgotten: a read lands only if nothing came after it. */
   private readonly reads = new Map<string, number>();
   private readonly excludes = new Map<string, RegExp[]>();
+  private readonly workers = new Set<Worker>();
+  private disposed = false;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private readonly declarationsChanged = new vscode.EventEmitter<string>();
@@ -316,28 +318,47 @@ export class Workspace implements vscode.Disposable {
       }),
       vscode.workspace.onDidRenameFiles((event) => {
         void (async () => {
-          for (const { oldUri, newUri } of event.files) {
-            this.forgetTree(oldUri);
-            if (!this.indexable(newUri) || this.excluded(newUri)) {
-              continue;
+          try {
+            for (const { oldUri, newUri } of event.files) {
+              this.forgetTree(oldUri);
+              if (!this.indexable(newUri) || this.excluded(newUri)) {
+                continue;
+              }
+              const stat = await Promise.resolve(vscode.workspace.fs.stat(newUri)).catch(() => undefined);
+              if (!stat) {
+                continue;
+              }
+              const maxSize = this.maxFileSize(newUri);
+              if (stat.type & vscode.FileType.Directory) {
+                const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(newUri, INDEXED), this.excludeGlob()))
+                  .filter((file) => !this.open.has(file.toString()));
+                await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
+              } else if (newUri.path.toLowerCase().endsWith('.php') || isMagentoXml(newUri.toString())) {
+                await this.indexFile(newUri, maxSize);
+              }
             }
-            const stat = await Promise.resolve(vscode.workspace.fs.stat(newUri)).catch(() => undefined);
-            if (!stat) {
-              continue;
+            if (!this.disposed) {
+              this.changed.fire();
             }
-            const maxSize = this.maxFileSize(newUri);
-            if (stat.type & vscode.FileType.Directory) {
-              const files = (await vscode.workspace.findFiles(new vscode.RelativePattern(newUri, INDEXED), this.excludeGlob()))
-                .filter((file) => !this.open.has(file.toString()));
-              await runPool(files, CONCURRENCY, (file) => this.indexFile(file, maxSize));
-            } else if (newUri.path.toLowerCase().endsWith('.php') || isMagentoXml(newUri.toString())) {
-              await this.indexFile(newUri, maxSize);
-            }
+          } catch (error) {
+            this.log.debug(`Rename re-index failed: ${String(error)}`);
           }
-          this.changed.fire();
         })();
       }),
+      vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+        for (const folder of event.removed) {
+          this.forgetTree(folder.uri);
+        }
+        if (event.added.length > 0) {
+          void this.scan();
+        } else if (event.removed.length > 0) {
+          this.changed.fire();
+        }
+      }),
       vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('openphp.index.exclude')) {
+          this.excludes.clear();
+        }
         if (event.affectsConfiguration('openphp.index')) {
           void this.scan();
         }
@@ -346,6 +367,11 @@ export class Workspace implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.disposed = true;
+    for (const worker of this.workers) {
+      void worker.terminate();
+    }
+    this.workers.clear();
     vscode.Disposable.from(...this.disposables).dispose();
   }
 
@@ -560,7 +586,9 @@ export class Workspace implements vscode.Disposable {
       return cached.doc;
     }
     const doc = openDoc(key, document.getText());
-    this.open.set(key, { version: document.version, doc });
+    if (!document.isClosed) {
+      this.open.set(key, { version: document.version, doc });
+    }
     this.closedDocs.delete(key);
     const starts = lineStartsOf(doc.src);
     lineStarts.set(doc, starts);
@@ -837,8 +865,12 @@ export class Workspace implements vscode.Disposable {
       };
       const completed = new Set<string>();
       try {
+        if (this.disposed) {
+          return;
+        }
         await new Promise<void>((resolve, reject) => {
           const worker = new Worker(this.workerPath!, { workerData: input });
+          this.workers.add(worker);
           let settled = false;
           const finish = (err?: Error): void => {
             if (settled) {
@@ -846,12 +878,16 @@ export class Workspace implements vscode.Disposable {
             }
             settled = true;
             if (err) {
+              void worker.terminate();
               reject(err);
             } else {
               resolve();
             }
           };
           worker.on('message', (msg: WorkerMessage) => {
+            if (this.disposed) {
+              return;
+            }
             if (msg.type === 'batch') {
               for (const item of msg.items) {
                 completed.add(item.uri);
@@ -870,6 +906,7 @@ export class Workspace implements vscode.Disposable {
           });
           worker.on('error', (err) => finish(err instanceof Error ? err : new Error(String(err))));
           worker.on('exit', (code) => {
+            this.workers.delete(worker);
             if (code !== 0) {
               finish(new Error(`Index worker exited with code ${code}`));
             } else {
@@ -878,6 +915,9 @@ export class Workspace implements vscode.Disposable {
           });
         });
       } catch (error) {
+        if (this.disposed) {
+          return;
+        }
         this.log.debug(`Worker indexing fallback: ${String(error)}`);
         const remaining = bucket.filter((uri) => !this.open.has(uri.toString()) && !completed.has(uri.toString()));
         await runPool(remaining, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
@@ -1096,6 +1136,11 @@ export class Workspace implements vscode.Disposable {
         for (const key of [...this.index.files.keys()]) {
           if (!this.open.has(key)) {
             this.forget(key);
+          }
+        }
+        for (const key of this.reads.keys()) {
+          if (!this.index.files.has(key) && !this.open.has(key)) {
+            this.reads.delete(key);
           }
         }
         const filesPromise = vscode.workspace.findFiles(INDEXED, this.excludeGlob());

@@ -1516,4 +1516,14 @@ override(\\App\\identity(0), type(0));
       index.delete(k);
     }
   });
+
+  test('caps exponential @phpstan-type alias expansion and folded constant concatenation', () => {
+    const aliases = Array.from({ length: 28 }, (_, i) => i === 0 ? ' * @phpstan-type A0 int|int' : ` * @phpstan-type A${i} A${i - 1}|A${i - 1}`).join('\n');
+    const aliasDoc = openDoc('alias_bomb.php', `<?php\n/**\n${aliases}\n */\nclass AliasBomb {\n    /** @return A27 */\n    public function f() {}\n}\n`);
+    expect(aliasDoc.info.symbols[0].name).toBe('AliasBomb');
+
+    const consts = Array.from({ length: 28 }, (_, i) => i === 0 ? "    const A0 = '0123456789';" : `    const A${i} = self::A${i - 1} . self::A${i - 1};`).join('\n');
+    const constDoc = openDoc('const_bomb.php', `<?php\nclass ConstBomb {\n${consts}\n}\n`);
+    expect(constDoc.info.symbols[0].name).toBe('ConstBomb');
+  });
 });

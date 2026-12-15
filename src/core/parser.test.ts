@@ -265,6 +265,7 @@ describe('parser', () => {
     expect(parse(chain(50000))).toMatchObject({ errors: [], program: { body: [] } });
     expect(parse(`<?php $a = <<<EOT\n${'{$a[".'.repeat(20000)}\nEOT;\n`).program.kind).toBe('Program');
     expect(parse(`<?php $a = "${'{$a["'.repeat(20000)}`).program.kind).toBe('Program');
+    expect(parse(`<?php ${'$'.repeat(20000)}a;`).program.kind).toBe('Program');
   });
 
   test('finds the node at an offset in a list of any length', () => {
