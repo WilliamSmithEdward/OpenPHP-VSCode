@@ -807,7 +807,8 @@ class Parser {
       while (!this.is(']') && !this.eof) {
         const start = this.t.start;
         const name = this.name('class');
-        list.push(this.node('Attr', start, { name, args: this.is('(') ? this.args() : [] }));
+        const argsStart = this.is('(') ? this.t.start : undefined;
+        list.push(this.node('Attr', start, { name, args: argsStart !== undefined ? this.args() : [], argsStart }));
         if (!this.eat(',')) {
           break;
         }

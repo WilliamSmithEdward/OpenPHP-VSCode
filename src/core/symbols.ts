@@ -136,9 +136,10 @@ export function resolveName(context: NameContext, name: string, as: NameKind): s
   return imported ? [imported, ...rest].join('\\') : join(context.namespace, name);
 }
 
-/** The `use` line that imports a class into a context, and where it goes. */
-export function importEdit(context: NameContext, fqn: string): { offset: number; text: string } {
-  return { offset: context.insertAt, text: `\n${context.hasUses ? '' : '\n'}use ${fqn};` };
+/** The `use` line that imports a class, function, or constant into a context, and where it goes. */
+export function importEdit(context: NameContext, fqn: string, kind: NameKind = 'class'): { offset: number; text: string } {
+  const prefix = kind === 'class' ? '' : `${kind} `;
+  return { offset: context.insertAt, text: `\n${context.hasUses ? '' : '\n'}use ${prefix}${fqn};` };
 }
 
 const DOC_TYPES = new Set([...BUILTIN_TYPES, 'resource', 'scalar', 'numeric', 'list', 'integer', 'boolean', 'double']);

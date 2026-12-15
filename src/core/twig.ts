@@ -28,6 +28,79 @@ export const TWIG_FUNCTIONS = [
   'range', 'render', 'source', 'template_from_string', 'trans', 'url',
 ] as const;
 
+const TWIG_DOCS: Record<'tag' | 'filter' | 'function', Record<string, string>> = {
+  tag: {
+    apply: 'Applies Twig filters to a block of template data.',
+    autoescape: 'Controls automatic HTML/JS/CSS escaping for a section.',
+    block: 'Defines an overridable template block.',
+    cache: 'Caches a rendered template fragment.',
+    do: 'Evaluates an expression without printing its result.',
+    embed: 'Includes a template while allowing its blocks to be overridden.',
+    extends: 'Inherits layout and blocks from a parent template.',
+    for: 'Loops over each item in a sequence or mapping.',
+    from: 'Imports specific macro names from another template.',
+    if: 'Conditionally renders a template section.',
+    import: 'Imports all macros from a template into a local variable.',
+    include: 'Renders and outputs another template.',
+    macro: 'Defines a reusable template macro.',
+    set: 'Assigns a value to a local template variable.',
+    verbatim: 'Marks a section as raw text without Twig parsing.',
+    with: 'Creates a new inner scope with optional extra variables.',
+  },
+  filter: {
+    date: 'Formats a date/time value using a PHP date format string.',
+    default: 'Returns the fallback value when the input is undefined or empty.',
+    e: 'Escapes a string for safe output (alias of `escape`).',
+    escape: 'Escapes a string for HTML, JS, CSS, URL, or HTML attribute context.',
+    filter: 'Filters elements of a sequence or mapping using an arrow function.',
+    first: 'Returns the first element of a sequence, mapping, or string.',
+    join: 'Concatenates sequence items into a string with an optional separator.',
+    json_encode: 'Returns the JSON representation of a value.',
+    keys: 'Returns the keys of an array or mapping.',
+    last: 'Returns the last element of a sequence, mapping, or string.',
+    length: 'Returns the number of items in a sequence/mapping or characters in a string.',
+    lower: 'Converts a string to lowercase.',
+    map: 'Applies an arrow function to each element of a sequence or mapping.',
+    merge: 'Merges two arrays or mappings.',
+    nl2br: 'Inserts HTML `<br />` tags before all newlines.',
+    number_format: 'Formats a number with grouped thousands and decimals.',
+    raw: 'Marks a value as safe so autoescaping does not escape it.',
+    replace: 'Replaces placeholders in a string using a mapping.',
+    reverse: 'Reverses a sequence, mapping, or string.',
+    round: 'Rounds a number to a given precision.',
+    slice: 'Extracts a slice of a sequence, mapping, or string.',
+    sort: 'Sorts an array or traversable.',
+    split: 'Splits a string by a delimiter into a list.',
+    striptags: 'Strips SGML/XML tags and replaces adjacent whitespace.',
+    title: 'Converts a string to title case.',
+    trim: 'Strips whitespace or specified characters from the start and end.',
+    upper: 'Converts a string to uppercase.',
+    url_encode: 'Percent-encodes a string or query parameters for URLs.',
+  },
+  function: {
+    asset: 'Returns the public path of a static asset (Symfony Asset).',
+    attribute: 'Dynamically accesses a property or method on an object or array.',
+    block: 'Renders the contents of a named block.',
+    constant: 'Returns the value of a PHP constant or class constant.',
+    controller: 'Creates a controller reference for `render()` (Symfony).',
+    csrf_token: 'Generates a CSRF token for a given intention (Symfony).',
+    dump: 'Dumps variable information for debugging.',
+    include: 'Returns the rendered content of another template.',
+    is_granted: 'Checks whether the current user has a security role/attribute (Symfony).',
+    parent: 'Renders the parent template content of the current block.',
+    path: 'Generates a relative URL path for a named Symfony route.',
+    render: 'Renders a Symfony sub-request or controller.',
+    source: 'Returns the raw source of a template without rendering it.',
+    trans: 'Translates a message using Symfony Translator.',
+    url: 'Generates an absolute URL for a named Symfony route.',
+  },
+};
+
+/** Short reference text for a Twig tag, filter, or function name. */
+export function twigDoc(kind: 'tag' | 'filter' | 'function', name: string): string | undefined {
+  return TWIG_DOCS[kind][name];
+}
+
 export interface TwigSymbol extends Span {
   kind: 'block' | 'macro';
   name: string;

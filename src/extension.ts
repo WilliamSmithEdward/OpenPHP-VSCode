@@ -53,7 +53,7 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const todos = registerTodos();
   const profiler = registerProfiler();
   const paste = registerPaste(workspace);
-  const tools = registerTools(log);
+  const tools = registerTools(log, workspace.onDidDeletePath);
   const settings = registerSettings(context);
   context.subscriptions.push(log, workspace, ...registerProviders(workspace, tools), ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...settings.disposables, ...registerDebugger(), ...profiler.disposables,
     ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace));

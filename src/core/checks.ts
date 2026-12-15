@@ -409,9 +409,9 @@ function undefinedVariablesIn(fn: FunctionDecl, out: Variable[]): void {
           }
           break;
         case 'Variable': {
-          // `X::$name` names a static property, not a variable.
+          // `X::$name` names a static property, not a variable; `X::{$name}` is a dynamic constant whose `$name` is a variable.
           const parent = ancestors[ancestors.length - 1];
-          if (parent?.kind === 'Static' && parent.member === node) {
+          if (parent?.kind === 'Static' && parent.member === node && !parent.braced) {
             break;
           }
           if (!node.name || node.expr || !/^\$\w+$/.test(node.name)) {

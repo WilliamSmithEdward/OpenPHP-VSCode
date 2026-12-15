@@ -41,7 +41,7 @@ export interface Arm extends Base<'Arm'> { conds: Expr[]; body: Expr }
 /** Stands where an expression was expected and none was written. */
 export interface Missing extends Base<'Missing'> {}
 
-export interface Attr extends Base<'Attr'> { name: Name; args: Arg[] }
+export interface Attr extends Base<'Attr'> { name: Name; args: Arg[]; argsStart?: number }
 export interface Param extends Base<'Param'> {
   name: Variable;
   type?: TypeNode;

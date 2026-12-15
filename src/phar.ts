@@ -31,11 +31,26 @@ const MAX_CACHE_BYTES = 64 * 1024 * 1024;
 /** Archives read from disk, kept while they are unchanged there up to an LRU byte cap. */
 class Archives {
   private readonly cache = new Map<string, Archive>();
+  private readonly pending = new Map<string, Promise<Archive | undefined>>();
   private cachedBytes = 0;
 
   /** The archive, read again when it changed on disk; undefined when it is not a PHAR this can read. */
-  async open(archive: vscode.Uri): Promise<Archive | undefined> {
+  open(archive: vscode.Uri): Promise<Archive | undefined> {
     const key = archive.toString();
+    const inflight = this.pending.get(key);
+    if (inflight) {
+      return inflight;
+    }
+    const task = this.load(key, archive).finally(() => {
+      if (this.pending.get(key) === task) {
+        this.pending.delete(key);
+      }
+    });
+    this.pending.set(key, task);
+    return task;
+  }
+
+  private async load(key: string, archive: vscode.Uri): Promise<Archive | undefined> {
     const { mtime } = await vscode.workspace.fs.stat(archive);
     const cached = this.cache.get(key);
     if (cached?.mtime === mtime) {
@@ -54,6 +69,11 @@ class Archives {
     }
     const opened = { mtime, bytes, entries: new Map(entries.map((entry) => [entry.name, entry])) };
     if (bytes.byteLength <= MAX_CACHE_BYTES) {
+      const existing = this.cache.get(key);
+      if (existing) {
+        this.cache.delete(key);
+        this.cachedBytes -= existing.bytes.byteLength;
+      }
       this.cache.set(key, opened);
       this.cachedBytes += bytes.byteLength;
       while (this.cachedBytes > MAX_CACHE_BYTES) {

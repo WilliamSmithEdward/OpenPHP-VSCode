@@ -134,7 +134,10 @@ export class Workspace implements vscode.Disposable {
   private readonly declarationsChanged = new vscode.EventEmitter<string>();
   /** Fires with a document's URI when an edit changes its declarations, keys, columns, or extensions. */
   readonly onDidChangeDeclarations = this.declarationsChanged.event;
-  private readonly disposables: vscode.Disposable[] = [this.changed, this.declarationsChanged];
+  private readonly deletedPath = new vscode.EventEmitter<vscode.Uri>();
+  /** Fires when any non-ignored file or folder in the workspace is deleted, sharing the single wildcard watcher. */
+  readonly onDidDeletePath = this.deletedPath.event;
+  private readonly disposables: vscode.Disposable[] = [this.changed, this.declarationsChanged, this.deletedPath];
   private readonly cacheKey: string;
   private savingCache: Promise<void> | undefined;
   private saveCacheAgain = false;
@@ -265,7 +268,11 @@ export class Workspace implements vscode.Disposable {
         }
       }),
       anyWatcher.onDidDelete((uri) => {
-        if (!/\.(php|phar)$/i.test(uri.path) && !/(?:^|\/)(?:\.git|node_modules)(?:\/|$)/i.test(uri.path) && !this.excluded(uri)) {
+        if (/(?:^|\/)(?:\.git|node_modules)(?:\/|$)/i.test(uri.path)) {
+          return;
+        }
+        this.deletedPath.fire(uri);
+        if (!/\.(php|phar)$/i.test(uri.path) && !this.excluded(uri)) {
           // Files inside an archive are keyed by the archive's path under the phar: scheme.
           deleted.add(uri.toString()).add(vscode.Uri.from({ scheme: PHAR, path: uri.path }).toString());
           later();

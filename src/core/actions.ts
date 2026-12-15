@@ -131,7 +131,17 @@ export function organizeImports(doc: Doc, knownUnused?: Import[]): Edit[] {
     if (indent.trim() !== '') {
       return;
     }
-    const kept = run.filter((statement) => !statement.items.every((item) => unused.has(item)))
+    const seen = new Set<string>();
+    const kept = run
+      .filter((statement) => !statement.items.every((item) => unused.has(item)))
+      .filter((statement) => {
+        const key = text(statement).replace(/\s+/g, ' ').toLowerCase();
+        if (seen.has(key)) {
+          return false;
+        }
+        seen.add(key);
+        return true;
+      })
       .sort((a, b) => rank(a) - rank(b) || (text(a).toLowerCase() < text(b).toLowerCase() ? -1 : text(a).toLowerCase() > text(b).toLowerCase() ? 1 : 0));
     if (kept.length === 0) {
       const after = /^[ \t]*\r?\n/.exec(src.slice(last.end));
@@ -1049,6 +1059,56 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
     }
   }
 
+  // Reverse: an arrow function as an explicit closure, collecting captured outer variables for `use (...)`.
+  const arrow = path.findLast((candidate): candidate is FunctionDecl => candidate.kind === 'Function' && !candidate.name && candidate.expr !== undefined);
+  const arrowClose = arrow && paramsEnd(src, arrow, false);
+  if (arrow && arrow.expr && span.start <= arrow.expr.start && arrowClose !== undefined && arrow.attrs.length === 0) {
+    const open = src.indexOf('(', arrow.start);
+    if (open > 0 && open < arrowClose) {
+      const ownParams = new Set(arrow.params.map((p) => p.name.name));
+      const captures: string[] = [];
+      const seenCap = new Set<string>();
+      walk(arrow.expr, (inner, ancestors) => {
+        if (inner.kind === 'Class') {
+          return false;
+        }
+        if (inner.kind === 'Function' && !inner.expr) {
+          // A nested closure only captures what its `use (...)` clause lists.
+          for (const u of inner.uses ?? []) {
+            if (!ownParams.has(u.name) && u.name !== '$this' && !/^\$(_[A-Z]+|GLOBALS)$/.test(u.name) && !seenCap.has(u.name)) {
+              seenCap.add(u.name);
+              captures.push(u.name);
+            }
+          }
+          return false;
+        }
+        if (inner.kind === 'Variable' && inner.name && !inner.expr) {
+          const parent = ancestors[ancestors.length - 1];
+          if (parent?.kind === 'Static' && parent.member === inner && !parent.braced) {
+            return true;
+          }
+          if (!ownParams.has(inner.name) && inner.name !== '$this' && !/^\$(_[A-Z]+|GLOBALS)$/.test(inner.name) && !seenCap.has(inner.name)) {
+            seenCap.add(inner.name);
+            captures.push(inner.name);
+          }
+        }
+        return true;
+      });
+      const isStatic = arrow.modifiers.some((modifier) => /^static$/i.test(modifier));
+      const type = arrow.returnType ? `: ${text(arrow.returnType)}` : '';
+      const useClause = captures.length > 0 ? ` use (${captures.join(', ')})` : '';
+      const lineStart = src.lastIndexOf('\n', arrow.start) + 1;
+      const baseIndent = src.slice(lineStart, arrow.start).match(/^[ \t]*/)?.[0] ?? '';
+      const eol = eolOf(src);
+      const body = src.slice(arrow.expr.start, arrow.expr.end).trim();
+      out.push({
+        title: 'Convert to closure',
+        edits: [{ start: arrow.start, end: arrow.end, text: `${isStatic ? 'static ' : ''}function ${src.slice(open, arrowClose)}${useClause}${type} {${eol}${baseIndent}    return ${body};${eol}${baseIndent}}` }],
+        refactor: 'rewrite',
+      });
+    }
+  }
+
   // `array(...)` as `[...]`.
   const long = path.findLast((candidate) => candidate.kind === 'Array' && /^array\s*\(/i.test(text(candidate)));
   if (long && src[long.end - 1] === ')') {
@@ -1324,7 +1384,7 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
     }
     if (node.kind === 'Variable') {
       const parent = ancestors[ancestors.length - 1];
-      if (parent?.kind === 'Static' && parent.member === node) {
+      if (parent?.kind === 'Static' && parent.member === node && !parent.braced) {
         return true;
       }
       if (!node.name) {
@@ -1755,32 +1815,52 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
     out.push({ title: `Create ${kind} ${fqn}`, edits: [], fixes: 'undefined-class', guess: true, declares: { fqn, kind } });
   }
 
-  // A function no file declares: the functions a letter or two from it that the name would reach, in its
-  // namespace or, as PHP falls back to them, the global ones.
-  if (node.kind === 'Name' && node.as === 'function' && !node.name.includes('\\') && !service.resolve(doc, path)) {
+  // A function or constant no file declares in this namespace: offer `use function` / `use const` for namespaced
+  // declarations, plus nearby typo suggestions.
+  if (node.kind === 'Name' && (node.as === 'function' || node.as === 'const') && !node.name.includes('\\') && !service.resolve(doc, path)) {
+    const asKind = node.as;
     const context = contextAt(doc.info, node.start);
+    const wanted = asKind === 'function' ? node.name.toLowerCase() : node.name;
+    const importMatches: Sym[] = [];
     const reachable: Sym[] = [];
-    service.index.each('function', (sym) => {
-      if (!sym.fqn.includes('\\') || resolveName(context, sym.name, 'function').toLowerCase() === sym.fqn.toLowerCase()) {
+    service.index.each(asKind, (sym) => {
+      if (sym.fqn.includes('\\') && (asKind === 'function' ? sym.name.toLowerCase() === wanted : sym.name === wanted)) {
+        importMatches.push(sym);
+      }
+      if (!sym.fqn.includes('\\') || resolveName(context, sym.name, asKind).toLowerCase() === sym.fqn.toLowerCase()) {
         reachable.push(sym);
       }
       return true;
     });
-    // Called as a function from inside a method of a class that has a method of that name: what was meant is surely
-    // the method. Only straight from the method's own body, where `$this` and `self` are the class's; a closure
-    // there may be bound to another object.
-    const call = path[path.length - 2];
-    const owner = path.findLast((candidate): candidate is ClassDecl => candidate.kind === 'Class');
-    const fn = path.findLast((candidate): candidate is FunctionDecl => candidate.kind === 'Function');
-    const ownerSym = owner?.name && doc.info.byStart.get(owner.name.start);
-    const method = call?.kind === 'Call' && call.callee === node && !call.paren && fn && ownerSym && owner!.members.includes(fn)
-      ? service.index.member(ownerSym.fqn, ['method'], node.name) : undefined;
-    if (method && (method.modifiers.includes('static') || !fn!.modifiers.includes('static'))) {
-      const prefix = method.modifiers.includes('static') ? 'self::' : '$this->';
-      out.push({ title: `Change to '${prefix}${method.name}()'`, edits: [{ start: node.start, end: node.start, text: prefix }], fixes: 'undefined-function', preferred: true });
+    const fixKind = asKind === 'function' ? 'undefined-function' : 'undefined-constant';
+    for (const sym of importMatches) {
+      const edit = importEdit(context, sym.fqn, asKind);
+      out.push({
+        title: `Import ${asKind} ${sym.fqn}`,
+        edits: [{ start: edit.offset, end: edit.offset, text: edit.text }],
+        fixes: fixKind,
+        preferred: importMatches.length === 1,
+      });
     }
-    for (const sym of closest(node.name, reachable, (candidate) => candidate.name)) {
-      out.push({ title: `Change to '${sym.name}'`, edits: [{ start: node.start, end: node.end, text: sym.name }], fixes: 'undefined-function', guess: true });
+    if (asKind === 'function') {
+      // Called as a function from inside a method of a class that has a method of that name: what was meant is surely
+      // the method. Only straight from the method's own body, where `$this` and `self` are the class's; a closure
+      // there may be bound to another object.
+      const call = path[path.length - 2];
+      const owner = path.findLast((candidate): candidate is ClassDecl => candidate.kind === 'Class');
+      const fn = path.findLast((candidate): candidate is FunctionDecl => candidate.kind === 'Function');
+      const ownerSym = owner?.name && doc.info.byStart.get(owner.name.start);
+      const method = call?.kind === 'Call' && call.callee === node && !call.paren && fn && ownerSym && owner!.members.includes(fn)
+        ? service.index.member(ownerSym.fqn, ['method'], node.name) : undefined;
+      if (method && (method.modifiers.includes('static') || !fn!.modifiers.includes('static'))) {
+        const prefix = method.modifiers.includes('static') ? 'self::' : '$this->';
+        out.push({ title: `Change to '${prefix}${method.name}()'`, edits: [{ start: node.start, end: node.start, text: prefix }], fixes: 'undefined-function', preferred: true });
+      }
+    }
+    if (importMatches.length === 0) {
+      for (const sym of closest(node.name, reachable, (candidate) => candidate.name)) {
+        out.push({ title: `Change to '${sym.name}'`, edits: [{ start: node.start, end: node.end, text: sym.name }], fixes: fixKind, guess: true });
+      }
     }
   }
 
@@ -1833,22 +1913,45 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
         }
       }
     }
-    // Remove unreachable code at the selection.
-    const dead = unreachable(doc).find(touches);
+    // Add inferred return type on an untyped function/method header with a non-empty body.
+    const untypedFn = path.findLast((candidate): candidate is FunctionDecl => candidate.kind === 'Function' && !candidate.returnType && candidate.name !== undefined && ((candidate.body !== undefined && candidate.body.length > 0) || candidate.expr !== undefined));
+    if (untypedFn?.name && touches(untypedFn.name) && !/^__(construct|destruct)$/i.test(untypedFn.name.name)) {
+      const owner = path[path.lastIndexOf(untypedFn) - 1];
+      if (owner?.kind !== 'Property' && owner?.kind !== 'Param') {
+        const inferred = service.inferredReturnType(doc, untypedFn);
+        if (inferred) {
+          out.push({
+            title: `Add return type '${inferred.text.slice(2)}'`,
+            edits: [{ start: inferred.offset, end: inferred.offset, text: inferred.text }],
+            refactor: 'rewrite',
+          });
+        }
+      }
+    }
+    // Remove unreachable code at the selection — only walk when an enclosing statement list has a prior leaving candidate.
+    const maybeUnreachable = path.some((anc) => {
+      const list = anc.kind === 'Block' || anc.kind === 'Function' || anc.kind === 'Catch' || anc.kind === 'SwitchCase' || anc.kind === 'Namespace' || anc.kind === 'Program'
+        ? anc.body : anc.kind === 'Try' ? [...anc.body, ...(anc.finally ?? [])] : undefined;
+      return list !== undefined && list.some((s) => s.end <= span.start && (s.kind === 'Simple' || s.kind === 'If' || s.kind === 'Switch' || s.kind === 'Try' || s.kind === 'Block'));
+    });
+    const dead = maybeUnreachable ? unreachable(doc).find(touches) : undefined;
     if (dead) {
       out.push({ title: 'Remove unreachable code', edits: [cut(doc.src, dead)], fixes: 'unreachable', preferred: true });
     }
-    // Remove an unused private method, single property, or single constant (never a promoted parameter's constructor).
-    const deadPrivate = unusedPrivates(doc).find(touches);
-    if (deadPrivate) {
-      const decl = path.findLast((candidate): candidate is FunctionDecl | Property | Extract<Node, { kind: 'Const' }> =>
-        (candidate.kind === 'Function' && candidate.modifiers.includes('private') && candidate.name?.start === deadPrivate.start)
-        || (candidate.kind === 'Property' && candidate.modifiers.includes('private') && candidate.items.length === 1 && candidate.items[0].name.start === deadPrivate.start)
-        || (candidate.kind === 'Const' && candidate.modifiers.includes('private') && candidate.items.length === 1 && candidate.items[0].name.start === deadPrivate.start));
-      if (decl) {
-        const label = decl.kind === 'Function' ? `method '${decl.name?.name ?? ''}'`
-          : decl.kind === 'Property' ? `property '${decl.items[0].name.name}'` : `constant '${decl.items[0].name.name}'`;
-        out.push({ title: `Remove unused private ${label}`, edits: [cut(doc.src, decl)], fixes: 'unused-private' });
+    // Remove an unused private method, single property, or single constant — only scan the file when the cursor touches one.
+    const privateDecl = path.findLast((candidate): candidate is FunctionDecl | Property | Extract<Node, { kind: 'Const' }> =>
+      (candidate.kind === 'Function' && candidate.modifiers.includes('private') && candidate.name !== undefined && touches(candidate.name))
+      || (candidate.kind === 'Property' && candidate.modifiers.includes('private') && candidate.items.length === 1 && touches(candidate.items[0].name))
+      || (candidate.kind === 'Const' && candidate.modifiers.includes('private') && candidate.items.length === 1 && touches(candidate.items[0].name)));
+    if (privateDecl) {
+      const deadPrivate = unusedPrivates(doc).find(touches);
+      if (deadPrivate) {
+        const nameStart = privateDecl.kind === 'Function' ? privateDecl.name!.start : privateDecl.items[0].name.start;
+        if (nameStart === deadPrivate.start) {
+          const label = privateDecl.kind === 'Function' ? `method '${privateDecl.name?.name ?? ''}'`
+            : privateDecl.kind === 'Property' ? `property '${privateDecl.items[0].name.name}'` : `constant '${privateDecl.items[0].name.name}'`;
+          out.push({ title: `Remove unused private ${label}`, edits: [cut(doc.src, privateDecl)], fixes: 'unused-private' });
+        }
       }
     }
     // Typo suggestions for undefined variables (offered only when `undefined-variable` is reported).

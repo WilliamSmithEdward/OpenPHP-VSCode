@@ -59,6 +59,13 @@ describe('selection', () => {
     const spans = selections(openDoc('file:///a.php', src), src.indexOf('$a') + 1).map((span) => src.slice(span.start, span.end));
     expect(spans).toEqual(['$a', '$a + 1', '$a + 1', 'g($a + 1)', 'return g($a + 1);', 'function f() { return g($a + 1); }', src].filter((text, n, all) => all.indexOf(text) === n));
   });
+
+  test('expands to inner string contents before surrounding quotes', () => {
+    const src = "<?php $s = 'hello world';";
+    const spans = selections(openDoc('file:///s.php', src), src.indexOf('world')).map((span) => src.slice(span.start, span.end));
+    expect(spans[0]).toBe('hello world');
+    expect(spans[1]).toBe("'hello world'");
+  });
 });
 
 describe('include links', () => {

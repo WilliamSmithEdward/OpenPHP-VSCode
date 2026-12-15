@@ -784,7 +784,7 @@ export class Service {
       }
       if (event.notNullAsOf !== undefined) {
         const before = this.varType(scope, name, event.notNullAsOf, depth + 1);
-        return before && (before.replace(/^\?/, '').split('|').filter((part) => part !== 'null').join('|') || undefined);
+        return nonNull(before);
       }
       const type = event.outer
         ? scope.path.length > 1 ? this.varType(this.scopeOf(scope.doc, scope.path.slice(0, -1)), name, scope.fn.start, depth + 1) : undefined
@@ -830,9 +830,18 @@ export class Service {
     return union(...atomicParts(type).map((part) => {
       const [fqn] = classParts(part);
       const member = fqn === undefined ? undefined : this.index.member(fqn, kinds, name);
-      const binding = member?.type ? this.receiverBinding(part, member) : undefined;
-      if (!member?.type || !binding) {
-        return member?.type;
+      if (!member) {
+        return undefined;
+      }
+      if (call) {
+        const meta = this.metaReturnType(call.doc, call.node, member, call.depth);
+        if (meta) {
+          return meta;
+        }
+      }
+      const binding = member.type ? this.receiverBinding(part, member) : undefined;
+      if (!member.type || !binding) {
+        return member.type;
       }
       const { bound, own, owner } = binding;
       if (owner.kind === 'enum' && member.container === 'UnitEnum' && member.name.toLowerCase() === 'cases') {
@@ -1472,8 +1481,9 @@ export class Service {
   callee(doc: Doc, path: Node[], unique = false): Sym | undefined {
     const node = path[path.length - 1];
     let syms: Sym[] = [];
-    if (node.kind === 'New') {
-      const type = node.class.kind === 'Name' ? this.classType(doc, this.scopeOf(doc, path), node.class) : undefined;
+    if (node.kind === 'New' || node.kind === 'Attr') {
+      const target = node.kind === 'Attr' ? node.name : node.class;
+      const type = target.kind === 'Name' ? this.classType(doc, this.scopeOf(doc, path), target) : undefined;
       syms = this.membersNamed(type, ['method'], '__construct');
     } else if (node.kind === 'Call' && !node.callee.paren) {
       const callee = node.callee;
@@ -1925,7 +1935,7 @@ export class Service {
       if (node.end < span.start || node.start > span.end) {
         return false;
       }
-      if ((node.kind === 'Call' || node.kind === 'New') && node.args.length > 0 && show.names !== 'none') {
+      if ((node.kind === 'Call' || node.kind === 'New' || node.kind === 'Attr') && node.args.length > 0 && show.names !== 'none') {
         const callee = this.callee(doc, [...ancestors, node], true);
         const params = callee?.params ?? [];
         for (let n = 0; n < node.args.length && n < params.length; n++) {
@@ -2041,7 +2051,7 @@ export class Service {
       // A variable is a property only where it is declared or after `::`. Resolving any other works out its type, which
       // looks back through the function, and doing that for every variable is quadratic in a long one.
       const parent = ancestors[ancestors.length - 1];
-      if (node.kind === 'Variable' && !doc.info.byStart.has(node.start) && !(parent?.kind === 'Static' && parent.member === node)) {
+      if (node.kind === 'Variable' && !doc.info.byStart.has(node.start) && !(parent?.kind === 'Static' && parent.member === node && !parent.braced)) {
         return true;
       }
       const resolved = this.resolve(doc, [...ancestors, node]);
@@ -2115,11 +2125,19 @@ export class Service {
     }).join('|')}`;
   }
 
+  /** Infers a declarable return type (`: int`, `: User`) and insertion offset for an untyped function or method. */
+  inferredReturnType(doc: Doc, fn: FunctionDecl): { offset: number; text: string } | undefined {
+    const type = this.returnType(doc, fn);
+    const offset = type ? paramsEnd(doc.src, fn) : undefined;
+    const text = type && offset !== undefined ? this.declarable(doc, type, offset) : undefined;
+    return offset !== undefined && text ? { offset, text } : undefined;
+  }
+
   signature(doc: Doc, offset: number): Signature | undefined {
     const path = pathAt(doc.program, offset);
     for (let i = path.length - 1; i >= 0; i--) {
       const node = path[i];
-      if ((node.kind !== 'Call' && node.kind !== 'New') || node.argsStart === undefined || node.argsStart >= offset) {
+      if ((node.kind !== 'Call' && node.kind !== 'New' && node.kind !== 'Attr') || node.argsStart === undefined || node.argsStart >= offset) {
         continue;
       }
       if (offset >= node.end && doc.src[node.end - 1] === ')') {
@@ -2469,12 +2487,12 @@ export class Service {
       return [];
     }
     const path = pathAt(doc.program, at);
-    const depth = path.findLastIndex((node) => (node.kind === 'Call' || node.kind === 'New') && node.argsStart !== undefined && node.argsStart < at
+    const depth = path.findLastIndex((node) => (node.kind === 'Call' || node.kind === 'New' || node.kind === 'Attr') && node.argsStart !== undefined && node.argsStart < at
       && !(at >= node.end && doc.src[node.end - 1] === ')'));
     const call = path[depth];
     const inner = path[depth + 1];
     // Directly in the parentheses, or at the start of an argument already there; not inside one.
-    if ((call?.kind !== 'Call' && call?.kind !== 'New') || (inner && (inner.kind !== 'Arg' || inner.start !== at || inner.name)) || call.args.some((arg) => arg.spread)) {
+    if ((call?.kind !== 'Call' && call?.kind !== 'New' && call?.kind !== 'Attr') || (inner && (inner.kind !== 'Arg' || inner.start !== at || inner.name)) || call.args.some((arg) => arg.spread)) {
       return [];
     }
     const sym = this.callee(doc, path.slice(0, depth + 1));
