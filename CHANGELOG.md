@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
 
 - **Clear diagnostics immediately when files or folders are deleted (`src/providers.ts`, `src/tools.ts`):**
   - Watch external file/folder deletions (terminal, `git`, AI agents) in `registerDiagnostics`, cancel pending debounce timers on delete/rename, use case-insensitive Windows prefix matching, and refuse to publish OpenPHP diagnostics for `file:` documents that no longer exist on disk (even while their editor tab remains open).
