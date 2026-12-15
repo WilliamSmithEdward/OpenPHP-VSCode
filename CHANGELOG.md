@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2
 
 - **Memory leak, resource cleanup, and Extension Host crash guards (`src/debugger.ts`, `src/tools.ts`, `src/workspace.ts`, `src/testing.ts`, `src/profiler.ts`, `src/providers.ts`, `src/move.ts`, `src/settings.ts`, `src/phar.ts`, `src/launchpad.ts`, `src/core/parser.ts`, `src/core/fold.ts`, `src/core/symbols.ts`, `src/core/service.ts`, `src/core/embedded.ts`, `src/core/format.ts`, `src/core/dbgp.ts`, `src/core/checks.ts`):**
   - Attach a persistent `net.Server` `'error'` listener after debugger startup, dispose `Session`'s `EventEmitter`, resolve `configured`, and track/destroy accepted TCP sockets on teardown.
