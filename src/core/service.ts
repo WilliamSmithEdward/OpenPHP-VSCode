@@ -330,8 +330,25 @@ export function paramsEnd(src: string, fn: FunctionDecl, uses = true): number | 
   return end;
 }
 
-const union = (...types: (string | undefined)[]): string | undefined =>
-  [...new Set(types.flatMap((type) => (type ? splitTop(type, '|').flatMap((part) => (part.startsWith('?') ? [part.slice(1), 'null'] : [part])) : [])))].join('|') || undefined;
+const unionOf = (types: readonly (string | undefined)[]): string | undefined => {
+  const seen = new Set<string>();
+  for (const type of types) {
+    if (!type) {
+      continue;
+    }
+    for (const part of splitTop(type, '|')) {
+      if (part.startsWith('?')) {
+        seen.add(part.slice(1));
+        seen.add('null');
+      } else {
+        seen.add(part);
+      }
+    }
+  }
+  return seen.size > 0 ? [...seen].join('|') : undefined;
+};
+
+const union = (...types: (string | undefined)[]): string | undefined => unionOf(types);
 
 const nonNull = (type: string | undefined): string | undefined =>
   type ? splitTop(type, '|').map((part) => (part.startsWith('?') ? part.slice(1) : part)).filter((part) => part.toLowerCase() !== 'null').join('|') || undefined : undefined;
@@ -379,13 +396,13 @@ function shapeEntries(part: string): { name: string; type: string; named: boolea
  * picks its entry; without a key any entry's type will do, and a key the shape lacks has none.
  */
 function elementOf(type: string | undefined, key?: string): string | undefined {
-  return union(...splitTop(type ?? '', '|').map((part) => {
+  return unionOf(splitTop(type ?? '', '|').map((part) => {
     if (part.endsWith('[]')) {
       return part.slice(0, -2);
     }
     const entries = shapeEntries(part);
     if (entries) {
-      return key === undefined ? union(...entries.map((entry) => entry.type)) : entries.find((entry) => entry.name === key)?.type;
+      return key === undefined ? unionOf(entries.map((entry) => entry.type)) : entries.find((entry) => entry.name === key)?.type;
     }
     const generic = /<(.*)>$/.exec(part);
     const args = generic ? splitTop(generic[1], ',') : [];
@@ -461,7 +478,7 @@ const METHOD_ATTRIBUTES = new Map<string, Param & { of?: Param }>([
  * A type as a member's line shows it: each class by its own name, `?App\Model\User` as `?User`, as Visual Studio
  * writes `Math.Max` and not `System.Math.Max`. The declaration's own name stays in full where it is the subject.
  */
-const brief = (type: string | undefined): string => shown(type).replace(/(?:[A-Za-z_\x80-￿][\w\x80-￿]*\\)+(?=[A-Za-z_\x80-￿])/g, '');
+const brief = (type: string | undefined): string => shown(type).replace(/(?<![\w\x80-\uffff])(?:[A-Za-z_\x80-\uffff][\w\x80-\uffff]*\\)+(?=[A-Za-z_\x80-\uffff])/g, '');
 
 const paramLabel = (param: NonNullable<Sym['params']>[number]): string =>
   `${param.type ? `${brief(param.type)} ` : ''}${param.byRef ? '&' : ''}${param.variadic ? '...' : ''}${param.name}${param.default ? ` = ${param.default}` : ''}`;
@@ -835,7 +852,7 @@ export class Service {
 
   /** The type of a member of each class in `type`. `call` is the call that reaches it, when it is one. */
   private memberType(type: string | undefined, kinds: SymKind[], name: string, call?: { doc: Doc; node: Call; depth: number }): string | undefined {
-    return union(...atomicParts(type).map((part) => {
+    return unionOf(atomicParts(type).map((part) => {
       const [fqn] = classParts(part);
       const member = fqn === undefined ? undefined : this.index.member(fqn, kinds, name);
       if (!member) {
@@ -885,6 +902,9 @@ export class Service {
    * unbound, when the callee is not certain, or when the argument's place among the parameters cannot be told.
    */
   private passedType(doc: Doc, fn: FunctionDecl, index: number, depth: number): string | undefined {
+    if (depth > MAX_DEPTH) {
+      return undefined;
+    }
     const path = pathAt(doc.program, fn.start);
     const at = path.indexOf(fn);
     const arg = path[at - 1];
@@ -892,7 +912,7 @@ export class Service {
     if (at < 2 || arg?.kind !== 'Arg' || arg.spread || (call?.kind !== 'Call' && call?.kind !== 'New')) {
       return undefined;
     }
-    const sym = this.callee(doc, path.slice(0, at - 1), true);
+    const sym = this.callee(doc, path.slice(0, at - 1), true, depth + 1);
     const params = sym?.params ?? [];
     const position = call.args.indexOf(arg);
     const last = params[params.length - 1];
@@ -1066,7 +1086,7 @@ export class Service {
       case 'Ternary':
         return union(of(expr.then ?? expr.cond), of(expr.else));
       case 'Match':
-        return union(...expr.arms.map((arm) => of(arm.body)));
+        return unionOf(expr.arms.map((arm) => of(arm.body)));
       case 'Binary':
         return expr.op === '??' ? union(nonNull(of(expr.left)), of(expr.right))
           : expr.op === '.' ? 'string'
@@ -1187,12 +1207,15 @@ export class Service {
   // Resolution ------------------------------------------------------------------
 
   /** What the name at the end of `path` refers to. */
-  resolve(doc: Doc, path: Node[]): Resolved | undefined {
+  resolve(doc: Doc, path: Node[], depth = 0): Resolved | undefined {
+    if (depth > MAX_DEPTH) {
+      return undefined;
+    }
     const node = path[path.length - 1];
     const parent = path[path.length - 2];
     const grand = path[path.length - 3];
     if (node.kind === 'Literal') {
-      return this.callableMethod(doc, path);
+      return this.callableMethod(doc, path, depth);
     }
     if (node.kind !== 'Name' && node.kind !== 'Ident' && node.kind !== 'Variable') {
       return undefined;
@@ -1224,14 +1247,14 @@ export class Service {
       return at(found.length > 0 ? found : this.localSymbols(doc, 'class', fqn), start);
     }
     if (parent?.kind === 'Member' && parent.name === node && node.kind === 'Ident') {
-      const receiver = this.typeOf(doc, parent.object);
+      const receiver = this.typeOf(doc, parent.object, depth + 1);
       const kinds: SymKind[] = called ? ['method'] : ['property'];
       const found = this.membersNamed(receiver, kinds, node.name);
       return at(found.length > 0 ? found : this.localMembers(doc, receiver, kinds, node.name));
     }
     // In `A::{$b}` the braces hold an expression, and `$b` is the variable it looks like.
     if (parent?.kind === 'Static' && parent.member === node && !parent.braced) {
-      const owner = this.classType(doc, scope, parent.class);
+      const owner = this.classType(doc, scope, parent.class, depth + 1);
       const kinds: SymKind[] = node.kind === 'Variable' ? ['property'] : called ? ['method'] : ['classConst', 'case'];
       const memberName = node.kind === 'Variable' ? node.name.slice(1) : node.name;
       const found = this.membersNamed(owner, kinds, memberName);
@@ -1253,7 +1276,7 @@ export class Service {
     }
     // On the left of an assignment the variable has the type being assigned.
     const offset = parent?.kind === 'Assign' && parent.target === node ? parent.end : node.end;
-    return { start: node.start, end: node.end, syms: [], variable: { name: node.name, fn: scope.fn }, type: this.varType(scope, node.name, offset, 0) };
+    return { start: node.start, end: node.end, syms: [], variable: { name: node.name, fn: scope.fn }, type: this.varType(scope, node.name, offset, depth + 1) };
   }
 
   /**
@@ -1261,7 +1284,7 @@ export class Service {
    * a pair whose first item is `X::class` or an object of a known class, and whose string is a name that class has a
    * method by, is taken for one; any other pair of values is data. The span is the name inside the quotes.
    */
-  private callableMethod(doc: Doc, path: Node[]): Resolved | undefined {
+  private callableMethod(doc: Doc, path: Node[], depth = 0): Resolved | undefined {
     const [node, item, list] = [path[path.length - 1], path[path.length - 2], path[path.length - 3]];
     if (node.kind === 'Literal' && node.type === 'string' && !node.parts) {
       const named = this.staticCallable(doc, node) ?? (list?.kind === 'Attr' ? this.attributeMethod(doc, path) : undefined);
@@ -1280,7 +1303,7 @@ export class Service {
     }
     const scope = this.scopeOf(doc, path);
     const owner = first.kind === 'Static' && first.member.kind === 'Ident' && first.member.name.toLowerCase() === 'class'
-      ? this.classType(doc, scope, first.class) : this.typeOf(doc, first);
+      ? this.classType(doc, scope, first.class, depth + 1) : this.typeOf(doc, first, depth + 1);
     const syms = this.membersNamed(owner, ['method'], name);
     return syms.length > 0 ? { start: node.start + 1, end: node.end - 1, syms } : undefined;
   }
@@ -1486,17 +1509,20 @@ export class Service {
   }
 
   /** The function, method or constructor that the call or `new` at the end of `path` reaches. */
-  callee(doc: Doc, path: Node[], unique = false): Sym | undefined {
+  callee(doc: Doc, path: Node[], unique = false, depth = 0): Sym | undefined {
+    if (depth > MAX_DEPTH) {
+      return undefined;
+    }
     const node = path[path.length - 1];
     let syms: Sym[] = [];
     if (node.kind === 'New' || node.kind === 'Attr') {
       const target = node.kind === 'Attr' ? node.name : node.class;
-      const type = target.kind === 'Name' ? this.classType(doc, this.scopeOf(doc, path), target) : undefined;
+      const type = target.kind === 'Name' ? this.classType(doc, this.scopeOf(doc, path), target, depth + 1) : undefined;
       syms = this.membersNamed(type, ['method'], '__construct');
     } else if (node.kind === 'Call' && !node.callee.paren) {
       const callee = node.callee;
       const name = callee.kind === 'Member' ? callee.name : callee.kind === 'Static' ? callee.member : undefined;
-      syms = this.resolve(doc, name ? [...path, callee, name] : [...path, callee])?.syms ?? [];
+      syms = this.resolve(doc, name ? [...path, callee, name] : [...path, callee], depth + 1)?.syms ?? [];
     }
     // A plain `strlen()` in a namespace is the namespace's function where one is loaded and PHP's own otherwise.
     // When another file declares the namespace's, as a test does to stand in for PHP's, which one runs is not known.
@@ -2111,7 +2137,7 @@ export class Service {
       return 'void';
     }
     const types = values.map((value) => value && this.typeOf(doc, value));
-    return types.every((type) => type !== undefined) ? union(...types) : undefined;
+    return types.every((type) => type !== undefined) ? unionOf(types) : undefined;
   }
 
   /** A type as PHP takes it in a declaration at an offset, with classes written as short as the file's imports allow; nothing for a type only a doc comment can hold. */

@@ -317,7 +317,11 @@ function unusedVariablesIn(fn: FunctionDecl, out: Unused[]): void {
     });
   }
   if (!byName) {
-    out.push(...[...assigned].filter(([name]) => !read.has(name)).map(([, unused]) => unused));
+    for (const [name, unused] of assigned) {
+      if (!read.has(name)) {
+        out.push(unused);
+      }
+    }
   }
 }
 
@@ -442,7 +446,11 @@ function undefinedVariablesIn(fn: FunctionDecl, out: Variable[]): void {
     });
   }
   if (!byName) {
-    out.push(...[...reads].filter(([name]) => !given.has(name) && !GIVEN.has(name)).map(([, variable]) => variable));
+    for (const [name, variable] of reads) {
+      if (!given.has(name) && !GIVEN.has(name)) {
+        out.push(variable);
+      }
+    }
   }
 }
 
