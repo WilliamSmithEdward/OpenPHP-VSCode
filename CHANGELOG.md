@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3
+
+- **OIDC Trusted Publishing for VS Code Marketplace and Open VSX (`.github/workflows/publish.yml`):**
+  - Publish the CI-built, scanned, and attested release VSIX directly to the VS Code Marketplace (`environment: marketplace`) and Open VSX (`environment: open-vsx`) via OIDC Trusted Publishing with no stored long-lived publishing tokens.
+  - Pin `ovsx@1.5.0` in `devDependencies` and update CI GitHub Actions pins.
+
 ## 1.2.2
 
 - **Memory leak, resource cleanup, and Extension Host crash guards (`src/debugger.ts`, `src/tools.ts`, `src/workspace.ts`, `src/testing.ts`, `src/profiler.ts`, `src/providers.ts`, `src/move.ts`, `src/settings.ts`, `src/phar.ts`, `src/launchpad.ts`, `src/core/parser.ts`, `src/core/fold.ts`, `src/core/symbols.ts`, `src/core/service.ts`, `src/core/embedded.ts`, `src/core/format.ts`, `src/core/dbgp.ts`, `src/core/checks.ts`):**
