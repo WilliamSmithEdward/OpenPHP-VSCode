@@ -21,6 +21,13 @@ export const PROBLEM_CODES = [
 
 export type ProblemCode = (typeof PROBLEM_CODES)[number];
 
+export interface RelatedInfo {
+  uri: string;
+  start: number;
+  end: number;
+  message: string;
+}
+
 export interface Problem extends Span {
   code: ProblemCode;
   message: string;
@@ -30,6 +37,8 @@ export interface Problem extends Span {
   replacement?: string;
   /** The name the file should have, when its name is the problem: a quick fix that renames it. */
   fileName?: string;
+  /** Related declaration or candidate locations that explain how to fix this problem. */
+  related?: RelatedInfo[];
 }
 
 /**
@@ -82,6 +91,8 @@ export interface CheckOptions {
   autoloads?: (fqn: string) => boolean;
   /** The PHP version the project is written for, as `8.1`, when a setting or composer.json says. */
   phpVersion?: string;
+  /** Where `phpVersion` came from, such as `composer.json` or `openphp.php.version`. */
+  phpVersionSource?: string;
 }
 
 /** Language constructs the parser reads as calls; PHP declares no function for them. */
@@ -678,17 +689,31 @@ export function unsilenced<T extends Span & { code: string }>(src: string, probl
   });
 }
 
+/** Formats a callable declaration signature concisely for diagnostic related information. */
+function formatCallableSig(sym: Sym): string {
+  const name = sym.container ? `${sym.container}::${sym.name}` : sym.name;
+  const params = (sym.params ?? []).map((p) => {
+    const type = p.declared ? `${p.declared.replace(/^(\??)\\/, '$1')} ` : '';
+    const prefix = `${p.byRef ? '&' : ''}${p.variadic ? '...' : ''}`;
+    const def = p.default !== undefined ? ` = ${p.default}` : '';
+    return `${type}${prefix}${p.name}${def}`;
+  }).join(', ');
+  const ret = sym.type ? `: ${sym.type.replace(/^(\??)\\/, '$1')}` : '';
+  return `${name}(${params})${ret}`;
+}
+
 export function check(service: Service, doc: Doc, options: CheckOptions): Problem[] {
   const problems: Problem[] = [];
-  const report = (span: Span, code: ProblemCode, severity: Problem['severity'], message: string, tag?: Problem['tag']): void =>
-    void problems.push({ start: span.start, end: span.end, code, severity, message, tag });
+  const report = (span: Span, code: ProblemCode, severity: Problem['severity'], message: string, tag?: Problem['tag'], related?: RelatedInfo[]): void =>
+    void problems.push({ start: span.start, end: span.end, code, severity, message, tag, ...(related && related.length > 0 ? { related } : {}) });
   const { index } = service;
   if (options.autoloadNamespace !== undefined) {
     problems.push(...autoloadProblems(doc, options.autoloadNamespace));
   }
   // After a syntax error the tree is a guess at what was meant, and a guess is not reported.
   for (const item of options.phpVersion && doc.errors.length === 0 ? newerSyntax(doc.program, doc.src, options.phpVersion) : []) {
-    report(item, 'php-version', 'error', `${item.what} needs PHP ${item.since}, and this project is for PHP ${options.phpVersion}.`);
+    const source = options.phpVersionSource ? ` (${options.phpVersionSource})` : '';
+    report(item, 'php-version', 'error', `${item.what} needs PHP ${item.since}, and this project is for PHP ${options.phpVersion}${source}.`);
   }
 
   // After a syntax error the tree is missing code, so nothing is concluded from what it does not contain.
@@ -740,7 +765,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           const key = item.key && arrayKey(doc.src, item.key);
           const earlier = key === undefined ? undefined : seen.get(key);
           if (earlier) {
-            report(earlier, 'duplicate-key', 'warning', `Duplicate array key ${doc.src.slice(earlier.start, earlier.end)}: the value is overwritten later in the array`);
+            const rel = item.key ? [{ uri: doc.uri, start: item.key.start, end: item.key.end, message: 'Later duplicate key overwrites this value' }] : undefined;
+            report(earlier, 'duplicate-key', 'warning', `Duplicate array key ${doc.src.slice(earlier.start, earlier.end)}: the value is overwritten later in the array`, undefined, rel);
           }
           if (key !== undefined && item.key) {
             seen.set(key, item.key);
@@ -774,7 +800,23 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           // to be missing; anything else may simply not be indexed.
           if (certain && (options.autoloads?.(fqn) || service.index.declaresNamespace(fqn, options.builtin)) && !(kind === 'class' && magentoGenerates((name) => service.index.lookup('class', name)[0], fqn))) {
             const start = node.end - (node.name.length - node.name.lastIndexOf('\\') - 1);
-            report({ start, end: node.end }, `undefined-${kind}`, 'warning', `Undefined ${kind} ${fqn}${kind === 'function' ? '()' : ''}`);
+            let related: RelatedInfo[] | undefined;
+            if (kind === 'class' && !node.name.includes('\\') && node.name.length > 0) {
+              const lower = node.name.toLowerCase();
+              const candidates: Sym[] = [];
+              service.index.eachInitial('class', lower.charCodeAt(0), (sym) => {
+                if (sym.name.toLowerCase() === lower && !sym.generated) {
+                  candidates.push(sym);
+                }
+              });
+              if (candidates.length > 0) {
+                candidates.sort((a, b) => Number(a.uri.includes('/vendor/')) - Number(b.uri.includes('/vendor/')) || a.fqn.localeCompare(b.fqn));
+                related = candidates.slice(0, 3).map((sym) => ({
+                  uri: sym.uri, start: sym.nameStart, end: sym.nameEnd, message: `Did you mean \\${sym.fqn}?`,
+                }));
+              }
+            }
+            report({ start, end: node.end }, `undefined-${kind}`, 'warning', `Undefined ${kind} ${fqn}${kind === 'function' ? '()' : ''}`, undefined, related);
           }
         }
         return true;
@@ -796,7 +838,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
         const missing = sym && !sym.magic ? missingArguments(doc, node, sym) : undefined;
         if (sym && missing) {
           const name = sym.container ? `${sym.container}::${sym.name}` : sym.name;
-          report(node, 'too-few-arguments', 'error', `Too few arguments to ${name}(): ${missing.passed} passed, ${missing.required} expected`);
+          const rel = sym.uri ? [{ uri: sym.uri, start: sym.nameStart, end: sym.nameEnd, message: `Declared here: ${formatCallableSig(sym)}` }] : undefined;
+          report(node, 'too-few-arguments', 'error', `Too few arguments to ${name}(): ${missing.passed} passed, ${missing.required} expected`, undefined, rel);
         }
         if (!intact) {
           return true;
@@ -816,7 +859,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           if (wanted) {
             const name = sym.container ? `${sym.container}::${sym.name}` : sym.name;
             const type = sym.params![n].declared!.replace(/^(\??)\\/, '$1');
-            report(arg, 'argument-type', 'error', `${name}(): Argument #${n + 1} (${sym.params![n].name}) must be of type ${type}, ${given === 'bool' ? doc.src.slice(arg.value.start, arg.value.end).toLowerCase() : given} given`);
+            const rel = sym.uri ? [{ uri: sym.uri, start: sym.nameStart, end: sym.nameEnd, message: `Declared here: ${formatCallableSig(sym)}` }] : undefined;
+            report(arg, 'argument-type', 'error', `${name}(): Argument #${n + 1} (${sym.params![n].name}) must be of type ${type}, ${given === 'bool' ? doc.src.slice(arg.value.start, arg.value.end).toLowerCase() : given} given`, undefined, rel);
           }
         }
         if (node.kind === 'New') {
@@ -840,7 +884,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
         const magic = cls && (index.member(cls.fqn, ['method'], '__call') || index.member(cls.fqn, ['method'], '__callStatic'));
         const target = cls && sealed ? index.member(cls.fqn, ['method'], method.name) : undefined;
         if (cls && sealed && !target && !magic) {
-          report(method, 'undefined-method', 'error', `Call to undefined method ${cls.fqn}::${method.name}()`);
+          const rel = cls.uri ? [{ uri: cls.uri, start: cls.nameStart, end: cls.nameEnd, message: `Class ${cls.fqn} declared here` }] : undefined;
+          report(method, 'undefined-method', 'error', `Call to undefined method ${cls.fqn}::${method.name}()`, undefined, rel);
         }
         // A private method is called from its own class, a protected one from a class related to it. Said only where
         // the calling scope is certain: global code, or a named class's method outside any closure, which can be bound
@@ -860,7 +905,8 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
           const foreign = scope && scope.kind !== 'trait' && hidden === 'private' && scope.fqn.toLowerCase() !== target.container?.toLowerCase()
             && index.member(scope.fqn, ['method'], method.name)?.container?.toLowerCase() !== scope.fqn.toLowerCase();
           if (global || foreign) {
-            report(method, 'visibility', 'error', `Call to ${hidden} method ${target.container}::${target.name}() from ${global ? 'global scope' : `scope ${scope!.fqn}`}`);
+            const rel = target.uri ? [{ uri: target.uri, start: target.nameStart, end: target.nameEnd, message: `${hidden} method ${target.container}::${target.name}() declared here` }] : undefined;
+            report(method, 'visibility', 'error', `Call to ${hidden} method ${target.container}::${target.name}() from ${global ? 'global scope' : `scope ${scope!.fqn}`}`, undefined, rel);
           }
         }
         return true;
@@ -950,8 +996,12 @@ export function check(service: Service, doc: Doc, options: CheckOptions): Proble
         const methods = cls && intact ? unimplemented(service.index, cls) : [];
         if (methods.length > 0) {
           const names = methods.map((method) => `${method.name}()`);
+          const rel = methods.slice(0, 5).filter((m) => m.uri).map((m) => ({
+            uri: m.uri, start: m.nameStart, end: m.nameEnd, message: `Required by ${formatCallableSig(m)}`,
+          }));
           report(node.name!, 'unimplemented', 'error',
-            `Class ${cls!.name} must implement ${names.length === 1 ? 'the method' : `${names.length} methods:`} ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}`);
+            `Class ${cls!.name} must implement ${names.length === 1 ? 'the method' : `${names.length} methods:`} ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}`,
+            undefined, rel);
         }
         return true;
       }

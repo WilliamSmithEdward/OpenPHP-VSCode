@@ -630,7 +630,7 @@ class Area
       await setting.update('version', '8.0', vscode.ConfigurationTarget.Workspace);
       const suit = await open('src/Suit.php');
       const found = await until(() => ourErrors(suit.uri).find((diagnostic) => diagnostic.code === 'php-version'), 'the enum should be reported');
-      assert.strictEqual(found.message, 'An enum needs PHP 8.1, and this project is for PHP 8.0.');
+      assert.strictEqual(found.message, 'An enum needs PHP 8.1, and this project is for PHP 8.0 (openphp.php.version).');
       assert.strictEqual(found.severity, vscode.DiagnosticSeverity.Error);
       await setting.update('version', undefined, vscode.ConfigurationTarget.Workspace);
       await until(() => (ourErrors(suit.uri).some((diagnostic) => diagnostic.code === 'php-version') ? undefined : true), 'the problem should clear');
@@ -2837,5 +2837,48 @@ suite('OpenPHP settings page', () => {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(target).then(() => undefined, () => undefined);
     }
+  });
+
+  test('registers and executes OpenPHP Language Model tools for Copilot Agent', async function () {
+    this.timeout(15000);
+    if (typeof vscode.lm?.invokeTool !== 'function') {
+      this.skip();
+    }
+    const expected = [
+      'openphp_project_context', 'openphp_find_symbol', 'openphp_symbol_outline',
+      'openphp_type_hierarchy', 'openphp_find_references', 'openphp_call_hierarchy',
+      'openphp_inspect_type', 'openphp_diagnostics', 'openphp_framework_map',
+      'openphp_profile_summary', 'openphp_run_tests', 'openphp_refactor',
+    ];
+    const registered = new Set(vscode.lm.tools.map((t) => t.name));
+    for (const name of expected) {
+      assert.ok(registered.has(name), `expected LM tool ${name} to be registered`);
+    }
+
+    const textOf = (res: vscode.LanguageModelToolResult): string =>
+      res.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('');
+    const invoke = async (name: string, input: Record<string, unknown>): Promise<string> =>
+      textOf(await vscode.lm.invokeTool(name, { input, toolInvocationToken: undefined }));
+
+    const ctx = await invoke('openphp_project_context', {});
+    assert.match(ctx, /Indexed:\s+\d+ files/);
+    assert.match(ctx, /PSR-4 autoload roots/);
+
+    const sym = await invoke('openphp_find_symbol', { query: 'Greeter' });
+    assert.match(sym, /App\\Service\\Greeter/);
+
+    const outline = await invoke('openphp_symbol_outline', { file: 'src/Service/Greeter.php' });
+    assert.match(outline, /class App\\Service\\Greeter/);
+    assert.match(outline, /function App\\Service\\Greeter::greet/);
+
+    const refs = await invoke('openphp_find_references', { symbol: 'App\\Service\\Greeter::greet' });
+    assert.match(refs, /References to .*Greeter::greet/);
+
+    const typeInfo = await invoke('openphp_inspect_type', { className: 'App\\Service\\Greeter' });
+    assert.match(typeInfo, /Members \(/);
+
+    const diags = await invoke('openphp_diagnostics', { files: ['src/Service/Problems.php'] });
+    assert.match(diags, /Found \d+ diagnostic/);
+    assert.match(diags, /-> /);
   });
 });

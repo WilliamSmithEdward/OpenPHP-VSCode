@@ -142,7 +142,13 @@ function keyDetail(defined: readonly { use: KeyUse }[]): string | undefined {
   return details.size === 1 ? [...details][0] : undefined;
 }
 
-export function registerProviders(workspace: Workspace, tools: Tools): vscode.Disposable[] {
+export interface Providers {
+  disposables: vscode.Disposable[];
+  /** Synchronously flushes open documents and diagnoses a single PHP URI using the same rules as the Problems pane. */
+  diagnoseFile(uri: vscode.Uri): Promise<vscode.Diagnostic[]>;
+}
+
+export function registerProviders(workspace: Workspace, tools: Tools): Providers {
   const { service, index } = workspace;
   const offsetOf = (document: vscode.TextDocument, position: vscode.Position): [Doc, number] => [workspace.doc(document), document.offsetAt(position)];
   const bladeCache = new WeakMap<vscode.TextDocument, { version: number; regions: ReturnType<typeof bladeView>['regions'] }>();
@@ -528,6 +534,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
   const autoloaded = new Map<string, string | undefined>();
   const owned = new Map<string, ((fqn: string) => boolean) | undefined>();
   const versions = new Map<string, string | undefined>();
+  const versionSources = new Map<string, string | undefined>();
   // The text that puts a problem right, for the quick fix the light bulb shows on it.
   const replacements = new WeakMap<vscode.Diagnostic, string>();
   // The name a file should have, for the quick fix that renames it.
@@ -539,10 +546,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     const folder = vscode.Uri.joinPath(uri, '..').toString();
     if (uri.scheme === 'file' && !folders.has(folder)) {
       const at = vscode.Uri.parse(folder);
+      const configured = vscode.workspace.getConfiguration('openphp.php', at).get<string>('version', '').trim();
       folders.set(folder, Promise.all([namespaceOf(at).catch(() => undefined), phpVersionOf(at).catch(() => undefined), autoloadsOf(at).catch(() => undefined)]).then(([namespace, version, own]) => {
         autoloaded.set(folder, namespace);
         owned.set(folder, own);
         versions.set(folder, version);
+        versionSources.set(folder, version ? (configured ? 'openphp.php.version' : 'composer.json') : undefined);
       }));
     }
     return folders.get(folder) ?? Promise.resolve();
@@ -566,6 +575,20 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     return !matchesAny(vscode.workspace.asRelativePath(uri, false), compiled);
   };
   let disposed = false;
+  const checkNow = (document: vscode.TextDocument): void => {
+    if (disposed || document.languageId !== 'php') {
+      return;
+    }
+    const key = document.uri.toString();
+    clearTimeout(timers.get(key));
+    timers.delete(key);
+    if (document.isClosed || !diagnosed(document.uri) || (document.uri.scheme === 'file' && !existsSync(document.uri.fsPath))) {
+      diagnostics.delete(document.uri);
+      fromDisk.delete(key);
+      return;
+    }
+    diagnostics.set(document.uri, diagnose(workspace.doc(document), document.uri));
+  };
   const check = (document: vscode.TextDocument): void => {
     if (disposed || document.languageId !== 'php') {
       return;
@@ -578,12 +601,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      if (document.isClosed || !diagnosed(document.uri) || (document.uri.scheme === 'file' && !existsSync(document.uri.fsPath))) {
-        diagnostics.delete(document.uri);
-        fromDisk.delete(key);
-        return;
-      }
-      diagnostics.set(document.uri, diagnose(workspace.doc(document), document.uri));
+      checkNow(document);
     }, DIAGNOSTIC_DELAY_MS));
   };
   /** The problems of a parsed file, as the editor shows them. */
@@ -608,6 +626,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         autoloadNamespace: autoloaded.get(folder),
         autoloads: owned.get(folder),
         phpVersion: versions.get(folder),
+        phpVersionSource: versionSources.get(folder),
       }) : [];
     // What PHP's compiler refuses in a file that parses. It knows what a built-in function takes and what a
     // built-in constant holds, so the stubs are asked. A deprecated constant is one PHP leaves by its name.
@@ -640,6 +659,18 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         }
         if ('fileName' in problem && problem.fileName !== undefined) {
           fileNames.set(made, problem.fileName);
+        }
+        if ('related' in problem && problem.related && problem.related.length > 0) {
+          const info: vscode.DiagnosticRelatedInformation[] = [];
+          for (const rel of problem.related) {
+            const relRange = rel.uri === key ? rangeOf(doc, rel) : workspace.rangeAt(rel.uri, rel);
+            if (relRange) {
+              info.push(new vscode.DiagnosticRelatedInformation(new vscode.Location(vscode.Uri.parse(rel.uri), relRange), rel.message));
+            }
+          }
+          if (info.length > 0) {
+            made.relatedInformation = info;
+          }
         }
         return made;
       }),
@@ -729,6 +760,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     autoloaded.clear();
     owned.clear();
     versions.clear();
+    versionSources.clear();
     checkAll();
     checkWorkspaceSoon();
   };
@@ -763,6 +795,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
           autoloaded.delete(key);
           owned.delete(key);
           versions.delete(key);
+          versionSources.delete(key);
         }
       }
     }
@@ -774,7 +807,20 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }
   };
 
-  return [
+  const diagnoseFile = async (uri: vscode.Uri): Promise<vscode.Diagnostic[]> => {
+    workspace.flush();
+    await readFolder(uri);
+    const openDoc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+    const doc = openDoc ? workspace.doc(openDoc) : await workspace.docAt(uri.toString(), false);
+    if (!doc) {
+      return [];
+    }
+    return diagnose(doc, uri);
+  };
+
+  return {
+    diagnoseFile,
+    disposables: [
     diagnostics,
     manifests,
     manifests.onDidChange(reread),
@@ -789,12 +835,18 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
     }),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidChangeTextDocument((event) => (event.document.languageId === 'php' ? check(event.document) : undefined)),
+    // Flush diagnostics immediately on save so multi-file agent edits see fresh problems without debounce lag.
+    vscode.workspace.onDidSaveTextDocument((document) => {
+      if (document.languageId === 'php') {
+        checkNow(document);
+      }
+    }),
     // Other open documents and workspace diagnostics are re-checked when declarations in an edited file change.
     workspace.onDidChangeDeclarations((changedUri) => {
       lensesChanged.fire();
       for (const document of vscode.workspace.textDocuments) {
         if (document.uri.toString() !== changedUri) {
-          check(document);
+          checkNow(document);
         }
       }
       checkWorkspaceSoon();
@@ -828,6 +880,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         autoloaded.clear();
         owned.clear();
         versions.clear();
+        versionSources.clear();
         diagnosticExcludes.clear();
       },
     },
@@ -1855,7 +1908,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): vscode.Di
         return symbol;
       },
     }),
-  ];
+  ] };
 }
 
 /**

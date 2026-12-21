@@ -64,7 +64,14 @@ async function localFile(path: string): Promise<vscode.Uri | undefined> {
 /** A function's share of the run from which its cost in the source is shown as hot. */
 const HOT_SHARE = 0.1;
 
-export function registerProfiler(): { disposables: vscode.Disposable[]; shown: ReadonlyMap<string, string[]> } {
+export interface Profiler {
+  disposables: vscode.Disposable[];
+  shown: ReadonlyMap<string, string[]>;
+  current(): { profile: Profile; source: vscode.Uri } | undefined;
+  read(uri: vscode.Uri): Promise<Profile>;
+}
+
+export function registerProfiler(): Profiler {
   const changed = new vscode.EventEmitter<void>();
   /** What each editor's document shows of the open profile, as `line: text`, for the integration suite. */
   const shown = new Map<string, string[]>();
@@ -254,7 +261,11 @@ export function registerProfiler(): { disposables: vscode.Disposable[]; shown: R
   };
   void vscode.commands.executeCommand('setContext', 'openphp.profileOrder', order);
 
-  return { shown, disposables: [
+  return {
+    shown,
+    current: () => (profile && source ? { profile, source } : undefined),
+    read: readProfile,
+    disposables: [
     changed,
     view,
     cool,

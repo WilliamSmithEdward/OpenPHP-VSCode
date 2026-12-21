@@ -23,9 +23,20 @@ const COVERAGE_FILE = '.openphp-coverage.xml';
 /** How the profiles a profile run writes in the workspace folder begin, for the same reason. They are moved out once the run ends. */
 const PROFILE_PREFIX = '.openphp-profile.';
 
+export interface TestDetail {
+  outcome: Outcome;
+  duration?: number;
+  message?: string;
+  expected?: string;
+  actual?: string;
+}
+
 export interface Testing {
   disposables: vscode.Disposable[];
   run(ids?: string[], mode?: Mode): Promise<Map<string, Outcome>>;
+  runDetailed(ids?: string[], mode?: Mode, token?: vscode.CancellationToken): Promise<Map<string, TestDetail>>;
+  /** Known test suite/file ids currently indexed. */
+  listIds(): string[];
   /** The lines that ran in the last coverage run, by file URI. */
   covered: ReadonlyMap<string, number[]>;
   /** How many runs have ended. */
@@ -234,7 +245,7 @@ export function registerTesting(workspace: Workspace): Testing {
   };
 
   let ended = 0;
-  const execute =async (request: vscode.TestRunRequest, token: vscode.CancellationToken, mode: Mode = 'run'): Promise<Map<string, Outcome>> => {
+  const execute = async (request: vscode.TestRunRequest, token: vscode.CancellationToken, mode: Mode = 'run', details?: Map<string, TestDetail>): Promise<Map<string, Outcome>> => {
     const outcomes = new Map<string, Outcome>();
     if (mode === 'coverage') {
       covered.clear();
@@ -246,9 +257,10 @@ export function registerTesting(workspace: Workspace): Testing {
         included.push(item);
       }
     });
-    const set = (item: vscode.TestItem | undefined, outcome: Outcome, report: (item: vscode.TestItem) => void): void => {
+    const set = (item: vscode.TestItem | undefined, outcome: Outcome, report: (item: vscode.TestItem) => void, detail?: Omit<TestDetail, 'outcome'>): void => {
       if (item) {
         outcomes.set(item.id, outcome);
+        details?.set(item.id, { outcome, ...detail });
         report(item);
       }
     };
@@ -403,8 +415,14 @@ export function registerTesting(workspace: Workspace): Testing {
                   const rowKey = `${id ?? ''}\0${attrs.name}`;
                   settled.add(id ?? '');
                   settled.add(rowKey);
-                  set(item, 'failed', (test) => run.failed(test, failure, duration));
-                  set(row, 'failed', (test) => run.failed(test, failure, duration));
+                  const failInfo = {
+                    duration,
+                    message: [attrs.message, attrs.details].filter(Boolean).join('\n'),
+                    expected: attrs.expected,
+                    actual: attrs.actual,
+                  };
+                  set(item, 'failed', (test) => run.failed(test, failure, duration), failInfo);
+                  set(row, 'failed', (test) => run.failed(test, failure, duration), failInfo);
                   break;
                 }
                 case 'testIgnored':
@@ -419,7 +437,7 @@ export function registerTesting(workspace: Workspace): Testing {
                     set(item, 'passed', (test) => run.passed(test, duration));
                   }
                   if (!settled.has(`${id ?? ''}\0${attrs.name}`)) {
-                    set(row, 'passed', (test) => run.passed(test, duration));
+                    set(row, 'passed', (test) => run.passed(test, duration), { duration });
                   }
               }
             });
@@ -445,7 +463,7 @@ export function registerTesting(workspace: Workspace): Testing {
               if (problem) {
                 run.appendOutput(`${problem}\r\n`);
                 const failure = new vscode.TestMessage(problem);
-                items.forEach((item) => set(item, 'errored', (test) => run.errored(test, failure)));
+                items.forEach((item) => set(item, 'errored', (test) => run.errored(test, failure), { message: problem }));
               }
               done();
             };
@@ -555,6 +573,10 @@ export function registerTesting(workspace: Workspace): Testing {
     ],
     covered,
     runs: () => ended,
+    listIds: () => {
+      sync();
+      return [...controller.items].map(([id]) => id);
+    },
     run: async (ids, mode) => {
       sync();
       await Promise.all((ids ?? []).flatMap((id) => controller.items.get(id.split('::')[0]) ?? []).map(resolve));
@@ -565,6 +587,26 @@ export function registerTesting(workspace: Workspace): Testing {
       const cts = new vscode.CancellationTokenSource();
       try {
         return await execute(new vscode.TestRunRequest(tests), cts.token, mode);
+      } finally {
+        cts.dispose();
+      }
+    },
+    runDetailed: async (ids, mode, token) => {
+      sync();
+      await Promise.all((ids ?? []).flatMap((id) => controller.items.get(id.split('::')[0]) ?? []).map(resolve));
+      const tests = ids?.map((id) => {
+        const file = controller.items.get(id.split('::')[0]);
+        return file && within(file, id);
+      }).filter((item) => item !== undefined);
+      const details = new Map<string, TestDetail>();
+      if (token) {
+        await execute(new vscode.TestRunRequest(tests), token, mode, details);
+        return details;
+      }
+      const cts = new vscode.CancellationTokenSource();
+      try {
+        await execute(new vscode.TestRunRequest(tests), cts.token, mode, details);
+        return details;
       } finally {
         cts.dispose();
       }

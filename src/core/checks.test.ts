@@ -469,4 +469,34 @@ function all(Status $s): string {
     index.set(meta.info);
     expect(check(new Service(index), meta, { undefinedNames: false })).toEqual([]);
   });
+
+  test('attaches related declaration/candidate info and phpVersionSource for actionable diagnostics', () => {
+    const index = new Index();
+    const decl = openDoc('file:///app/src/Model/User.php', '<?php namespace App\\Model; class User { public function save(int $id, string $name): void {} }');
+    const use = openDoc('file:///app/src/Run.php', `<?php
+namespace App\\Service;
+function go(\\App\\Model\\User $u): void {
+    $x = new User();
+    \\App\\Model\\User::save(1);
+}
+readonly class Box {}
+`);
+    index.set(decl.info);
+    index.set(use.info);
+    const found = check(new Service(index), use, {
+      undefinedNames: true,
+      autoloads: (fqn) => fqn.startsWith('App\\'),
+      phpVersion: '8.1',
+      phpVersionSource: 'composer.json',
+    });
+
+    const undef = found.find((p) => p.code === 'undefined-class');
+    expect(undef?.related?.[0]?.message).toBe('Did you mean \\App\\Model\\User?');
+
+    const tooFew = found.find((p) => p.code === 'too-few-arguments');
+    expect(tooFew?.related?.[0]?.message).toContain('Declared here: App\\Model\\User::save(int $id, string $name): void');
+
+    const ver = found.find((p) => p.code === 'php-version');
+    expect(ver?.message).toContain('(composer.json)');
+  });
 });
