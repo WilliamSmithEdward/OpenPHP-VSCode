@@ -4,6 +4,7 @@ import { registerCodegen } from './codegen';
 import { registerPaste } from './paste';
 import { registerDebugger } from './debugger';
 import { registerLaunchpad } from './launchpad';
+import { registerLmTools } from './lmTools';
 import { registerMove } from './move';
 import { registerPhar } from './phar';
 import { registerProfiler } from './profiler';
@@ -54,9 +55,11 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const profiler = registerProfiler();
   const paste = registerPaste(workspace);
   const tools = registerTools(log, workspace.onDidDeletePath);
+  const providers = registerProviders(workspace, tools);
   const settings = registerSettings(context);
-  context.subscriptions.push(log, workspace, ...registerProviders(workspace, tools), ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...settings.disposables, ...registerDebugger(), ...profiler.disposables,
-    ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace));
+  const lmTools = registerLmTools({ workspace, providers, testing, profiler });
+  context.subscriptions.push(log, workspace, ...providers.disposables, ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...settings.disposables, ...registerDebugger(), ...profiler.disposables,
+    ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace), ...lmTools);
   // Providers answer from the open document at once; the rest of the workspace arrives as the scan runs.
   void workspace.scan();
   return {
