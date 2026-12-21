@@ -7,6 +7,7 @@
  * what these formats say is not read at all.
  */
 import type { Edit } from './actions';
+import { lineStartsOf } from './words';
 
 export interface ToolProblem {
   /** The file as the tool saw it, perhaps inside a container. */
@@ -178,10 +179,7 @@ export function fixerEdits(output: string, src: string): Edit[] | undefined {
  */
 export function diffEdits(diff: string, src: string): Edit[] | undefined {
   // Where each line of src starts, and the line without its "\n" (a "\r" stays, as it does in the diff).
-  const starts = [0];
-  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
-    starts.push(i + 1);
-  }
+  const starts = lineStartsOf(src);
   const breakAtEnd = src.endsWith('\n');
   /** How many lines src has: a line break at the end ends a line rather than starting one. */
   const count = breakAtEnd ? starts.length - 1 : starts.length;

@@ -189,17 +189,20 @@ const IS_TYPE = new Map(Object.entries({
 }));
 
 /** Whether control never runs past the end of a statement: it returns, throws, exits or leaves the loop. */
-function leaves(stmt: Node | undefined): boolean {
+export function leaves(stmt: Node | undefined): boolean {
   if (stmt?.kind === 'Block') {
     return leaves(stmt.body[stmt.body.length - 1]);
   }
   if (stmt?.kind !== 'Simple') {
     return false;
   }
-  const [expr] = stmt.exprs;
-  return /^(return|break|continue)$/.test(stmt.keyword)
-    || (expr?.kind === 'Unary' && expr.op === 'throw')
-    || (expr?.kind === 'Call' && expr.callee.kind === 'Name' && /^(exit|die)$/i.test(expr.callee.name));
+  if (stmt.keyword === 'return' || stmt.keyword === 'break' || stmt.keyword === 'continue') {
+    return true;
+  }
+  const expr = stmt.keyword === 'expr' ? stmt.exprs[0] : undefined;
+  const callee = expr?.kind === 'Call' ? expr.callee : expr;
+  return (expr?.kind === 'Unary' && expr.op === 'throw')
+    || (callee?.kind === 'Name' && /^(exit|die)$/i.test(callee.name));
 }
 
 const KEYWORDS = [
@@ -372,7 +375,7 @@ function atomicParts(type: string | undefined): string[] {
 }
 
 /** The classes in a type, as fully qualified names. Scalars, arrays and unresolved names drop out. */
-function classParts(type: string | undefined): string[] {
+export function classParts(type: string | undefined): string[] {
   return atomicParts(type)
     .map((part) => part.replace(/^\?/, '').replace(/<.*$/, ''))
     .filter((part) => part.startsWith('\\') && !part.endsWith(']'))
@@ -456,7 +459,7 @@ export function callableParams(type: string | undefined): string[] | undefined {
 }
 
 /** A type as shown to the user: without the leading backslashes resolution adds. */
-const shown = (type: string | undefined): string => (type ?? '').replace(/(^|[^\w\\])\\/g, '$1');
+export const shown = (type: string | undefined): string => (type ?? '').replace(/(^|[^\w\\])\\/g, '$1');
 
 /**
  * The attributes whose argument names a method, by lower-case class name: the parameter that holds the method's name,
@@ -980,10 +983,6 @@ export class Service {
    * a `Foo::class` argument names, and `T[]` or `iterable<T>` an element's type.
    */
   private returned(doc: Doc, call: Call, sym: Sym, depth: number, bound = new Map<string, string>(), outer: readonly string[] = []): string | undefined {
-    const metaType = this.metaReturnType(doc, call, sym, depth);
-    if (metaType) {
-      return metaType;
-    }
     this.bindArgs(doc, call, sym, depth, bound);
     return bind(sym.type, bound, [...(sym.templates ?? []), ...outer]);
   }
@@ -1135,7 +1134,10 @@ export class Service {
         }
         if (callee.kind === 'Name') {
           const [sym] = this.named(scope().context, callee.name, 'function');
-          return sym && this.returned(doc, expr, sym, depth);
+          if (!sym) {
+            return undefined;
+          }
+          return this.metaReturnType(doc, expr, sym, depth) ?? this.returned(doc, expr, sym, depth);
         }
         if (callee.kind === 'Member' && callee.name.kind === 'Ident') {
           return this.memberType(of(callee.object), ['method'], callee.name.name, call);
@@ -1445,8 +1447,15 @@ export class Service {
       const method = fn && path[at - 1] === cls;
       const own = cls ? scope.classFqn : '';
       const named = fn?.name && (method ? fn.name.name : doc.info.byStart.get(fn.name.start)?.fqn ?? fn.name.name);
+      const lineNumber = (): number => {
+        let count = 1;
+        for (let i = doc.src.indexOf('\n'); i >= 0 && i < node.start; i = doc.src.indexOf('\n', i + 1)) {
+          count++;
+        }
+        return count;
+      };
       value = {
-        __LINE__: doc.src.slice(0, node.start).split('\n').length,
+        __LINE__: name === '__LINE__' ? lineNumber() : 0,
         __NAMESPACE__: scope.context.namespace,
         __CLASS__: cls?.classKind === 'trait' ? undefined : own,
         __TRAIT__: cls?.classKind === 'trait' ? own : '',
@@ -2637,6 +2646,25 @@ export class Service {
     };
     const inSpan = (span: Span | undefined): boolean => span !== undefined && offset >= span.start && offset <= span.end;
 
+    const fnKeywordSpan = (fnNode: FunctionDecl): Span | undefined => {
+      let scanStart = fnNode.start;
+      if (fnNode.attrs && fnNode.attrs.length > 0) {
+        for (const attr of fnNode.attrs) {
+          if (attr.end > scanStart) {
+            scanStart = attr.end;
+          }
+        }
+      }
+      const scanEnd = Math.min(fnNode.name?.start ?? fnNode.end, scanStart + 128);
+      const slice = doc.src.slice(scanStart, scanEnd);
+      const match = /^\s*(?:(?:public|protected|private|static|abstract|final)\s+)*(function|fn)\b/i.exec(slice);
+      if (!match) {
+        return undefined;
+      }
+      const kwStart = scanStart + match[0].length - match[1].length;
+      return { start: kwStart, end: kwStart + match[1].length };
+    };
+
     // Function exit highlighting: function/fn <-> return / throw / yield
     let onFnExit = false;
     let enclosingFn: FunctionDecl | undefined;
@@ -2648,11 +2676,8 @@ export class Service {
         } else if (node.kind === 'Unary' && (node.op === 'throw' || node.op === 'yield' || node.op === 'yield from')
           && inSpan(keywordSpan(node.start, /^(throw|yield(?:\s+from)?)\b/i))) {
           onFnExit = true;
-        } else if (node.kind === 'Function' && inSpan(keywordSpan(node.start, /^(?:(?:public|protected|private|static|abstract|final)\s+)*(function|fn)\b/i, 64))) {
-          const fnWord = /\b(function|fn)\b/i.exec(doc.src.slice(node.start, Math.min(node.end, node.start + 64)));
-          if (fnWord && offset >= node.start + fnWord.index && offset <= node.start + fnWord.index + fnWord[0].length) {
-            onFnExit = true;
-          }
+        } else if (node.kind === 'Function' && inSpan(fnKeywordSpan(node))) {
+          onFnExit = true;
         }
       }
       if (node.kind === 'Function') {
@@ -2662,9 +2687,9 @@ export class Service {
     }
     if (onFnExit && enclosingFn) {
       const spans: Span[] = [];
-      const fnWord = /\b(function|fn)\b/i.exec(doc.src.slice(enclosingFn.start, Math.min(enclosingFn.end, enclosingFn.start + 64)));
-      if (fnWord) {
-        spans.push({ start: enclosingFn.start + fnWord.index, end: enclosingFn.start + fnWord.index + fnWord[0].length });
+      const kw = fnKeywordSpan(enclosingFn);
+      if (kw) {
+        spans.push(kw);
       }
       for (const stmt of enclosingFn.body ?? (enclosingFn.expr ? [enclosingFn.expr] : [])) {
         walk(stmt, (inner) => {

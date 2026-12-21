@@ -30,7 +30,7 @@ export interface FileEdits {
 }
 
 /** Parses a user-edited parameter list string (e.g. `int $b, string $a = ''`) against the original parameters. */
-export function parseSignatureInput(original: FunctionDecl, originalSrc: string, editedList: string): SignatureParam[] | undefined {
+export function parseSignatureInput(original: FunctionDecl, editedList: string): SignatureParam[] | undefined {
   const probe = `<?php function __sig(${editedList}) {}`;
   const parsed = parse(probe);
   if (parsed.errors.length > 0) {
@@ -66,8 +66,6 @@ export function parseSignatureInput(original: FunctionDecl, originalSrc: string,
       }
     }
   }
-  // Keep reference to originalSrc so callers can inspect defaults if needed.
-  void originalSrc;
   return out;
 }
 
@@ -177,7 +175,7 @@ export function changeSignatureEdits(
           }
           if (node.kind === 'Variable') {
             const parent = ancestors[ancestors.length - 1];
-            if (!(parent?.kind === 'Static' && parent.member === node)) {
+            if (!(parent?.kind === 'Static' && parent.member === node && !parent.braced)) {
               const replacement = active.get(node.name);
               if (replacement) {
                 add(declDoc.uri, node.start, node.end, replacement);
@@ -192,14 +190,13 @@ export function changeSignatureEdits(
     renameIn(roots, renames);
   }
 
-  // 3. Update every call site across all provided documents.
-  const target = { syms: [sym], start: sym.nameStart, end: sym.nameEnd };
+  // 3. Update every call site across all provided documents (using callsTo so `__construct` includes `new Class(...)`).
   const origParamNames = fn.params.map((p) => p.name.name.slice(1));
   for (const callDoc of callDocs) {
-    const refs = service.references(callDoc, target);
+    const calls = service.callsTo(callDoc, sym);
     const callNodes: (Call | New)[] = [];
     const seenStarts = new Set<number>();
-    for (const ref of refs) {
+    for (const { span: ref } of calls) {
       if (callDoc.uri === declDoc.uri && ref.start === sym.nameStart) {
         continue;
       }
@@ -248,21 +245,29 @@ export function changeSignatureEdits(
         }
       }
 
-      // Build new argument list in the new parameter order.
+      // Build new argument list in the new parameter order. Once a named argument appears,
+      // PHP forbids subsequent positional arguments, so emit remaining arguments as named.
       const built: { text: string; omitted: boolean }[] = [];
+      let hasNamed = false;
       for (const p of params) {
         if (p.originalIndex >= 0) {
           const existing = byOrig.get(p.originalIndex);
           if (existing) {
-            built.push({ text: existing.named ? `${p.name}: ${existing.text}` : existing.text, omitted: false });
+            if (existing.named) {
+              hasNamed = true;
+            }
+            built.push({ text: existing.named || hasNamed ? `${p.name}: ${existing.text}` : existing.text, omitted: false });
           } else {
             const origDefault = fn.params[p.originalIndex]?.default;
-            built.push({ text: origDefault ? declDoc.src.slice(origDefault.start, origDefault.end) : 'null', omitted: true });
+            const expr = origDefault ? declDoc.src.slice(origDefault.start, origDefault.end) : 'null';
+            built.push({ text: hasNamed ? `${p.name}: ${expr}` : expr, omitted: true });
           }
         } else if (p.hasDefault && p.callDefault === undefined) {
-          built.push({ text: p.defaultExpr ?? 'null', omitted: true });
+          const expr = p.defaultExpr ?? 'null';
+          built.push({ text: hasNamed ? `${p.name}: ${expr}` : expr, omitted: true });
         } else {
-          built.push({ text: p.callDefault ?? 'null', omitted: false });
+          const expr = p.callDefault ?? 'null';
+          built.push({ text: hasNamed ? `${p.name}: ${expr}` : expr, omitted: false });
         }
       }
       // Trim trailing omitted arguments that have defaults.

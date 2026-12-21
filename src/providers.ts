@@ -17,7 +17,7 @@ import { classSource } from './core/psr4';
 import { autoloadsOf, classFileOf, clearComposerCache, namespaceOf, phpVersionOf } from './launchpad';
 import type { Tools } from './tools';
 import { followed, namespaceAt, namespaceFix, namespaceRenamed } from './move';
-import { rangeOf, type Workspace } from './workspace';
+import { rangeOf, uriKey, type Workspace } from './workspace';
 
 const SELECTOR: vscode.DocumentSelector = { language: 'php' };
 const LEGEND = new vscode.SemanticTokensLegend([...new Set(Object.values(TOKEN_TYPES))], [...TOKEN_MODIFIERS]);
@@ -142,10 +142,33 @@ function keyDetail(defined: readonly { use: KeyUse }[]): string | undefined {
   return details.size === 1 ? [...details][0] : undefined;
 }
 
+/** The names a file must mention to call a function or method (including classes for `__construct`). */
+export function callNames(index: Workspace['index'], sym: Sym): string[] {
+  return sym.name.toLowerCase() === '__construct' && sym.container
+    ? [sym.name, ...[...index.lookup('class', sym.container), ...index.descendants(sym.container)].map((cls) => cls.name)]
+    : [sym.name];
+}
+
+/** If every symbol in `syms` is a private member of non-trait classes, returns those declaring file URIs. */
+export function privateMemberFiles(index: Workspace['index'], syms: readonly Sym[]): string[] | undefined {
+  if (syms.length === 0 || !syms.every((sym) => {
+    if (!sym.container || !sym.modifiers.includes('private')) {
+      return false;
+    }
+    const owners = index.lookup('class', sym.container);
+    return owners.length > 0 && owners.every((owner) => owner.kind !== 'trait');
+  })) {
+    return undefined;
+  }
+  return [...new Set(syms.flatMap((sym) => index.lookup('class', sym.container!).map((owner) => owner.uri)))];
+}
+
 export interface Providers {
   disposables: vscode.Disposable[];
-  /** Synchronously flushes open documents and diagnoses a single PHP URI using the same rules as the Problems pane. */
-  diagnoseFile(uri: vscode.Uri): Promise<vscode.Diagnostic[]>;
+  /** Diagnoses a single PHP URI using the same rules as the Problems pane. */
+  diagnoseFile(uri: vscode.Uri, flush?: boolean): Promise<vscode.Diagnostic[]>;
+  /** Whether a file is eligible for OpenPHP diagnostics (respecting `openphp.diagnostics.exclude`). */
+  isDiagnosed(uri: vscode.Uri): boolean;
 }
 
 export function registerProviders(workspace: Workspace, tools: Tools): Providers {
@@ -336,16 +359,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
       return inDoc(doc);
     }
     // A private member of a class or enum (not a trait, which other files may use) can only be referenced in its declaring file.
-    if (target.syms.length > 0 && target.syms.every((sym) => {
-      if (!sym.container || !sym.modifiers.includes('private')) {
-        return false;
-      }
-      const owners = index.lookup('class', sym.container);
-      return owners.length > 0 && owners.every((owner) => owner.kind !== 'trait');
-    })) {
-      const files = [...new Set(target.syms.flatMap((sym) => index.lookup('class', sym.container!).map((owner) => owner.uri)))];
+    const privateFiles = privateMemberFiles(index, target.syms);
+    if (privateFiles) {
       const found: vscode.Location[] = [];
-      for (const uri of files) {
+      for (const uri of privateFiles) {
         const other = uri === doc.uri ? doc : await workspace.docAt(uri);
         if (other) {
           for (const loc of inDoc(other)) {
@@ -395,10 +412,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
     }
     return item;
   };
-  /** The names a file must mention to call the function: its own, and for a constructor the classes that `new` reaches it through. */
-  const callNames = (sym: Sym): string[] => (sym.name.toLowerCase() === '__construct' && sym.container
-    ? [sym.name, ...[...index.lookup('class', sym.container), ...index.descendants(sym.container)].map((cls) => cls.name)]
-    : [sym.name]);
+  const callNamesFor = (sym: Sym): string[] => callNames(index, sym);
 
   /** Document context hoisted once per completion request so building hundreds of items avoids repeated editor API calls. */
   interface CompletionContext {
@@ -531,6 +545,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
   // The namespace composer.json gives each folder and the PHP version it is for, read once and again when a
   // composer.json or the setting changes.
   const folders = new Map<string, Promise<unknown>>();
+  const foldersSettled = new Set<string>();
   const autoloaded = new Map<string, string | undefined>();
   const owned = new Map<string, ((fqn: string) => boolean) | undefined>();
   const versions = new Map<string, string | undefined>();
@@ -552,6 +567,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
         owned.set(folder, own);
         versions.set(folder, version);
         versionSources.set(folder, version ? (configured ? 'openphp.php.version' : 'composer.json') : undefined);
+        foldersSettled.add(folder);
       }));
     }
     return folders.get(folder) ?? Promise.resolve();
@@ -578,6 +594,10 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
   const checkNow = (document: vscode.TextDocument): void => {
     if (disposed || document.languageId !== 'php') {
       return;
+    }
+    const folder = vscode.Uri.joinPath(document.uri, '..').toString();
+    if (document.uri.scheme === 'file' && !foldersSettled.has(folder)) {
+      void readFolder(document.uri).then(() => !disposed && !document.isClosed && checkNow(document));
     }
     const key = document.uri.toString();
     clearTimeout(timers.get(key));
@@ -757,6 +777,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
   const reread = (): void => {
     clearComposerCache();
     folders.clear();
+    foldersSettled.clear();
     autoloaded.clear();
     owned.clear();
     versions.clear();
@@ -765,8 +786,6 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
     checkWorkspaceSoon();
   };
 
-  const isWin = process.platform === 'win32';
-  const uriKey = (uri: string): string => (isWin ? uri.toLowerCase() : uri);
   const clearTree = (uri: vscode.Uri): void => {
     const target = uriKey(uri.toString());
     const prefix = `${target}/`;
@@ -792,6 +811,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
         const norm = uriKey(key);
         if (norm === target || norm.startsWith(prefix)) {
           folders.delete(key);
+          foldersSettled.delete(key);
           autoloaded.delete(key);
           owned.delete(key);
           versions.delete(key);
@@ -807,11 +827,16 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
     }
   };
 
-  const diagnoseFile = async (uri: vscode.Uri): Promise<vscode.Diagnostic[]> => {
-    workspace.flush();
+  const diagnoseFile = async (uri: vscode.Uri, flush = true): Promise<vscode.Diagnostic[]> => {
+    if (flush) {
+      workspace.flush();
+    }
+    const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+    if (open ? open.languageId !== 'php' : !/\.php$/i.test(uri.path)) {
+      return [];
+    }
     await readFolder(uri);
-    const openDoc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
-    const doc = openDoc ? workspace.doc(openDoc) : await workspace.docAt(uri.toString(), false);
+    const doc = await workspace.docAt(uri.toString(), false);
     if (!doc) {
       return [];
     }
@@ -820,6 +845,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
 
   return {
     diagnoseFile,
+    isDiagnosed: diagnosed,
     disposables: [
     diagnostics,
     manifests,
@@ -841,12 +867,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
         checkNow(document);
       }
     }),
-    // Other open documents and workspace diagnostics are re-checked when declarations in an edited file change.
+    // Other open documents and workspace diagnostics are re-checked (debounced) when declarations change.
     workspace.onDidChangeDeclarations((changedUri) => {
       lensesChanged.fire();
       for (const document of vscode.workspace.textDocuments) {
         if (document.uri.toString() !== changedUri) {
-          checkNow(document);
+          check(document);
         }
       }
       checkWorkspaceSoon();
@@ -877,6 +903,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
         timers.forEach(clearTimeout);
         timers.clear();
         folders.clear();
+        foldersSettled.clear();
         autoloaded.clear();
         owned.clear();
         versions.clear();
@@ -1259,7 +1286,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
       async provideCallHierarchyIncomingCalls(item, token) {
         const target = callables.get(item);
         const callers = new Map<string, vscode.CallHierarchyIncomingCall>();
-        await workspace.eachMentioning(target ? callNames(target) : [], token, (doc) => {
+        await workspace.eachMentioning(target ? callNamesFor(target) : [], token, (doc) => {
           for (const call of target ? service.callsTo(doc, target) : []) {
             const key = `${doc.uri}#${call.from?.nameStart ?? ''}`;
             const caller = callers.get(key) ?? new vscode.CallHierarchyIncomingCall(callItem(doc, call.from), []);
@@ -1452,7 +1479,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
           progress.report({ message: vscode.workspace.asRelativePath(uri), increment: 100 / files.length });
           const document = await vscode.workspace.openTextDocument(uri);
           const editor = vscode.workspace.getConfiguration('editor', { uri, languageId: 'php' });
-          const edits = await formatEdits(document, { tabSize: editor.get<number>('tabSize', 4), insertSpaces: editor.get<boolean>('insertSpaces', true) });
+          const edits = await formatEdits(document, { tabSize: editor.get<number>('tabSize', 4), insertSpaces: editor.get<boolean>('insertSpaces', true) }, undefined, false, token);
           if (workspace.doc(document).errors.length > 0) {
             skipped.push(vscode.workspace.asRelativePath(uri));
           }
@@ -1672,80 +1699,83 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
       },
     }),
 
-    vscode.languages.registerRenameProvider(SELECTOR, {
-      prepareRename(document, position) {
-        const [doc, offset] = offsetOf(document, position);
-        // On a `namespace` line the whole name is renamed, in every file that declares it or one below it.
-        const namespace = namespaceAt(doc, offset);
-        const target = namespace ? undefined : service.resolveAt(doc, offset);
-        if (!namespace) {
-          if (!target) {
-            throw new Error(vscode.l10n.t('This cannot be renamed.'));
-          }
-          const raw = doc.src.slice(target.start, target.end);
-          if (/^(?:\$this|self|static|parent)$/i.test(raw) || /^\$(?:_(?:GET|POST|FILES|COOKIE|SESSION|REQUEST|SERVER|ENV)|GLOBALS)$/.test(raw)) {
-            throw new Error(vscode.l10n.t("'{0}' is a reserved PHP name and cannot be renamed.", raw));
-          }
-          if (target.syms.some((sym) => sym.kind === 'method' && /^__(?:construct|destruct|call|callstatic|get|set|isset|unset|sleep|wakeup|serialize|unserialize|tostring|invoke|set_state|clone|debuginfo)$/i.test(sym.name))) {
-            throw new Error(vscode.l10n.t('PHP magic methods cannot be renamed.'));
-          }
-          if (target.syms.some((sym) => workspace.isFixed(sym.uri))) {
-            throw new Error(vscode.l10n.t('Built-in PHP symbols cannot be renamed.'));
-          }
-          // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
-          if (target.syms.some((sym) => sym.generated)) {
-            throw new Error(vscode.l10n.t('This cannot be renamed.'));
-          }
+    vscode.languages.registerRenameProvider(SELECTOR, (() => {
+      const validateRenameTarget = (doc: Doc, target: ReturnType<typeof service.resolveAt>): NonNullable<ReturnType<typeof service.resolveAt>> => {
+        if (!target) {
+          throw new Error(vscode.l10n.t('This cannot be renamed.'));
         }
-        return rangeOf(doc, namespace ?? target!);
-      },
-      async provideRenameEdits(document, position, newName, token) {
-        const namespace = namespaceAt(...offsetOf(document, position));
-        if (namespace) {
-          return namespaceRenamed(workspace, document.uri, namespace.name, newName);
+        const raw = doc.src.slice(target.start, target.end);
+        if (/^(?:\$this|self|static|parent)$/i.test(raw) || /^\$(?:_(?:GET|POST|FILES|COOKIE|SESSION|REQUEST|SERVER|ENV)|GLOBALS)$/.test(raw)) {
+          throw new Error(vscode.l10n.t("'{0}' is a reserved PHP name and cannot be renamed.", raw));
         }
-        const name = newName.replace(/^\$/, '');
-        if (!/^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*$/.test(name)) {
-          throw new Error(vscode.l10n.t("'{0}' is not a valid PHP name.", newName));
+        if (target.syms.some((sym) => sym.kind === 'method' && /^__(?:construct|destruct|call|callstatic|get|set|isset|unset|sleep|wakeup|serialize|unserialize|tostring|invoke|set_state|clone|debuginfo)$/i.test(sym.name))) {
+          throw new Error(vscode.l10n.t('PHP magic methods cannot be renamed.'));
         }
-        const [doc, offset] = offsetOf(document, position);
-        const target = service.resolveAt(doc, offset);
-        const edit = new vscode.WorkspaceEdit();
-        // A class in a file of its own name, as PSR-4 has it, takes the file with it: only when the file declares nothing else.
-        // The editor applies a move before the text edits that follow it, so those address the file by its new name.
-        const [renamed] = target?.syms ?? [];
-        const from = renamed && vscode.Uri.parse(renamed.uri);
-        const declared = renamed && index.files.get(renamed.uri)?.symbols.filter((sym) => sym.members || sym.kind === 'function');
-        const to = from && renamed.members && !renamed.container && target!.syms.length === 1 && declared?.length === 1
-          && from.path.endsWith(`/${renamed.name}.php`) && name !== renamed.name ? vscode.Uri.joinPath(from, '..', `${name}.php`) : undefined;
-        if (from && to) {
-          followed.add(to.toString());
-          edit.renameFile(from, to, { overwrite: false });
+        if (target.syms.some((sym) => workspace.isFixed(sym.uri))) {
+          throw new Error(vscode.l10n.t('Built-in PHP symbols cannot be renamed.'));
         }
-        // A file inside a PHAR cannot be changed, so its uses keep the old name.
-        // Only variables and property declarations can start with `$`; avoid opening every referencing file in VS Code.
-        const mayHaveDollar = Boolean(target?.variable) || (target?.syms.some((sym) => sym.kind === 'property') ?? false);
-        const linesByUri = new Map<string, string[]>();
-        const startsWithDollar = async (location: vscode.Location): Promise<boolean> => {
-          if (!mayHaveDollar) {
-            return false;
+        // A class Magento generates stands where the class it comes from is declared, which is not its to rename.
+        if (target.syms.some((sym) => sym.generated)) {
+          throw new Error(vscode.l10n.t('This cannot be renamed.'));
+        }
+        return target;
+      };
+      return {
+        prepareRename(document, position) {
+          const [doc, offset] = offsetOf(document, position);
+          // On a `namespace` line the whole name is renamed, in every file that declares it or one below it.
+          const namespace = namespaceAt(doc, offset);
+          const target = namespace ? undefined : validateRenameTarget(doc, service.resolveAt(doc, offset));
+          return rangeOf(doc, namespace ?? target!);
+        },
+        async provideRenameEdits(document, position, newName, token) {
+          const [doc, offset] = offsetOf(document, position);
+          const namespace = namespaceAt(doc, offset);
+          if (namespace) {
+            return namespaceRenamed(workspace, document.uri, namespace.name, newName);
           }
-          const key = location.uri.toString();
-          let lines = linesByUri.get(key);
-          if (!lines) {
-            const other = key === doc.uri ? doc : await workspace.docAt(key);
-            lines = other ? other.src.split(/\r?\n/) : [];
-            linesByUri.set(key, lines);
+          const name = newName.replace(/^\$/, '');
+          if (!/^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*$/.test(name)) {
+            throw new Error(vscode.l10n.t("'{0}' is not a valid PHP name.", newName));
           }
-          return (lines[location.range.start.line]?.[location.range.start.character] ?? '') === '$';
-        };
-        for (const location of (target ? await referencesTo(doc, target, token) : []).filter((found) => !workspace.isFixed(found.uri.toString()))) {
-          const moved = to && location.uri.toString() === from!.toString() ? to : location.uri;
-          edit.replace(moved, location.range, (await startsWithDollar(location) ? '$' : '') + name);
-        }
-        return edit;
-      },
-    }),
+          const target = validateRenameTarget(doc, service.resolveAt(doc, offset));
+          const edit = new vscode.WorkspaceEdit();
+          // A class in a file of its own name, as PSR-4 has it, takes the file with it: only when the file declares nothing else.
+          // The editor applies a move before the text edits that follow it, so those address the file by its new name.
+          const [renamed] = target.syms;
+          const from = renamed && vscode.Uri.parse(renamed.uri);
+          const declared = renamed && index.files.get(renamed.uri)?.symbols.filter((sym) => sym.members || sym.kind === 'function');
+          const to = from && renamed.members && !renamed.container && target.syms.length === 1 && declared?.length === 1
+            && from.path.endsWith(`/${renamed.name}.php`) && name !== renamed.name ? vscode.Uri.joinPath(from, '..', `${name}.php`) : undefined;
+          if (from && to) {
+            followed.add(to.toString());
+            edit.renameFile(from, to, { overwrite: false });
+          }
+          // A file inside a PHAR cannot be changed, so its uses keep the old name.
+          // Only variables and property declarations can start with `$`; avoid opening every referencing file in VS Code.
+          const mayHaveDollar = Boolean(target.variable) || target.syms.some((sym) => sym.kind === 'property');
+          const linesByUri = new Map<string, string[]>();
+          const startsWithDollar = async (location: vscode.Location): Promise<boolean> => {
+            if (!mayHaveDollar) {
+              return false;
+            }
+            const key = location.uri.toString();
+            let lines = linesByUri.get(key);
+            if (!lines) {
+              const other = key === doc.uri ? doc : await workspace.docAt(key);
+              lines = other ? other.src.split(/\r?\n/) : [];
+              linesByUri.set(key, lines);
+            }
+            return (lines[location.range.start.line]?.[location.range.start.character] ?? '') === '$';
+          };
+          for (const location of (await referencesTo(doc, target, token)).filter((found) => !workspace.isFixed(found.uri.toString()))) {
+            const moved = to && location.uri.toString() === from!.toString() ? to : location.uri;
+            edit.replace(moved, location.range, (await startsWithDollar(location) ? '$' : '') + name);
+          }
+          return edit;
+        },
+      };
+    })()),
 
     vscode.commands.registerCommand('openphp.changeSignature', async () => {
       const editor = vscode.window.activeTextEditor;
@@ -1770,12 +1800,12 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
         title: vscode.l10n.t('Change Signature: {0}', label),
         prompt: vscode.l10n.t('Edit, reorder, rename, add, or remove parameters (comma-separated).'),
         value: span.text.replace(/\s+/g, ' ').trim(),
-        validateInput: (value) => (parseSignatureInput(fn, declDoc.src, value) ? undefined : vscode.l10n.t('Enter a valid PHP parameter list.')),
+        validateInput: (value) => (parseSignatureInput(fn, value) ? undefined : vscode.l10n.t('Enter a valid PHP parameter list.')),
       });
       if (edited === undefined) {
         return;
       }
-      const parsed = parseSignatureInput(fn, declDoc.src, edited);
+      const parsed = parseSignatureInput(fn, edited);
       if (!parsed) {
         return;
       }
@@ -1806,7 +1836,7 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
       const cancelled = await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Updating call sites for {0}', label), cancellable: true },
         async (_progress, token) => {
-          await workspace.eachMentioning(callNames(sym), token, (other) => {
+          await workspace.eachMentioning(callNamesFor(sym), token, (other) => {
             if (!seen.has(other.uri) && !workspace.isFixed(other.uri)) {
               seen.add(other.uri);
               callDocs.push(other);

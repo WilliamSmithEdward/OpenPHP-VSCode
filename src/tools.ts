@@ -15,9 +15,10 @@ import type { Edit } from './core/actions';
 import { globToRegExp, matchesAny } from './core/glob';
 import { openDoc } from './core/service';
 import { fixerEdits, phpcsReport, phpstanReport, psalmReport, rewriteEdits, type ToolReport } from './core/tools';
+import { uriKey } from './workspace';
 
 /** A command line split into its words. Double quotes keep a word with spaces together. */
-export function words(command: string): string[] {
+function words(command: string): string[] {
   return [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((match) => match[1] ?? match[2]);
 }
 
@@ -83,7 +84,7 @@ interface Analyzer {
   read(output: string): ToolReport | undefined;
 }
 
-export const ANALYZERS: Analyzer[] = [
+const ANALYZERS: Analyzer[] = [
   {
     name: 'PHPStan', section: 'phpstan', bin: 'phpstan', configs: ['phpstan.neon', 'phpstan.neon.dist', 'phpstan.dist.neon'],
     args: (paths) => ['analyse', '--error-format=json', '--no-progress', '--no-interaction', ...paths], read: phpstanReport,
@@ -151,6 +152,9 @@ function run(
   active?: Set<ReturnType<typeof spawn>>,
   timeoutMs?: number,
 ): Promise<Ran> {
+  if (token?.isCancellationRequested) {
+    return Promise.resolve({ stdout: '', stderr: '', code: null });
+  }
   return new Promise((resolve) => {
     const child = spawn(command[0], [...command.slice(1), ...args], { cwd, windowsHide: true });
     active?.add(child);
@@ -210,7 +214,6 @@ const RECHECK_LIMIT = 25;
 const DISK_DEBOUNCE_MS = 400;
 const RECENT_SAVE_MS = 1500;
 const IS_WIN = process.platform === 'win32';
-const uriKey = (uri: string): string => (IS_WIN ? uri.toLowerCase() : uri);
 
 /** Removes diagnostics for a file or every file under a deleted/moved folder. */
 function deleteTree(problems: vscode.DiagnosticCollection, uri: vscode.Uri): void {

@@ -389,7 +389,6 @@ async function laravelNames(workspace: Workspace, document: vscode.TextDocument,
   } else if (at.kind === 'strings') {
     at.entry?.strings?.forEach((name) => add(name, vscode.CompletionItemKind.Value, undefined));
     // A data file is beside the ide.json, or in the project's root when written with a leading `/`.
-    const top = vscode.workspace.getWorkspaceFolder(document.uri)?.uri;
     const written = at.entry?.dataFile;
     const data = written && (written.startsWith('/') ? top && vscode.Uri.joinPath(top, written) : at.folder && vscode.Uri.joinPath(at.folder, written));
     if (data) {
@@ -406,7 +405,6 @@ async function laravelNames(workspace: Workspace, document: vscode.TextDocument,
     }
   } else if (at.kind === 'files') {
     // A folder starting with `/` is in the project's root; any other is beside the ide.json that names it.
-    const top = vscode.workspace.getWorkspaceFolder(document.uri)?.uri;
     for (const written of at.entry?.directories ?? at.directories ?? []) {
       const folder = written.startsWith('/') ? top && vscode.Uri.joinPath(top, written) : at.folder && vscode.Uri.joinPath(at.folder, written);
       const files = folder ? await vscode.workspace.findFiles(new vscode.RelativePattern(folder, at.entry?.recursive === false ? '*' : '**/*'), undefined, 2000) : [];
@@ -438,7 +436,6 @@ async function laravelNames(workspace: Workspace, document: vscode.TextDocument,
       new Set(routeNames(await readText(file), kind)).forEach((name) => add(name, vscode.CompletionItemKind.Reference, undefined, file));
     }
   } else {
-    const top = vscode.workspace.getWorkspaceFolder(document.uri)?.uri;
     const seen = new Set<string>();
     for (const file of top ? [vscode.Uri.joinPath(top, '.env'), vscode.Uri.joinPath(top, '.env.example')] : []) {
       envNames(await readText(file)).filter((name) => !seen.has(name)).forEach((name) => {

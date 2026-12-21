@@ -26,6 +26,10 @@ const unescape = (text: string): string => text.replace(/&(#x[0-9a-f]+|#\d+|\w+)
  * CDATA. It is not a general XML parser; it has no DTDs and no namespaces
  * beyond keeping a prefixed name whole. Throws when the text is not that.
  */
+const XML_OPEN = /<([\w:.-]+)/y;
+const XML_ATTR = /\s*([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+const XML_CLOSE = /\s*(\/?)>/y;
+
 export function parseXml(src: string): Xml {
   let at = 0;
   const fail = (): never => {
@@ -35,28 +39,25 @@ export function parseXml(src: string): Xml {
     if (depth > 512) {
       fail();
     }
-    const open = /<([\w:.-]+)/y;
-    open.lastIndex = at;
-    const name = open.exec(src)?.[1] ?? fail();
-    at = open.lastIndex;
+    XML_OPEN.lastIndex = at;
+    const name = XML_OPEN.exec(src)?.[1] ?? fail();
+    at = XML_OPEN.lastIndex;
     // Attribute names come off the wire: gathered as entries and made into own properties at once, so a name such as
     // `__proto__` is an attribute like any other and never reaches an object's prototype.
     const attrs: [string, string][] = [];
     for (;;) {
-      const attr = /\s*([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
-      attr.lastIndex = at;
-      const found = attr.exec(src);
+      XML_ATTR.lastIndex = at;
+      const found = XML_ATTR.exec(src);
       if (!found) {
         break;
       }
       attrs.push([found[1], unescape(found[2] ?? found[3])]);
-      at = attr.lastIndex;
+      at = XML_ATTR.lastIndex;
     }
     const node: Xml = { name, attrs: Object.fromEntries(attrs), children: [], text: '' };
-    const close = /\s*(\/?)>/y;
-    close.lastIndex = at;
-    const closed = close.exec(src) ?? fail();
-    at = close.lastIndex;
+    XML_CLOSE.lastIndex = at;
+    const closed = XML_CLOSE.exec(src) ?? fail();
+    at = XML_CLOSE.lastIndex;
     if (closed[1]) {
       return node;
     }

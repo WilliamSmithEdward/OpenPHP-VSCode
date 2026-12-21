@@ -9,7 +9,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { magentoXml } from './core/magento';
 import { indexDoc } from './core/service';
 import type { FileInfo } from './core/symbols';
-import { wordFilterAndLines } from './core/words';
+import { lineStartsOf, wordFilterAndLines } from './core/words';
 
 export interface WorkerInput {
   files: { uri: string; fsPath: string }[];
@@ -33,14 +33,6 @@ const BATCH_SIZE = 64;
 const WORKER_IO_CONCURRENCY = 8;
 const isMagentoXml = (uri: string): boolean => /\/(di|extension_attributes|events)\.xml$/i.test(uri);
 const decoder = new TextDecoder();
-
-function lineStartsOf(src: string): Int32Array {
-  const starts: number[] = [0];
-  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
-    starts.push(i + 1);
-  }
-  return Int32Array.from(starts);
-}
 
 async function run(): Promise<void> {
   const port = parentPort;

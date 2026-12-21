@@ -21,7 +21,6 @@ interface SettingState {
 
 export interface SettingsHandle {
   disposables: vscode.Disposable[];
-  open(query?: string): void;
   isOpen(): boolean;
 }
 
@@ -299,7 +298,6 @@ export function registerSettings(context: vscode.ExtensionContext): SettingsHand
       folderListener,
       { dispose: () => panel?.dispose() },
     ],
-    open,
     isOpen: () => panel !== undefined,
   };
 }

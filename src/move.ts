@@ -158,10 +158,13 @@ export function namespaceAt(doc: Doc, offset: number): Name | undefined {
  * when the new one is not there yet: `openphp.files.moveWithNamespace` says whether to ask. `at` is the file
  * the rename was asked in. Throws, with the reason, where the rename cannot be made; empty when the user says no.
  */
+const PHP_NAMESPACE = /^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*(\\[A-Za-z_\x80-\uffff][\w\x80-\uffff]*)*$/;
+const PHP_IDENT = /^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*$/;
+
 export async function namespaceRenamed(workspace: Workspace, at: vscode.Uri, was: string, written: string): Promise<vscode.WorkspaceEdit> {
   const will = written.replace(/^\\/, '');
   const edit = new vscode.WorkspaceEdit();
-  if (!/^[A-Za-z_\x80-￿][\w\x80-￿]*(\\[A-Za-z_\x80-￿][\w\x80-￿]*)*$/.test(will)) {
+  if (!PHP_NAMESPACE.test(will)) {
     throw new Error(vscode.l10n.t("'{0}' is not a valid PHP namespace.", written));
   }
   if (will.toLowerCase() === was.toLowerCase()) {
@@ -252,9 +255,13 @@ export async function namespaceRenamed(workspace: Workspace, at: vscode.Uri, was
  * namespace PSR-4 would not find; undefined where the file is not one PSR-4 places or a name could not keep its meaning.
  */
 export async function namespaceFix(workspace: Workspace, uri: vscode.Uri, namespace: string): Promise<vscode.WorkspaceEdit | undefined> {
+  const clean = namespace.trim().replace(/^\\/, '');
+  if (!PHP_NAMESPACE.test(clean)) {
+    return undefined;
+  }
   workspace.flush();
   const doc = await workspace.docAt(uri.toString());
-  const made = doc && await namespaced(workspace, [{ doc, namespace }]);
+  const made = doc && await namespaced(workspace, [{ doc, namespace: clean }]);
   return made && made.files > 0 ? made.edit : undefined;
 }
 
@@ -319,7 +326,7 @@ async function update(workspace: Workspace, files: readonly { oldUri: vscode.Uri
  */
 async function classRenamed(workspace: Workspace, oldUri: vscode.Uri, newUri: vscode.Uri): Promise<vscode.WorkspaceEdit | undefined> {
   const [was, will] = [stem(oldUri), stem(newUri)];
-  if (!isPhp(oldUri) || !isPhp(newUri) || was === will || !/^[A-Za-z_\x80-￿][\w\x80-￿]*$/.test(will)
+  if (!isPhp(oldUri) || !isPhp(newUri) || was === will || !PHP_IDENT.test(will)
     || setting(newUri, 'renameClass') === 'never') {
     return undefined;
   }

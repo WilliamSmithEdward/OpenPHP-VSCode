@@ -6,25 +6,11 @@ import {
 } from './lm';
 import { parseProfile } from './profile';
 import { openDoc, Service } from './service';
+import { lineAtOffset, lineStartsOf } from './words';
 
 const lineFinder = (src: string): ((offset: number) => number) => {
-  const starts = [0];
-  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
-    starts.push(i + 1);
-  }
-  return (offset) => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (starts[mid] <= offset) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-    return low;
-  };
+  const starts = lineStartsOf(src);
+  return (offset) => lineAtOffset(starts, offset);
 };
 
 describe('lm core helpers', () => {
@@ -174,5 +160,56 @@ add_action('my_plugin_init', 'on_init');
     const cut = truncateOutput(long, 200);
     expect(cut.length).toBeLessThan(260);
     expect(cut).toContain('truncated');
+
+    // Guard small maxChars <= 80 against negative slice indices.
+    expect(truncateOutput(long, 50).length).toBeLessThanOrEqual(50);
+  });
+
+  test('formatOutline omits bogus aliases on unaliased PascalCase and global imports', () => {
+    const src = `<?php
+namespace App;
+use App\\Model\\User;
+use App\\Model\\Order as SalesOrder;
+use function strlen;
+use const PHP_EOL;
+class Demo {}
+`;
+    const doc = openDoc('file:///app/src/Demo.php', src);
+    const out = formatOutline(doc, lineFinder(src), 'src/Demo.php');
+    expect(out).toContain('App\\Model\\User');
+    expect(out).not.toContain('App\\Model\\User as user');
+    expect(out).toContain('App\\Model\\Order as salesorder');
+    expect(out).toContain('function strlen');
+    expect(out).not.toContain('function strlen as strlen');
+    expect(out).toContain('const PHP_EOL');
+    expect(out).not.toContain('const PHP_EOL as PHP_EOL');
+  });
+
+  test('frameworkMap includes listener-only WordPress hooks and inspectType resolves method calls', () => {
+    const index = new Index();
+    const hookDoc = openDoc('file:///app/src/Plugin.php', `<?php
+add_action('init', 'my_init');
+`);
+    const typeSrc = `<?php
+namespace App;
+class Result { public function value(): string { return ''; } }
+class Maker { public function make(): Result { return new Result(); } }
+function go(Maker $m): void {
+    $m->make();
+}
+`;
+    const typeDoc = openDoc('file:///app/src/Maker.php', typeSrc);
+    index.set(hookDoc.info);
+    index.set(typeDoc.info);
+
+    const hooks = frameworkMap(index, { kind: 'hook', query: 'init' });
+    expect(hooks).toHaveLength(1);
+    expect(hooks[0].detail).toBe('uses');
+
+    const service = new Service(index);
+    const callOffset = typeSrc.indexOf('make();') + 1;
+    const inspected = inspectType(service, { doc: typeDoc, offset: callOffset });
+    expect(inspected?.classSym?.fqn).toBe('App\\Result');
+    expect(inspected?.members.map((m) => m.name)).toContain('value');
   });
 });

@@ -225,11 +225,17 @@ export function magentoXml(uri: string, xml: string): FileInfo | undefined {
  * - `<preference for="I" type="C">`: binds interface/class `I` to implementation `C`.
  * - `<type name="T"><plugin name="p" type="P"/></type>`: links interceptor plugin `P` to target `T` (unless disabled).
  */
+const DI_ATTR_PATTERNS: Record<'name' | 'type' | 'for', RegExp> = {
+  name: /\sname\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1/,
+  type: /\stype\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1/,
+  for: /\sfor\s*=\s*(["'])\\?([A-Za-z_][\w\\]*)\1/,
+};
+
 export function virtualTypes(uri: string, xml: string): FileInfo {
   const info = emptyInfo(uri);
   const live = uncommented(xml);
-  const attrOf = (tag: string, offset: number, wanted: string): { value: string; start: number } | undefined => {
-    const found = new RegExp(`\\s${wanted}\\s*=\\s*(["'])\\\\?([A-Za-z_][\\w\\\\]*)\\1`).exec(tag);
+  const attrOf = (tag: string, offset: number, wanted: 'name' | 'type' | 'for'): { value: string; start: number } | undefined => {
+    const found = DI_ATTR_PATTERNS[wanted].exec(tag);
     return found ? { value: found[2], start: offset + found.index + found[0].length - 1 - found[2].length } : undefined;
   };
   for (const tag of live.matchAll(/<virtualType\b[^>]*>/g)) {

@@ -448,9 +448,25 @@ class Session implements vscode.DebugAdapter {
     setVariable: async (args) => {
       const ref = this.frame(args.variablesReference);
       // An element or property is named by the full name the engine gave it inside what holds it.
-      const children = ref.fullname === undefined ? undefined
-        : ref.loaded ?? (await ref.engine.send('property_get', { d: ref.depth, c: ref.context, n: ref.fullname })).children[0]?.children ?? [];
-      const name = children ? children.find((child) => child.name === 'property' && child.attrs.name === args.name)?.attrs.fullname : args.name;
+      let name: string | undefined = ref.fullname === undefined ? args.name : undefined;
+      if (ref.fullname !== undefined) {
+        const findIn = (nodes: Xml[]): string | undefined =>
+          nodes.find((child) => child.name === 'property' && child.attrs.name === args.name)?.attrs.fullname;
+        if (ref.loaded) {
+          name = findIn(ref.loaded);
+        } else {
+          const perPage = Math.max(this.pageSize(), 1);
+          const maxPages = Math.min(Math.max(Math.ceil((ref.count ?? perPage) / perPage), 1), 100);
+          for (let page = 0; page < maxPages && !name; page++) {
+            const response = await ref.engine.send('property_get', { d: ref.depth, c: ref.context, n: ref.fullname, ...(page > 0 ? { p: page } : {}) });
+            const props = response.children[0]?.children ?? [];
+            name = findIn(props);
+            if (props.length < perPage) {
+              break;
+            }
+          }
+        }
+      }
       if (!name) {
         throw new Error(vscode.l10n.t('{0} cannot be named to the engine.', args.name));
       }
@@ -848,7 +864,7 @@ class Session implements vscode.DebugAdapter {
       `-dxdebug.mode=${profile ? 'debug,profile' : 'debug'}`, '-dxdebug.start_with_request=yes', `-dxdebug.client_port=${this.port}`,
       ...(profile ? [`-dxdebug.output_dir=${toServerPath(output, args.pathMappings)}`, `-dxdebug.profiler_output_name=cachegrind.out.${stamp}.%p`] : []),
       ...(program ? [toServerPath(program, args.pathMappings), ...(args.args ?? [])] : ['-S', args.serve!, '-t', args.documentRoot ?? '.']),
-    ], { cwd: args.cwd ?? folder?.uri.fsPath, env: { ...process.env, ...args.env } });
+    ], { cwd: args.cwd ?? folder?.uri.fsPath, env: { ...process.env, ...args.env }, windowsHide: true });
     this.child = child;
     if (!program) {
       this.output('console', `${vscode.l10n.t('Serving on http://{0}. Each request the server answers is debugged.', args.serve!)}\n`);

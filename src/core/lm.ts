@@ -7,7 +7,7 @@ import { pathAt } from './ast';
 import type { Index } from './index';
 import type { KeyKind, KeyUse } from './keys';
 import { formatBytes, formatCost, type Profile, type ProfiledFunction } from './profile';
-import type { Doc, Service, Span } from './service';
+import { classParts, shown, type Doc, type Service, type Span } from './service';
 import type { Sym } from './symbols';
 
 const DEFAULT_MAX_CHARS = 16_000;
@@ -17,14 +17,16 @@ export function truncateOutput(text: string, maxChars = DEFAULT_MAX_CHARS): stri
   if (text.length <= maxChars) {
     return text;
   }
-  const cut = text.lastIndexOf('\n', maxChars - 80);
-  const head = text.slice(0, cut > 0 ? cut : maxChars - 80);
+  const budget = maxChars - 80;
+  if (budget <= 0) {
+    return text.slice(0, Math.max(0, maxChars));
+  }
+  const cut = text.lastIndexOf('\n', budget);
+  const head = text.slice(0, cut > 0 ? cut : budget);
   return `${head}\n... (truncated, ${text.length - head.length} more characters; narrow your query or lower limit)`;
 }
 
 const isVendorUri = (uri: string): boolean => /(?:^|\/)vendor\//i.test(uri);
-
-const cleanType = (type: string | undefined): string => (type ? type.replace(/^(\??)\\/, '$1') : '');
 
 /** Formats a symbol's compact 1-line signature for agent consumption. */
 export function formatSymbolSignature(sym: Sym): string {
@@ -32,22 +34,23 @@ export function formatSymbolSignature(sym: Sym): string {
   const dep = sym.deprecated ? ' [deprecated]' : '';
   if (sym.kind === 'function' || sym.kind === 'method') {
     const params = (sym.params ?? []).map((p) => {
-      const t = p.declared ? `${cleanType(p.declared)} ` : '';
+      const rawType = p.declared ?? p.type;
+      const t = rawType ? `${shown(rawType)} ` : '';
       const prefix = `${p.byRef ? '&' : ''}${p.variadic ? '...' : ''}`;
       const def = p.default !== undefined ? ` = ${p.default}` : '';
       return `${t}${prefix}${p.name}${def}`;
     }).join(', ');
-    const ret = sym.type ? `: ${cleanType(sym.type)}` : '';
+    const ret = sym.type ? `: ${shown(sym.type)}` : '';
     const name = sym.container ? `${sym.container}::${sym.name}` : sym.fqn;
     return `${mods}function ${name}(${params})${ret}${dep}`;
   }
   if (sym.kind === 'property') {
-    const t = sym.type ? `${cleanType(sym.type)} ` : '';
+    const t = sym.type ? `${shown(sym.type)} ` : '';
     const name = sym.container ? `${sym.container}::$${sym.name}` : `$${sym.name}`;
     return `${mods}${t}${name}${dep}`;
   }
   if (sym.kind === 'const' || sym.kind === 'classConst' || sym.kind === 'case') {
-    const t = sym.type ? `${cleanType(sym.type)} ` : '';
+    const t = sym.type ? `${shown(sym.type)} ` : '';
     const val = sym.value !== undefined ? ` = ${sym.value}` : '';
     const name = sym.container ? `${sym.container}::${sym.name}` : sym.fqn;
     const kw = sym.kind === 'case' ? 'case' : 'const';
@@ -94,6 +97,8 @@ export function findSymbols(index: Index, query: string, options: FindSymbolsOpt
     return true;
   };
 
+  const skip = (uri: string): boolean => (!includeStubs && isStub(uri)) || (!includeVendor && isVendorUri(uri));
+
   // Support `Class::member` or `Class->member` queries directly.
   const memberMatch = /^(.+?)(?:::|->)(\$?[A-Za-z_\x80-\xff][\w\x80-\xff]*)(?:\(\))?$/.exec(trimmed);
   if (memberMatch) {
@@ -101,8 +106,15 @@ export function findSymbols(index: Index, query: string, options: FindSymbolsOpt
     const memberName = memberMatch[2].replace(/^\$/, '');
     const memberLower = memberName.toLowerCase();
     let classes = index.lookup('class', classQuery);
-    if (classes.length === 0) {
-      classes = index.search(classQuery, 20).filter((s) => !s.container && (s.kind === 'class' || s.kind === 'interface' || s.kind === 'trait' || s.kind === 'enum') && s.name.toLowerCase() === classQuery.toLowerCase());
+    if (classes.length === 0 && !classQuery.includes('\\') && classQuery.length > 0) {
+      const classLower = classQuery.toLowerCase();
+      const matched: Sym[] = [];
+      index.eachInitial('class', classLower.charCodeAt(0), (s) => {
+        if (s.name.toLowerCase() === classLower && !skip(s.uri)) {
+          matched.push(s);
+        }
+      });
+      classes = matched;
     }
     const hits: Sym[] = [];
     const seen = new Set<string>();
@@ -135,8 +147,8 @@ export function findSymbols(index: Index, query: string, options: FindSymbolsOpt
     return exact.slice(0, limit);
   }
 
-  // Fallback to Index.search (project-first ranking).
-  const raw = index.search(trimmed, Math.min(limit * 4, 200));
+  // Fallback to Index.search (passing `skip` so stubs/vendor do not crowd out project symbols).
+  const raw = index.search(trimmed, Math.min(limit * 4, 200), skip);
   const filtered = raw.filter(allowed);
   filtered.sort((a, b) => {
     const rank = (s: Sym): number => (isStub(s.uri) ? 2 : isVendorUri(s.uri) ? 1 : 0);
@@ -158,13 +170,16 @@ export function formatOutline(doc: Doc, lineOf: (offset: number) => number, file
       namespaces.add(ctx.namespace);
     }
     for (const [alias, fqn] of ctx.uses.class) {
-      imports.push(fqn.endsWith(`\\${alias}`) || fqn.toLowerCase() === alias.toLowerCase() ? fqn : `${fqn} as ${alias}`);
+      const short = fqn.slice(fqn.lastIndexOf('\\') + 1);
+      imports.push(short.toLowerCase() === alias ? fqn : `${fqn} as ${alias}`);
     }
     for (const [alias, fqn] of ctx.uses.function) {
-      imports.push(`function ${fqn}${fqn.toLowerCase().endsWith(`\\${alias}`) ? '' : ` as ${alias}`}`);
+      const short = fqn.slice(fqn.lastIndexOf('\\') + 1);
+      imports.push(short.toLowerCase() === alias ? `function ${fqn}` : `function ${fqn} as ${alias}`);
     }
     for (const [alias, fqn] of ctx.uses.const) {
-      imports.push(`const ${fqn}${fqn.endsWith(`\\${alias}`) ? '' : ` as ${alias}`}`);
+      const short = fqn.slice(fqn.lastIndexOf('\\') + 1);
+      imports.push(short === alias ? `const ${fqn}` : `const ${fqn} as ${alias}`);
     }
   }
   if (namespaces.size > 0) {
@@ -292,8 +307,17 @@ export function inspectType(
       symbol = resolved.syms[0];
     }
     const path = pathAt(target.doc.program, target.offset);
-    const exprNode = path.at(-1);
-    const inferred = exprNode ? service.typeOf(target.doc, exprNode) : undefined;
+    const leaf = path.at(-1);
+    const parent = path.length >= 2 ? path[path.length - 2] : undefined;
+    const grand = path.length >= 3 ? path[path.length - 3] : undefined;
+    // Evaluate typeOf on the enclosing Call/Member/Static/New expression rather than a bare Ident/Name leaf.
+    const exprNode = leaf && (leaf.kind === 'Ident' || leaf.kind === 'Name')
+      ? (grand?.kind === 'Call' && grand.callee === parent ? grand
+        : parent?.kind === 'Call' && parent.callee === leaf ? parent
+          : parent?.kind === 'New' && parent.class === leaf ? parent
+            : parent?.kind === 'Member' || parent?.kind === 'Static' ? parent : leaf)
+      : leaf;
+    const inferred = resolved?.type ?? (exprNode ? service.typeOf(target.doc, exprNode) : undefined);
     if (inferred) {
       resolvedType = inferred;
     }
@@ -303,12 +327,9 @@ export function inspectType(
     } else if (!resolvedType && symbol?.type) {
       resolvedType = symbol.type;
     }
-    // Extract class name from resolved type (e.g. `\App\Models\User|null` -> `App\Models\User`).
+    // Extract class name from resolved type via classParts (handles unions, intersections, DNF, generics, skips arrays).
     if (!classFqn && resolvedType) {
-      const part = resolvedType.split(/[|&]/).map((p) => p.trim().replace(/^\?/, '')).find((p) => p.startsWith('\\'));
-      if (part) {
-        classFqn = part.slice(1).replace(/<.*$/, '');
-      }
+      classFqn = classParts(resolvedType)[0];
     }
   } else if (target.fqn) {
     classFqn = target.fqn.trim().replace(/^\\/, '');
@@ -362,7 +383,7 @@ export function frameworkMap(
       : [];
 
   for (const k of keyKinds) {
-    const names = index.definedKeys(k);
+    const names = index.allKeys(k);
     for (const name of names) {
       if (query && !name.toLowerCase().includes(query)) {
         continue;
@@ -386,41 +407,37 @@ export function frameworkMap(
   }
 
   if (kind === 'magento-preference' || kind === 'all') {
-    for (const [uri, info] of index.files) {
-      for (const pref of info.preferences ?? []) {
-        if (query && !pref.for.toLowerCase().includes(query) && !pref.type.toLowerCase().includes(query)) {
-          continue;
-        }
-        out.push({
-          kind: 'magento-preference',
-          name: pref.for,
-          detail: `-> ${pref.type}`,
-          uri,
-          span: { start: pref.start, end: pref.end },
-        });
-        if (out.length >= limit) {
-          return out;
-        }
+    for (const pref of index.allPreferences()) {
+      if (query && !pref.for.toLowerCase().includes(query) && !pref.type.toLowerCase().includes(query)) {
+        continue;
+      }
+      out.push({
+        kind: 'magento-preference',
+        name: pref.for,
+        detail: `-> ${pref.type}`,
+        uri: pref.uri,
+        span: { start: pref.start, end: pref.end },
+      });
+      if (out.length >= limit) {
+        return out;
       }
     }
   }
 
   if (kind === 'magento-plugin' || kind === 'all') {
-    for (const [uri, info] of index.files) {
-      for (const plug of info.plugins ?? []) {
-        if (query && !plug.target.toLowerCase().includes(query) && !plug.plugin.toLowerCase().includes(query) && !plug.name.toLowerCase().includes(query)) {
-          continue;
-        }
-        out.push({
-          kind: 'magento-plugin',
-          name: plug.target,
-          detail: `plugin ${plug.name} (${plug.plugin})`,
-          uri,
-          span: { start: plug.start, end: plug.end },
-        });
-        if (out.length >= limit) {
-          return out;
-        }
+    for (const plug of index.allPlugins()) {
+      if (query && !plug.target.toLowerCase().includes(query) && !plug.plugin.toLowerCase().includes(query) && !plug.name.toLowerCase().includes(query)) {
+        continue;
+      }
+      out.push({
+        kind: 'magento-plugin',
+        name: plug.target,
+        detail: `plugin ${plug.name} (${plug.plugin})`,
+        uri: plug.uri,
+        span: { start: plug.start, end: plug.end },
+      });
+      if (out.length >= limit) {
+        return out;
       }
     }
   }

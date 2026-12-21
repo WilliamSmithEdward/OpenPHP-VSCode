@@ -140,6 +140,40 @@ export class Index {
     });
   }
 
+  /** All indexed key names of `kind` (declared or used), each once. */
+  allKeys(kind: KeyKind): string[] {
+    const out: string[] = [];
+    for (const uses of this.keyTable.values()) {
+      const { use } = uses[0];
+      if (use.kind === kind && use.name) {
+        out.push(use.name);
+      }
+    }
+    return out;
+  }
+
+  /** All indexed Magento DI preferences across the workspace. */
+  allPreferences(): MagentoPreference[] {
+    const out: MagentoPreference[] = [];
+    for (const list of this.preferenceTable.values()) {
+      for (const pref of list) {
+        out.push(pref);
+      }
+    }
+    return out;
+  }
+
+  /** All indexed Magento DI plugins across the workspace. */
+  allPlugins(): MagentoPlugin[] {
+    const out: MagentoPlugin[] = [];
+    for (const list of this.pluginsByTarget.values()) {
+      for (const plug of list) {
+        out.push(plug);
+      }
+    }
+    return out;
+  }
+
   /** Clears derived cross-file caches without allocating fresh maps/objects when already empty. */
   private resetCaches(): void {
     if (this.memberCache.size > 0) {
@@ -237,7 +271,12 @@ export class Index {
     }
     for (const attribute of info.extensions ?? []) {
       const key = attribute.for.toLowerCase();
-      this.extensionTable.set(key, [...this.extensionTable.get(key) ?? [], attribute]);
+      const list = this.extensionTable.get(key);
+      if (list) {
+        list.push(attribute);
+      } else {
+        this.extensionTable.set(key, [attribute]);
+      }
     }
     for (const pref of info.preferences ?? []) {
       const key = pref.for.toLowerCase();

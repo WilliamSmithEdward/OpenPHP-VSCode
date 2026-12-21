@@ -16,7 +16,7 @@ import { magentoXml, type ExtensionAttribute, type MagentoPlugin, type MagentoPr
 import type { MetaOverride } from './core/meta';
 import { indexDoc, openDoc, Service, type Doc, type Span } from './core/service';
 import type { FileInfo, NameContext, Sym } from './core/symbols';
-import { mayMentionHash, wordFilter, wordFilterAndLines, wordHashes } from './core/words';
+import { lineAtOffset, lineStartsOf, mayMentionHash, wordFilter, wordFilterAndLines, wordHashes } from './core/words';
 import type { WorkerInput, WorkerMessage } from './index-worker';
 import { archives, PHAR, pharUri } from './phar';
 
@@ -70,27 +70,35 @@ const decoder = new TextDecoder();
 export type Text = Pick<Doc, 'src'>;
 const lineStarts = new WeakMap<Text, Int32Array>();
 
-/** Offset of the start of each line in `src`. */
-export function lineStartsOf(src: string): Int32Array {
-  const starts: number[] = [0];
-  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
-    starts.push(i + 1);
+export { lineStartsOf };
+
+/** Normalizes a URI string for case-insensitive comparison on Windows. */
+export const uriKey = (uri: string): string => (process.platform === 'win32' ? uri.toLowerCase() : uri);
+
+/** Cached line-start offsets for a document. */
+export function lineStartsFor(doc: Text): Int32Array {
+  let starts = lineStarts.get(doc);
+  if (!starts) {
+    starts = lineStartsOf(doc.src);
+    lineStarts.set(doc, starts);
   }
-  return Int32Array.from(starts);
+  return starts;
+}
+
+/** Extracts a single 0-based line's text (without trailing CR/LF) without splitting the whole file. */
+export function lineTextAt(doc: Text, line: number): string {
+  const starts = lineStartsFor(doc);
+  if (line < 0 || line >= starts.length) {
+    return '';
+  }
+  const start = starts[line];
+  const end = line + 1 < starts.length ? starts[line + 1] - 1 : doc.src.length;
+  return doc.src.slice(start, end > start && doc.src.charCodeAt(end - 1) === 13 ? end - 1 : end);
 }
 
 function rangeFromLines(starts: ArrayLike<number>, span: Span): vscode.Range {
   const position = (offset: number): vscode.Position => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      if (starts[middle] <= offset) {
-        low = middle;
-      } else {
-        high = middle - 1;
-      }
-    }
+    const low = lineAtOffset(starts, offset);
     return new vscode.Position(low, offset - starts[low]);
   };
   return new vscode.Range(position(span.start), position(span.end));
@@ -98,12 +106,7 @@ function rangeFromLines(starts: ArrayLike<number>, span: Span): vscode.Range {
 
 /** A span of a file as an editor range. The file need not be open, or parsed. */
 export function rangeOf(doc: Text, span: Span): vscode.Range {
-  let starts = lineStarts.get(doc);
-  if (!starts) {
-    starts = lineStartsOf(doc.src);
-    lineStarts.set(doc, starts);
-  }
-  return rangeFromLines(starts, span);
+  return rangeFromLines(lineStartsFor(doc), span);
 }
 
 export class Workspace implements vscode.Disposable {
@@ -174,10 +177,8 @@ export class Workspace implements vscode.Disposable {
     const deleted = new Set<string>();
     let settle: ReturnType<typeof setTimeout> | undefined;
     /** Whether a folder in the set holds the URI. */
-    const isWin = process.platform === 'win32';
-    const normUri = (u: string): string => (isWin ? u.toLowerCase() : u);
     const within = (folders: Set<string>, uri: string): boolean => {
-      const normalized = normUri(uri);
+      const normalized = uriKey(uri);
       for (let slash = normalized.lastIndexOf('/'); slash > 0; slash = normalized.lastIndexOf('/', slash - 1)) {
         if (folders.has(normalized.slice(0, slash))) {
           return true;
@@ -187,7 +188,7 @@ export class Workspace implements vscode.Disposable {
     };
     const settled = async (): Promise<void> => {
       const gone = new Set(deleted);
-      const goneNorm = new Set([...gone].map(normUri));
+      const goneNorm = new Set([...gone].map(uriKey));
       deleted.clear();
       const uris = new Set(created);
       created.clear();
@@ -208,7 +209,7 @@ export class Workspace implements vscode.Disposable {
         }
       }
       // A folder inside another new one is searched with it.
-      const urisNorm = new Set([...uris].map(normUri));
+      const urisNorm = new Set([...uris].map(uriKey));
       for (const uri of [...uris].filter((text) => !within(urisNorm, text)).map((text) => vscode.Uri.parse(text))) {
         const stat = await Promise.resolve(vscode.workspace.fs.stat(uri)).catch(() => undefined);
         if (stat && stat.type & vscode.FileType.Directory) {
@@ -476,15 +477,13 @@ export class Workspace implements vscode.Disposable {
     if (folderUri.scheme !== 'file') {
       return;
     }
-    const isWin = process.platform === 'win32';
-    const normUri = (u: string): string => (isWin ? u.toLowerCase() : u);
-    const prefix = `${normUri(folderUri.toString())}/`;
+    const prefix = `${uriKey(folderUri.toString())}/`;
     const maxSize = this.maxFileSize(folderUri);
     const onDisk = await this.walkLocalFiles(folderUri.fsPath);
-    const diskKeys = new Set(onDisk.map((uri) => normUri(uri.toString())));
+    const diskKeys = new Set(onDisk.map((uri) => uriKey(uri.toString())));
     let changed = false;
     for (const key of [...this.index.files.keys()]) {
-      const norm = normUri(key);
+      const norm = uriKey(key);
       if (norm.startsWith(prefix) && !this.open.has(key) && !diskKeys.has(norm)) {
         this.forget(key);
         changed = true;
@@ -587,6 +586,8 @@ export class Workspace implements vscode.Disposable {
     const doc = openDoc(key, document.getText());
     if (!document.isClosed) {
       this.open.set(key, { version: document.version, doc });
+      // Invalidate any in-flight disk indexFile() read so stale disk bytes cannot overwrite the open buffer.
+      this.reads.set(key, (this.reads.get(key) ?? 0) + 1);
     }
     this.closedDocs.delete(key);
     const starts = lineStartsOf(doc.src);
@@ -693,6 +694,9 @@ export class Workspace implements vscode.Disposable {
    * through, and parsed only when its text really holds one.
    */
   async eachMentioning(names: string[], token: vscode.CancellationToken | undefined, visit: (doc: Doc) => void, includeStubs = true): Promise<void> {
+    if (names.length === 0) {
+      return;
+    }
     this.flush();
     const wanted = [...new Set(names.map((name) => name.toLowerCase()))];
     const hashes = wanted.map(wordHashes);
@@ -730,6 +734,9 @@ export class Workspace implements vscode.Disposable {
           }
         }
         const src = document ? document.getText() : decoder.decode(await this.bytes(vscode.Uri.parse(uri)));
+        if (token?.isCancellationRequested) {
+          return;
+        }
         if (mentions(src)) {
           if (document && !document.isClosed) {
             visit(this.doc(document));
@@ -756,21 +763,19 @@ export class Workspace implements vscode.Disposable {
 
   /** Removes a file or every indexed file under a moved/deleted folder, including stale open-doc cache entries. */
   private forgetTree(uri: vscode.Uri): void {
-    const isWin = process.platform === 'win32';
-    const normUri = (u: string): string => (isWin ? u.toLowerCase() : u);
     const key = uri.toString();
-    const target = normUri(key);
+    const target = uriKey(key);
     const prefix = `${target}/`;
     this.open.delete(key);
     this.forget(key);
     for (const candidate of [...this.open.keys()]) {
-      const norm = normUri(candidate);
+      const norm = uriKey(candidate);
       if (norm === target || norm.startsWith(prefix)) {
         this.open.delete(candidate);
       }
     }
     for (const candidate of [...this.index.files.keys()]) {
-      const norm = normUri(candidate);
+      const norm = uriKey(candidate);
       if (norm === target || norm.startsWith(prefix)) {
         this.forget(candidate);
       }
@@ -791,7 +796,7 @@ export class Workspace implements vscode.Disposable {
         try {
           const st = await fh.stat();
           if (st.size > maxSize) {
-            if (this.reads.get(key) === read) {
+            if (!this.open.has(key) && this.reads.get(key) === read) {
               this.forget(key);
             }
             return;
@@ -804,7 +809,7 @@ export class Workspace implements vscode.Disposable {
       } else {
         bytes = await this.bytes(uri);
       }
-      if (this.reads.get(key) !== read) {
+      if (this.open.has(key) || this.reads.get(key) !== read) {
         return;
       }
       if (bytes.length > maxSize) {
@@ -827,7 +832,7 @@ export class Workspace implements vscode.Disposable {
         this.fileStats.set(key, fileStat);
       }
     } catch (error) {
-      if (this.reads.get(key) === read) {
+      if (!this.open.has(key) && this.reads.get(key) === read) {
         this.forget(key);
       }
       this.log.debug(`Not indexed: ${key}: ${String(error)}`);
@@ -841,7 +846,7 @@ export class Workspace implements vscode.Disposable {
       return;
     }
     const cpus = os.cpus().length;
-    const workerCount = Math.min(4, Math.max(2, cpus - 1), Math.floor(files.length / 100));
+    const workerCount = Math.min(4, cpus - 1, Math.floor(files.length / 100));
     if (workerCount < 2) {
       await runPool(files, CONCURRENCY, (uri) => this.indexFile(uri, maxSize));
       return;
@@ -913,6 +918,12 @@ export class Workspace implements vscode.Disposable {
             }
           });
         });
+        // Remove stale entries for files the worker skipped (oversized or vanished mid-scan).
+        for (const [uri, expected] of expectedReads) {
+          if (!completed.has(uri) && !this.open.has(uri) && this.reads.get(uri) === expected) {
+            this.forget(uri);
+          }
+        }
       } catch (error) {
         if (this.disposed) {
           return;

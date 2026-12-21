@@ -7,10 +7,11 @@
 import * as vscode from 'vscode';
 import { fill, fillStub, plan, type Generation, type Parameter } from './core/codegen';
 import { ideSources } from './idejson';
+import { activeFolder } from './launchpad';
 import type { Workspace } from './workspace';
 
 /** What a caller already knows; anything missing is asked for. The integration suite answers everything this way. */
-export interface TemplateRequest {
+interface TemplateRequest {
   /** The generation's id. */
   template?: string;
   name?: string;
@@ -18,12 +19,6 @@ export interface TemplateRequest {
   values?: Record<string, string>;
   /** Whether to overwrite a file already there, instead of asking. */
   overwrite?: boolean;
-}
-
-/** The workspace folder to generate in: the active file's, or the first. */
-function projectRoot(): vscode.WorkspaceFolder | undefined {
-  const active = vscode.window.activeTextEditor?.document.uri;
-  return (active && vscode.workspace.getWorkspaceFolder(active)) ?? vscode.workspace.workspaceFolders?.[0];
 }
 
 const exists = (uri: vscode.Uri): Thenable<boolean> => vscode.workspace.fs.stat(uri).then(() => true, () => false);
@@ -82,7 +77,7 @@ async function ask(workspace: Workspace, parameter: Parameter, values: Record<st
 
 /** Creates the files of one of the project's code templates. Returns those written. */
 async function newFromTemplate(workspace: Workspace, request: TemplateRequest = {}): Promise<vscode.Uri[]> {
-  const root = projectRoot();
+  const root = activeFolder();
   if (!root) {
     void vscode.window.showWarningMessage(vscode.l10n.t('Open a folder to create files from a template in it.'));
     return [];

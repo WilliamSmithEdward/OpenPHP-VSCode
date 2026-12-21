@@ -79,4 +79,15 @@ describe('prose', () => {
     parseDoc(`/**\n * @method a${' '.repeat(20000)}b\n */`);
     expect(performance.now() - start).toBeLessThan(200);
   });
+
+  it('parses @method with DNF return types and nested callable parameter parens', () => {
+    const parsed = parseDoc('/**\n * @method (Foo&Bar)|null filter(callable(int): bool $fn, array $opts = array())\n */');
+    expect(parsed.methods).toHaveLength(1);
+    expect(parsed.methods[0].name).toBe('filter');
+    expect(parsed.methods[0].type).toBe('(Foo&Bar)|null');
+    expect(parsed.methods[0].params).toEqual([
+      { name: '$fn', type: 'callable(int): bool' },
+      { name: '$opts', type: 'array' },
+    ]);
+  });
 });

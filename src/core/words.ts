@@ -88,3 +88,27 @@ export function mayMentionHash(filter: Uint32Array, hashes: readonly [number, nu
 export function mayMention(filter: Uint32Array, word: string): boolean {
   return mayMentionHash(filter, wordHashes(word));
 }
+
+/** Offset of the start of each 0-based line in `src`. */
+export function lineStartsOf(src: string): Int32Array {
+  const starts: number[] = [0];
+  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
+    starts.push(i + 1);
+  }
+  return Int32Array.from(starts);
+}
+
+/** 0-based line index containing `offset`, found by binary search over `starts`. */
+export function lineAtOffset(starts: ArrayLike<number>, offset: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (starts[mid] <= offset) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low;
+}
