@@ -64,10 +64,10 @@ export function splitTop(text: string, separator: string): string[] {
 }
 
 /**
- * The type at the start of a tag's text, and what follows it. A type may hold spaces inside its brackets, and
- * a callable's return type follows a colon and a space: `callable(int): bool $f`.
+ * The type at the start of a tag's text, its end offset in `text`, and what follows it.
+ * A type may hold spaces inside its brackets, and a callable's return type follows a colon and a space: `callable(int): bool $f`.
  */
-function leadingType(text: string): [type: string, rest: string] {
+export function leadingTypeSpan(text: string): { type: string; end: number; rest: string } {
   const normalized = text.replace(/\t/g, ' ');
   const words = splitTop(normalized, ' ');
   let type = words.shift() ?? '';
@@ -77,7 +77,12 @@ function leadingType(text: string): [type: string, rest: string] {
     type += ` ${word}`;
     end = normalized.indexOf(word, end) + word.length;
   }
-  return [type.replace(/\s*([|&])\s*/g, '$1'), text.slice(end).trim()];
+  return { type: type.replace(/\s*([|&])\s*/g, '$1'), end, rest: text.slice(end).trim() };
+}
+
+function leadingType(text: string): [type: string, rest: string] {
+  const { type, rest } = leadingTypeSpan(text);
+  return [type, rest];
 }
 
 /** A line that is nothing but a rule: `=====`, `-----`, `*****`. Under a line of words, Markdown reads the first two as "make that a heading". */
@@ -291,8 +296,30 @@ export function parseDoc(doc: string | undefined): DocInfo {
     } else if (/^property(-read|-write)?$/.test(name) && variable) {
       info.properties.push({ name: variable.slice(1), type });
     } else if (name === 'method') {
-      const open = text.indexOf('(');
-      const close = open >= 0 ? text.indexOf(')', open + 1) : -1;
+      // Find the top-level `(` that starts the method parameter list (skipping DNF/callable return-type parens)
+      // and its matching `)` (skipping nested parens inside callable/default parameter expressions).
+      let open = -1;
+      let close = -1;
+      let depth = 0;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '(') {
+          if (depth === 0) {
+            const before = text.slice(0, i);
+            const nameMatch = /(?:^|\s)([A-Za-z_]\w*)$/.exec(before);
+            if (nameMatch && !/^(callable|closure|static)$/i.test(nameMatch[1])) {
+              open = i;
+            }
+          }
+          depth++;
+        } else if (ch === ')' && depth > 0) {
+          depth--;
+          if (depth === 0 && open >= 0) {
+            close = i;
+            break;
+          }
+        }
+      }
       if (open > 0 && close > open) {
         let prefix = text.slice(0, open).trim();
         const isStatic = /^static\s+/.test(prefix);

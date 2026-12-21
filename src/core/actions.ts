@@ -144,7 +144,7 @@ export function organizeImports(doc: Doc, knownUnused?: Import[]): Edit[] {
       })
       .sort((a, b) => rank(a) - rank(b) || (text(a).toLowerCase() < text(b).toLowerCase() ? -1 : text(a).toLowerCase() > text(b).toLowerCase() ? 1 : 0));
     if (kept.length === 0) {
-      const after = /^[ \t]*\r?\n/.exec(src.slice(last.end));
+      const after = /^[ \t]*\r?\n/.exec(src.slice(last.end, last.end + 128));
       edits.push({ start: lineStart, end: after ? last.end + after[0].length : last.end, text: '' });
       return;
     }
@@ -792,33 +792,31 @@ function extractFunction(service: Service, doc: Doc, span: Span): Action | undef
  */
 function missingArms(service: Service, doc: Doc, match: Match): Action | undefined {
   const { src } = doc;
-  const type = service.typeOf(doc, match.subject);
-  const fqn = type && /^\\[\w\\]+$/.test(type) ? type.slice(1) : undefined;
-  if (!fqn || service.index.lookup('class', fqn)[0]?.kind !== 'enum') {
+  const gap = missingEnumCases(service, doc, match);
+  if (!gap) {
     return undefined;
   }
+  const fqn = gap.enumSym.fqn;
   const cases = service.index.members(fqn).filter((member) => member.kind === 'case');
   const context = contextAt(doc.info, match.start);
-  const named = new Set<string>();
   let written: string | undefined;
   for (const cond of match.arms.flatMap((arm) => (arm.conds.length > 0 ? arm.conds : [undefined]))) {
     const cls = cond?.kind === 'Static' && !cond.braced && cond.class.kind === 'Name' && cond.member.kind === 'Ident' ? cond.class : undefined;
     const member = cond?.kind === 'Static' && cond.member.kind === 'Ident' ? cond.member.name : '';
-    if (!cls || resolveName(context, cls.name, 'class').toLowerCase() !== fqn.toLowerCase() || !cases.some((each) => each.name === member)) {
+    const isSelf = cls && /^(self|static)$/i.test(cls.name);
+    if (!cls || (!isSelf && resolveName(context, cls.name, 'class').toLowerCase() !== fqn.toLowerCase()) || !cases.some((each) => each.name === member)) {
       return undefined;
     }
-    named.add(member);
     written ??= cls.name;
-  }
-  const missing = cases.filter((each) => !named.has(each.name));
-  if (missing.length === 0) {
-    return undefined;
   }
   const short = fqn.slice(fqn.lastIndexOf('\\') + 1);
   const cls = written ?? (resolveName(context, short, 'class').toLowerCase() === fqn.toLowerCase() ? short : `\\${fqn}`);
-  const arms = missing.map((each) => `${cls}::${each.name} => throw new \\LogicException('Not implemented.')`);
+  const arms = gap.missing.map((each) => `${cls}::${each.name} => throw new \\LogicException('Not implemented.')`);
   const eol = eolOf(src);
-  const indentAt = (offset: number): string => /^[ \t]*/.exec(src.slice(src.lastIndexOf('\n', offset - 1) + 1))![0];
+  const indentAt = (offset: number): string => {
+    const start = src.lastIndexOf('\n', offset - 1) + 1;
+    return /^[ \t]*/.exec(src.slice(start, Math.min(src.length, start + 128)))![0];
+  };
   const close = match.end - 1;
   const last = match.arms.at(-1);
   if (!last) {
@@ -1064,46 +1062,59 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
   const arrowClose = arrow && paramsEnd(src, arrow, false);
   if (arrow && arrow.expr && span.start <= arrow.expr.start && arrowClose !== undefined && arrow.attrs.length === 0) {
     const open = src.indexOf('(', arrow.start);
-    if (open > 0 && open < arrowClose) {
-      const ownParams = new Set(arrow.params.map((p) => p.name.name));
+    const afterHeader = arrow.returnType?.end ?? arrowClose;
+    const fatArrow = src.indexOf('=>', afterHeader);
+    if (open > 0 && open < arrowClose && fatArrow >= afterHeader && fatArrow < arrow.end) {
       const captures: string[] = [];
       const seenCap = new Set<string>();
-      walk(arrow.expr, (inner, ancestors) => {
-        if (inner.kind === 'Class') {
-          return false;
+      const addCapture = (name: string, shadowed: ReadonlySet<string>): void => {
+        if (!shadowed.has(name) && name !== '$this' && !/^\$(_[A-Z]+|GLOBALS)$/.test(name) && !seenCap.has(name)) {
+          seenCap.add(name);
+          captures.push(name);
         }
-        if (inner.kind === 'Function' && !inner.expr) {
-          // A nested closure only captures what its `use (...)` clause lists.
-          for (const u of inner.uses ?? []) {
-            if (!ownParams.has(u.name) && u.name !== '$this' && !/^\$(_[A-Z]+|GLOBALS)$/.test(u.name) && !seenCap.has(u.name)) {
-              seenCap.add(u.name);
-              captures.push(u.name);
+      };
+      const collectCaptures = (root: Node, shadowed: ReadonlySet<string>): void => {
+        walk(root, (inner, ancestors) => {
+          if (inner.kind === 'Class') {
+            return false;
+          }
+          if (inner.kind === 'Function') {
+            if (inner.expr) {
+              const nestedShadow = new Set(shadowed);
+              for (const p of inner.params) {
+                nestedShadow.add(p.name.name);
+              }
+              collectCaptures(inner.expr, nestedShadow);
+            } else {
+              // A nested closure only captures what its `use (...)` clause lists.
+              for (const u of inner.uses ?? []) {
+                addCapture(u.name, shadowed);
+              }
             }
+            return false;
           }
-          return false;
-        }
-        if (inner.kind === 'Variable' && inner.name && !inner.expr) {
-          const parent = ancestors[ancestors.length - 1];
-          if (parent?.kind === 'Static' && parent.member === inner && !parent.braced) {
-            return true;
+          if (inner.kind === 'Variable' && inner.name && !inner.expr) {
+            const parent = ancestors[ancestors.length - 1];
+            if (parent?.kind === 'Static' && parent.member === inner && !parent.braced) {
+              return true;
+            }
+            addCapture(inner.name, shadowed);
           }
-          if (!ownParams.has(inner.name) && inner.name !== '$this' && !/^\$(_[A-Z]+|GLOBALS)$/.test(inner.name) && !seenCap.has(inner.name)) {
-            seenCap.add(inner.name);
-            captures.push(inner.name);
-          }
-        }
-        return true;
-      });
+          return true;
+        });
+      };
+      collectCaptures(arrow.expr, new Set(arrow.params.map((p) => p.name.name)));
       const isStatic = arrow.modifiers.some((modifier) => /^static$/i.test(modifier));
       const type = arrow.returnType ? `: ${text(arrow.returnType)}` : '';
       const useClause = captures.length > 0 ? ` use (${captures.join(', ')})` : '';
       const lineStart = src.lastIndexOf('\n', arrow.start) + 1;
       const baseIndent = src.slice(lineStart, arrow.start).match(/^[ \t]*/)?.[0] ?? '';
       const eol = eolOf(src);
-      const body = src.slice(arrow.expr.start, arrow.expr.end).trim();
+      // Slice from `=>` to `arrow.end` so outer parentheses around the body expression are preserved.
+      const body = src.slice(fatArrow + 2, arrow.end).trim();
       out.push({
         title: 'Convert to closure',
-        edits: [{ start: arrow.start, end: arrow.end, text: `${isStatic ? 'static ' : ''}function ${src.slice(open, arrowClose)}${useClause}${type} {${eol}${baseIndent}    return ${body};${eol}${baseIndent}}` }],
+        edits: [{ start: arrow.start, end: arrow.end, text: `${isStatic ? 'static ' : ''}function ${arrow.byRef ? '&' : ''}${src.slice(open, arrowClose)}${useClause}${type} {${eol}${baseIndent}    return ${body};${eol}${baseIndent}}` }],
         refactor: 'rewrite',
       });
     }
@@ -1135,6 +1146,22 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
     out.push(filled);
   }
 
+  /** Walks back over any opening `(` wrapping a ternary's condition without slicing the entire file prefix. */
+  const ternaryStart = (t: Ternary): number | undefined => {
+    if (!t.then) {
+      return undefined;
+    }
+    let start: number | undefined = t.start;
+    for (let open = (src.slice(t.cond.end, t.then.start).match(/\)/g) ?? []).length; open > 0 && start !== undefined; open--) {
+      let i: number = start - 1;
+      while (i >= 0 && (src[i] === ' ' || src[i] === '\t' || src[i] === '\r' || src[i] === '\n')) {
+        i--;
+      }
+      start = i >= 0 && src[i] === '(' ? i : undefined;
+    }
+    return start;
+  };
+
   // `isset($a) ? $a : $b` as `$a ?? $b`.
   const ternary = path.findLast((candidate): candidate is Ternary => candidate.kind === 'Ternary');
   const test = ternary?.cond.kind === 'Call' && ternary.cond.callee.kind === 'Name' && /^isset$/i.test(ternary.cond.callee.name) && ternary.cond.args.length === 1
@@ -1142,12 +1169,7 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
   const squash = (node: Node): string => text(node).replace(/\s+/g, '');
   if (ternary?.then && test?.value && !test.spread && squash(test.value) === squash(ternary.then)) {
     const right = ternary.else.kind === 'Ternary' && !ternary.else.paren ? `(${text(ternary.else)})` : text(ternary.else);
-    // A condition written in parentheses starts after them, so the edit takes in each one it closes.
-    let start: number | undefined = ternary.start;
-    for (let open = (doc.src.slice(ternary.cond.end, ternary.then.start).match(/\)/g) ?? []).length; open > 0 && start !== undefined; open--) {
-      start = doc.src.slice(0, start).trimEnd().length - 1;
-      start = doc.src[start] === '(' ? start : undefined;
-    }
+    const start = ternaryStart(ternary);
     if (start !== undefined) {
       out.push({ title: "Use '??'", edits: [{ start, end: ternary.end, text: `${text(ternary.then)} ?? ${right}` }], refactor: 'rewrite' });
     }
@@ -1219,11 +1241,7 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
 
   // Flip ternary: `$cond ? $a : $b` -> `!$cond ? $b : $a`.
   if (ternary && ternary.then && span.start === span.end) {
-    let start: number | undefined = ternary.start;
-    for (let open = (src.slice(ternary.cond.end, ternary.then.start).match(/\)/g) ?? []).length; open > 0 && start !== undefined; open--) {
-      start = src.slice(0, start).trimEnd().length - 1;
-      start = src[start] === '(' ? start : undefined;
-    }
+    const start = ternaryStart(ternary);
     if (start !== undefined) {
       const inverted = invertCondition(src, ternary.cond);
       const nextThen = ternary.else.kind === 'Ternary' && !ternary.else.paren ? `(${text(ternary.else)})` : wrapParen(src, ternary.else);
@@ -1254,14 +1272,15 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
       const fnIdx = path.findLastIndex((node) => node.kind === 'Function');
       const fn = fnIdx >= 0 ? path[fnIdx] as FunctionDecl : undefined;
       if (fn?.body && fn.body[fn.body.length - 1] === ifNode && (!fn.returnType || /^void$/i.test(fn.returnType.text))) {
+        const eol = eolOf(src);
         const indent = src.slice(src.lastIndexOf('\n', ifNode.start) + 1, ifNode.start).match(/^[ \t]*/)?.[0] ?? '';
         const inner = src.slice(ifNode.then.start + 1, ifNode.then.end - 1);
-        const dedented = inner.replace(/^\r?\n/, '').replace(/\r?\n[ \t]*$/, '').split('\n')
-          .map((line) => (line.startsWith(`${indent}    `) ? line.slice(4) : line.startsWith(`${indent}\t`) ? line.slice(1) : line))
-          .join('\n');
+        const dedented = inner.replace(/^\r?\n/, '').replace(/\r?\n[ \t]*$/, '').split(/\r?\n/)
+          .map((line) => (line.startsWith(`${indent}    `) ? `${indent}${line.slice(indent.length + 4)}` : line.startsWith(`${indent}\t`) ? `${indent}${line.slice(indent.length + 1)}` : line))
+          .join(eol);
         out.push({
           title: 'Convert to early return',
-          edits: [{ start: ifNode.start, end: ifNode.end, text: `if (${inverted}) {\n${indent}    return;\n${indent}}\n${dedented}` }],
+          edits: [{ start: ifNode.start, end: ifNode.end, text: `if (${inverted}) {${eol}${indent}    return;${eol}${indent}}${eol}${dedented}` }],
           refactor: 'rewrite',
         });
       }
@@ -1274,7 +1293,7 @@ function rewrites(service: Service, doc: Doc, span: Span, path: Node[]): Action[
     out.push(inlinedConst);
   }
   // Inline a private helper method whose body is a single `return <expr>;`.
-  const inlinedMethod = inlineMethod(service, doc, path);
+  const inlinedMethod = inlineMethod(service, doc, path, span);
   if (inlinedMethod) {
     out.push(inlinedMethod);
   }
@@ -1342,7 +1361,7 @@ function inlineConstant(service: Service, doc: Doc, path: Node[]): Action | unde
  * Inlines a private single-return helper method in the same class, substituting
  * parameter expressions into every call site and removing the declaration.
  */
-function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefined {
+function inlineMethod(service: Service, doc: Doc, path: Node[], span: Span): Action | undefined {
   const { src } = doc;
   const cls = path.findLast((node): node is ClassDecl => node.kind === 'Class');
   if (!cls) {
@@ -1351,7 +1370,7 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
   // Caret on the private method's name, or on a call to a private method of the same class.
   const onFn = path.findLast((node): node is FunctionDecl => node.kind === 'Function' && node.name !== undefined);
   let method: FunctionDecl | undefined;
-  if (onFn && cls.members.includes(onFn) && onFn.modifiers.includes('private')) {
+  if (onFn?.name && onFn.name.start <= span.end && span.start <= onFn.name.end && cls.members.includes(onFn) && onFn.modifiers.includes('private')) {
     method = onFn;
   } else {
     const call = path.findLast((node): node is Call => node.kind === 'Call');
@@ -1369,7 +1388,7 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
   if (!retExpr) {
     return undefined;
   }
-  // Reject if body has dynamic variables or nested closures/classes.
+  // Reject if body has dynamic variables, writes to parameters, or nested closures/classes.
   let unsafe = false;
   const paramNames = new Map(method.params.map((p, idx) => [p.name.name, idx]));
   const paramUses: { start: number; end: number; idx: number; parentKind: string }[] = [];
@@ -1393,6 +1412,10 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
       }
       const idx = paramNames.get(node.name);
       if (idx !== undefined) {
+        if (stored([...ancestors, node])) {
+          unsafe = true;
+          return false;
+        }
         paramUses.push({ start: node.start, end: node.end, idx, parentKind: parent?.kind ?? '' });
       }
     }
@@ -1419,7 +1442,7 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
     const refPath = pathAt(doc.program, ref.start);
     const callIdx = refPath.findLastIndex((node) => node.kind === 'Call' && node.callee.start <= ref.start && ref.end <= node.callee.end);
     const call = callIdx >= 0 ? refPath[callIdx] as Call : undefined;
-    if (!call || call.args.some((a) => a.spread || a.name || !a.value)) {
+    if (!call || call.args.length > method.params.length || call.args.some((a) => a.spread || a.name || !a.value)) {
       return undefined;
     }
     if (call.callee.kind === 'Member' && (src.startsWith('?->', call.callee.opEnd - 3) || call.callee.object.kind !== 'Variable' || call.callee.object.name !== '$this')) {
@@ -1434,7 +1457,7 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
       if (!chosen) {
         return undefined;
       }
-      const isAtomic = ATOMIC.has(chosen.kind);
+      const isAtomic = ATOMIC.has(chosen.kind) || Boolean(chosen.paren);
       // Do not duplicate a non-inert expression (e.g. a function call) if the parameter is used more than once.
       if ((useCounts.get(i) ?? 0) > 1 && !INERT.has(chosen.kind)) {
         return undefined;
@@ -1443,6 +1466,9 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
     }
     // Substitute parameter occurrences in reverse offset order.
     let body = src.slice(retExpr.start, retExpr.end);
+    const identityParam = paramUses.length === 1 && paramUses[0].start === retExpr.start && paramUses[0].end === retExpr.end
+      ? argExprs[paramUses[0].idx]
+      : undefined;
     for (const use of [...paramUses].sort((a, b) => b.start - a.start)) {
       const sub = argExprs[use.idx];
       const needsParen = !sub.atomic && /^(Binary|Unary|Member|Static|Index|Cast|Ternary)$/.test(use.parentKind);
@@ -1450,14 +1476,23 @@ function inlineMethod(service: Service, doc: Doc, path: Node[]): Action | undefi
       body = body.slice(0, use.start - retExpr.start) + rep + body.slice(use.end - retExpr.start);
     }
     const callParent = refPath[callIdx - 1];
-    const wrapCall = !ATOMIC.has(retExpr.kind) && callParent && /^(Binary|Unary|Member|Static|Index|Cast|Ternary)$/.test(callParent.kind);
+    const bodyIsAtomic = identityParam ? identityParam.atomic : ATOMIC.has(retExpr.kind);
+    const wrapCall = !bodyIsAtomic && callParent && /^(Binary|Unary|Member|Static|Index|Cast|Ternary)$/.test(callParent.kind);
     edits.push({ start: call.start, end: call.end, text: wrapCall ? `(${body})` : body });
+  }
+  // Verify the inlined result parses cleanly before offering it.
+  let after = src;
+  for (const e of [...edits].sort((a, b) => b.start - a.start)) {
+    after = after.slice(0, e.start) + e.text + after.slice(e.end);
+  }
+  if (openDoc(doc.uri, after).errors.length > 0) {
+    return undefined;
   }
   return { title: `Inline method ${sym.name}()`, edits, refactor: 'inline' };
 }
 
 /** Functions and constructs that reach a function's variables by name, which no rewrite of a variable can see. */
-const BY_NAME = /^(compact|extract|get_defined_vars|eval|parse_str|func_get_args|include|include_once|require|require_once)$/i;
+const BY_NAME = /^(compact|extract|get_defined_vars|eval|parse_str|func_get_args|func_get_arg|func_num_args|include|include_once|require|require_once)$/i;
 /** What stands as an operand without parentheses around it. */
 const ATOMIC = new Set(['Variable', 'Literal', 'Call', 'Member', 'Static', 'Index', 'Array']);
 /** What evaluating has no effect of its own, so that it may run before the value without anything changing. */
@@ -1907,8 +1942,16 @@ export async function actions(service: Service, doc: Doc, span: Span, load: (uri
             edits.push({ start: lastArm.end, end: lastArm.end, text: ',' });
           }
           const insertAt = doc.src.lastIndexOf('\n', closeBrace);
-          const beforeClose = insertAt >= matchNode.start ? insertAt + 1 : closeBrace;
-          edits.push({ start: beforeClose, end: beforeClose, text: insertAt >= matchNode.start ? `${added}${eol}` : `${eol}${added}${eol}${matchIndent}` });
+          const sameLineAsLast = lastArm !== undefined && insertAt < lastArm.end;
+          if (sameLineAsLast) {
+            const commaMatch = /^\s*,/.exec(doc.src.slice(lastArm.end, closeBrace));
+            const at = lastArm.end + (commaMatch?.[0].length ?? 0);
+            edits.length = 0;
+            edits.push({ start: at, end: at, text: `${commaMatch ? '' : ','}${eol}${added}${eol}${matchIndent}` });
+          } else {
+            const beforeClose = insertAt >= matchNode.start ? insertAt + 1 : closeBrace;
+            edits.push({ start: beforeClose, end: beforeClose, text: insertAt >= matchNode.start ? `${added}${eol}` : `${eol}${added}${eol}${matchIndent}` });
+          }
           out.push({ title: `Add missing enum ${gap.missing.length === 1 ? 'case' : 'cases'}`, edits, fixes: 'match-enum', preferred: true });
         }
       }

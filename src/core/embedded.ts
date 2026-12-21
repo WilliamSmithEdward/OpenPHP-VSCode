@@ -8,6 +8,17 @@ export interface Embedded {
   covers(offset: number): boolean;
 }
 
+/** Turns every non-HTML stretch of `src` into spaces (preserving line breaks) from already-lexed HTML spans. */
+function blankNonHtml(src: string, stretches: readonly { start: number; end: number }[]): string {
+  let html = '';
+  let at = 0;
+  for (const { start, end } of stretches) {
+    html += src.slice(at, start).replace(/[^\r\n]/g, ' ') + src.slice(start, end);
+    at = end;
+  }
+  return html + src.slice(at).replace(/[^\r\n]/g, ' ');
+}
+
 export function embedded(src: string, blade = false): Embedded {
   // A pure PHP file with no closing tag has no HTML at all: skip lexing and blanking.
   if (!blade && /^<\?php(?:\s|$)/i.test(src) && !src.includes('?>')) {
@@ -20,15 +31,7 @@ export function embedded(src: string, blade = false): Embedded {
     };
   }
   const stretches = lex(src).filter((token) => token.kind === 'html');
-  const buildHtml = (): string => {
-    let html = '';
-    let at = 0;
-    for (const { start, end } of stretches) {
-      html += src.slice(at, start).replace(/[^\r\n]/g, ' ') + src.slice(start, end);
-      at = end;
-    }
-    return html + src.slice(at).replace(/[^\r\n]/g, ' ');
-  };
+  const buildHtml = (): string => blankNonHtml(src, stretches);
   const inHtml = (offset: number): boolean => stretches.some(({ start, end }) => start <= offset && offset <= end && end > start);
   if (!blade) {
     let cached: string | undefined;
@@ -88,7 +91,7 @@ export function layout(src: string, blade = false): Layout {
     at = end;
   }
   if (blade) {
-    for (const span of bladeSpans(embedded(src).html)) {
+    for (const span of bladeSpans(blankNonHtml(src, stretches))) {
       code.push(span);
     }
     code.sort((a, b) => a.start - b.start);
@@ -239,8 +242,11 @@ export function bladeView(src: string): { code: string; regions: { start: number
   };
   // Plain PHP in the template, comments and all, its tags turned to statement ends.
   let from: number | undefined;
+  const htmlStretches: { start: number; end: number }[] = [];
   for (const token of lex(src)) {
-    if (token.kind === 'open') {
+    if (token.kind === 'html') {
+      htmlStretches.push({ start: token.start, end: token.end });
+    } else if (token.kind === 'open') {
       put(token.start, ';');
       from = token.end;
     } else if (token.kind === 'close' || token.kind === 'eof') {
@@ -253,7 +259,7 @@ export function bladeView(src: string): { code: string; regions: { start: number
       from = undefined;
     }
   }
-  const html = embedded(src).html;
+  const html = blankNonHtml(src, htmlStretches);
   for (const { start, end } of bladeSpans(html)) {
     const text = html.slice(start, end);
     if (text.startsWith('{{--')) {

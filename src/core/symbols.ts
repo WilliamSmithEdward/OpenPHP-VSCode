@@ -152,8 +152,8 @@ export function resolveType(text: string | undefined, context: NameContext, self
   // A parameter's name in a callable type, `callable(User $user): void`, is not a type either.
   return text.replace(/\$this\b/g, 'static').replace(/(?<![$\w])\\?[A-Za-z_][\w\\-]*/g, (word, at: number, whole: string) => {
     const lower = word.toLowerCase();
-    // A key of an array shape, `array{name: string}`, is not a type.
-    if (/^\s*(?:\?\s*)?:(?!:)/.test(whole.slice(at + word.length)) || (whole.slice(0, at).match(/['"]/g)?.length ?? 0) % 2 === 1) {
+    // A key of an array shape, `array{name: string}`, a class constant after `::`, or text inside quotes is not a type.
+    if ((at >= 2 && whole.slice(at - 2, at) === '::') || /^\s*(?:\?\s*)?:(?!:)/.test(whole.slice(at + word.length)) || (whole.slice(0, at).match(/['"]/g)?.length ?? 0) % 2 === 1) {
       return word;
     }
     if (lower === 'self' && self) {

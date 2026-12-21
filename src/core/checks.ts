@@ -8,9 +8,10 @@ import type { Index } from './index';
 import { lex } from './lexer';
 import { magentoGenerates } from './magento';
 import { isMetaFile, isMetaOverrideTarget } from './meta';
-import type { Doc, Service, Span } from './service';
+import { leaves, shown, type Doc, type Service, type Span } from './service';
 import { contextAt, keyOf, resolveName, resolveType, tableOf, type NameKind, type ParamInfo, type Sym } from './symbols';
 import { newerSyntax } from './versions';
+import { lineAtOffset, lineStartsOf } from './words';
 
 export const PROBLEM_CODES = [
   'unused-import', 'unused-variable', 'undefined-class', 'undefined-function', 'undefined-method', 'deprecated',
@@ -465,17 +466,6 @@ function undefinedVariablesIn(fn: FunctionDecl, out: Variable[]): void {
   }
 }
 
-export function undefinedVariables(doc: Doc): Variable[] {
-  const out: Variable[] = [];
-  walk(doc.program, (fn) => {
-    if (fn.kind === 'Function' && fn.body) {
-      undefinedVariablesIn(fn, out);
-    }
-    return true;
-  });
-  return out;
-}
-
 const SCALARS = new Set(['int', 'float', 'string', 'bool']);
 
 /** What a literal argument is to PHP's type checks, or undefined for anything that is not a literal. */
@@ -514,19 +504,6 @@ function refused(given: string, param: ParamInfo, strict: boolean, userDefined: 
     return given === type ? undefined : wanted;
   }
   return strict && given !== type && !(given === 'int' && type === 'float') ? wanted : undefined;
-}
-
-/** The statements that leave the list they are in: `return`, `break`, `continue`, `throw`, `exit` and `die`. */
-function leaves(statement: Node): boolean {
-  if (statement.kind !== 'Simple') {
-    return false;
-  }
-  if (statement.keyword === 'return' || statement.keyword === 'break' || statement.keyword === 'continue') {
-    return true;
-  }
-  const expr = statement.keyword === 'expr' ? statement.exprs[0] : undefined;
-  const callee = expr?.kind === 'Call' ? expr.callee : expr;
-  return (expr?.kind === 'Unary' && expr.op === 'throw') || (callee?.kind === 'Name' && /^(exit|die)$/i.test(callee.name));
 }
 
 /**
@@ -640,23 +617,8 @@ export function unusedPrivates(doc: Doc): Span[] {
 
 /** A function from an offset to its line, counted from 0, found by halving. */
 function lineFinder(src: string): (offset: number) => number {
-  const starts = [0];
-  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
-    starts.push(i + 1);
-  }
-  return (offset) => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (starts[mid] <= offset) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-    return low;
-  };
+  const starts = lineStartsOf(src);
+  return (offset) => lineAtOffset(starts, offset);
 }
 
 /**
@@ -693,12 +655,12 @@ export function unsilenced<T extends Span & { code: string }>(src: string, probl
 function formatCallableSig(sym: Sym): string {
   const name = sym.container ? `${sym.container}::${sym.name}` : sym.name;
   const params = (sym.params ?? []).map((p) => {
-    const type = p.declared ? `${p.declared.replace(/^(\??)\\/, '$1')} ` : '';
+    const type = p.declared ? `${shown(p.declared)} ` : '';
     const prefix = `${p.byRef ? '&' : ''}${p.variadic ? '...' : ''}`;
     const def = p.default !== undefined ? ` = ${p.default}` : '';
     return `${type}${prefix}${p.name}${def}`;
   }).join(', ');
-  const ret = sym.type ? `: ${sym.type.replace(/^(\??)\\/, '$1')}` : '';
+  const ret = sym.type ? `: ${shown(sym.type)}` : '';
   return `${name}(${params})${ret}`;
 }
 

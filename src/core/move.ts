@@ -11,7 +11,7 @@
 import { walk, type Name } from './ast';
 import { lex } from './lexer';
 import { BUILTIN_TYPES } from './parser';
-import { splitTop } from './phpdoc';
+import { leadingTypeSpan } from './phpdoc';
 import { contextAt, keyOf, resolveName, type NameContext } from './symbols';
 import type { Doc } from './service';
 
@@ -30,7 +30,7 @@ export interface TextEdit {
 
 const NOT_CLASSES = new Set([...BUILTIN_TYPES, 'self', 'static', 'parent']);
 /** PHPDoc tags whose leading argument is a type expression that may name classes. */
-const DOC_TYPE_TAG = /@(?:param|return|throws|var|mixin|property(?:-read|-write)?|(?:\w+-)?(?:template-)?(?:extends|implements|use))\s+/g;
+const DOC_TYPE_TAG = /@(?:param|return|throws|var|mixin|property(?:-read|-write)?|(?:\w+-)?(?:template-)?(?:extends|implements|use))[ \t]+/g;
 const lower = (name: string): string => name.toLowerCase();
 const namespaceOf = (fqn: string): string => fqn.slice(0, Math.max(0, fqn.lastIndexOf('\\')));
 
@@ -106,56 +106,55 @@ export function moveEdits(moves: readonly Moved[], docs: readonly Doc[], declare
     if (!ok) {
       return undefined;
     }
-    // Update class names inside PHPDoc type tags (`@param`, `@return`, `@var`, `@throws`, etc.) that name a moved class.
+    // Update class names inside all PHPDoc blocks (scanning inter-token gaps so consecutive docblocks are all seen).
+    let prevEnd = 0;
     for (const token of lex(doc.src)) {
-      if (!token.doc) {
-        continue;
-      }
-      const raw = token.doc;
-      const docStart = doc.src.lastIndexOf(raw, token.start);
-      if (docStart < 0) {
-        continue;
-      }
-      const context = contextAt(doc.info, docStart);
-      for (const match of raw.matchAll(DOC_TYPE_TAG)) {
-        const typeStart = match.index + match[0].length;
-        const lineEnd = raw.indexOf('\n', typeStart);
-        const rest = raw.slice(typeStart, lineEnd < 0 ? raw.length : lineEnd).replace(/\*\/\s*$/, '');
-        // Isolate the type expression at the start of the tag (respecting spaces inside `<...>`/`(...)`, spaced `|`/`&`, and callable returns).
-        const normalized = rest.replace(/\t/g, ' ');
-        const words = splitTop(normalized, ' ');
-        const firstWord = words.shift() ?? '';
-        if (!firstWord || firstWord.startsWith('$')) {
-          continue;
-        }
-        const firstIdx = normalized.indexOf(firstWord);
-        let typeHead = firstWord;
-        let endInRest = firstIdx + firstWord.length;
-        while (words.length > 0 && (/\):$|[|&]$/.test(typeHead) || /^[|&]/.test(words[0]))) {
-          const next = words.shift()!;
-          typeHead += ` ${next}`;
-          endInRest = normalized.indexOf(next, endInRest) + next.length;
-        }
-        const typeText = rest.slice(firstIdx, endInRest);
-        const typeOffset = docStart + typeStart + firstIdx;
-        for (const id of typeText.matchAll(/\\?[A-Za-z_][\w\\]*/g)) {
-          if (id.index > 0 && typeText[id.index - 1] === '$') {
-            continue;
-          }
-          const written = id[0];
-          if (NOT_CLASSES.has(lower(written))) {
-            continue;
-          }
-          const old = resolveName(context, written, 'class');
-          if (!renamed.has(lower(old))) {
-            continue;
-          }
-          const start = typeOffset + id.index;
-          if (!name(doc, { kind: 'Name', name: written, as: 'class', start, end: start + written.length }, to)) {
-            return undefined;
+      if (token.start > prevEnd + 4) {
+        const gap = doc.src.slice(prevEnd, token.start);
+        for (const comment of gap.matchAll(/\/\*\*[\s\S]*?\*\//g)) {
+          const raw = comment[0];
+          const docStart = prevEnd + comment.index;
+          const context = contextAt(doc.info, docStart);
+          for (const match of raw.matchAll(DOC_TYPE_TAG)) {
+            const typeStart = match.index + match[0].length;
+            const lineEnd = raw.indexOf('\n', typeStart);
+            const rest = raw.slice(typeStart, lineEnd < 0 ? raw.length : lineEnd).replace(/\*\/\s*$/, '');
+            const { type, end: endInRest } = leadingTypeSpan(rest);
+            if (!type || type.startsWith('$') || endInRest <= 0) {
+              continue;
+            }
+            const firstIdx = rest.length - rest.trimStart().length;
+            const typeText = rest.slice(firstIdx, endInRest);
+            const typeOffset = docStart + typeStart + firstIdx;
+            for (const id of typeText.matchAll(/\\?[A-Za-z_][\w\\]*/g)) {
+              if (id.index > 0 && typeText[id.index - 1] === '$') {
+                continue;
+              }
+              if (id.index >= 2 && typeText.slice(id.index - 2, id.index) === '::') {
+                continue;
+              }
+              const written = id[0];
+              // Skip array-shape keys (`array{foo: Bar}`) and quoted string literal types (`'Old\B'`).
+              if (/^\s*(?:\?\s*)?:(?!:)/.test(typeText.slice(id.index + written.length))
+                || (typeText.slice(0, id.index).match(/['"]/g)?.length ?? 0) % 2 === 1) {
+                continue;
+              }
+              if (NOT_CLASSES.has(lower(written))) {
+                continue;
+              }
+              const old = resolveName(context, written, 'class');
+              if (!renamed.has(lower(old))) {
+                continue;
+              }
+              const start = typeOffset + id.index;
+              if (!name(doc, { kind: 'Name', name: written, as: 'class', start, end: start + written.length }, to)) {
+                return undefined;
+              }
+            }
           }
         }
       }
+      prevEnd = token.end;
     }
     for (const [context, lines] of imports) {
       if (lines.size > 0) {

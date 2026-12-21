@@ -2880,5 +2880,25 @@ suite('OpenPHP settings page', () => {
     const diags = await invoke('openphp_diagnostics', { files: ['src/Service/Problems.php'] });
     assert.match(diags, /Found \d+ diagnostic/);
     assert.match(diags, /-> /);
+
+    // Reject path traversal outside workspace.
+    const escaped = await invoke('openphp_symbol_outline', { file: '../../outside.php' });
+    assert.match(escaped, /Could not resolve workspace file path/);
+
+    // Verify openphp_refactor implement_interface works with file + line (no column) and rename_symbol rejects reserved names.
+    const implUri = fileUri('src/LmImplTest.php');
+    await vscode.workspace.fs.writeFile(implUri, Buffer.from('<?php\nnamespace App;\ninterface LmContract { public function run(int $n): string; }\nclass LmImplTest implements LmContract {\n}\n'));
+    try {
+      const implResult = await invoke('openphp_refactor', { action: 'implement_interface', file: 'src/LmImplTest.php', line: 4 });
+      assert.match(implResult, /Applied implement_interface/);
+      const updated = (await vscode.workspace.openTextDocument(implUri)).getText();
+      assert.match(updated, /public function run\(int \$n\): string/);
+
+      const badRename = await invoke('openphp_refactor', { action: 'rename_symbol', file: 'src/LmImplTest.php', line: 2, newName: 'Other' });
+      assert.match(badRename, /move_namespace/);
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(implUri).then(() => undefined, () => undefined);
+    }
   });
 });

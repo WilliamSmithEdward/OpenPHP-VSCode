@@ -8,6 +8,7 @@
  */
 import { eachChild } from './ast';
 import { foldBinary, foldLiteral, foldText, foldUnary, truthy, type Folded } from './fold';
+import { lineAtOffset, lineStartsOf } from './words';
 import type {
   ArrayLiteral, Attr, Call, ClassDecl, Expr, FunctionDecl, Name, Namespace, New, Node, Param, Program, Property, Simple, Stmt,
   Static, SyntaxError, Ternary, TypeNode, Use, Variable,
@@ -373,7 +374,7 @@ class Compiler {
   private readonly constants = new Map<ClassDecl, Map<string, Folded>>();
   /** Whether each list of hooks looked at so far leaves its property without a value of its own. */
   private readonly virtuals = new Map<FunctionDecl[], boolean>();
-  private lineStarts?: number[];
+  private lineStarts?: Int32Array;
   /** The built-in constants looked up so far. */
   private readonly builtins = new Map<string, Folded | undefined>();
   /** Per-class first declaration of each class constant, for O(1) lookup in `runtimeClassConstant`. */
@@ -1646,18 +1647,8 @@ class Compiler {
 
   /** The line an offset is on, counted from one. The lines are found once, and only if a `__LINE__` asks. */
   private line(offset: number): number {
-    if (!this.lineStarts) {
-      this.lineStarts = [0];
-      for (let at = this.src.indexOf('\n'); at >= 0; at = this.src.indexOf('\n', at + 1)) {
-        this.lineStarts.push(at + 1);
-      }
-    }
-    let [low, high] = [0, this.lineStarts.length - 1];
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      [low, high] = this.lineStarts[middle] <= offset ? [middle, high] : [low, middle - 1];
-    }
-    return low + 1;
+    this.lineStarts ??= lineStartsOf(this.src);
+    return lineAtOffset(this.lineStarts, offset) + 1;
   }
 
   /** The value of a constant PHP puts in place of its name while it compiles: a magic one, or a built-in one named from the global namespace. */

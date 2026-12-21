@@ -3,9 +3,12 @@
  * first, each with what called it and what it called. Selecting a function
  * opens it where the workspace has its file.
  */
-import { gunzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import * as vscode from 'vscode';
 import { formatBytes, formatCost, parseProfile, type Profile, type ProfiledCall, type ProfiledFunction } from './core/profile';
+
+const gunzipAsync = promisify(gunzip);
 
 /** The view shows this many functions, the costliest first; the rest cost less than any shown. */
 const SHOWN = 300;
@@ -20,11 +23,15 @@ type Order = 'inclusive' | 'self';
 /** Cap uncompressed profile size to prevent OOM on malformed or bomb `.gz` files. */
 const MAX_PROFILE_BYTES = 128 * 1024 * 1024;
 
-/** Reads a profile file, gzip or not. */
+/** Reads a profile file, gzip or not, without blocking the extension host thread. */
 async function readProfile(uri: vscode.Uri): Promise<Profile> {
+  const st = await vscode.workspace.fs.stat(uri);
+  if (st.size > MAX_PROFILE_BYTES) {
+    throw new Error(`Profile exceeds ${MAX_PROFILE_BYTES} bytes`);
+  }
   const bytes = await vscode.workspace.fs.readFile(uri);
   const plain = bytes[0] === 0x1f && bytes[1] === 0x8b
-    ? gunzipSync(bytes, { maxOutputLength: MAX_PROFILE_BYTES })
+    ? await gunzipAsync(bytes, { maxOutputLength: MAX_PROFILE_BYTES })
     : bytes;
   if (plain.byteLength > MAX_PROFILE_BYTES) {
     throw new Error(`Profile exceeds ${MAX_PROFILE_BYTES} bytes`);
@@ -120,8 +127,8 @@ export function registerProfiler(): Profiler {
     const byLine = new Map<number, ProfiledFunction>();
     if (profile && document.languageId === 'php' && byFile.size > 0) {
       const own = document.uri.fsPath.replace(/\\/g, '/').toLowerCase();
-      const relative = vscode.workspace.asRelativePath(document.uri, false).replace(/\\/g, '/');
-      const hasRel = relative !== document.uri.fsPath;
+      const hasRel = vscode.workspace.getWorkspaceFolder(document.uri) !== undefined;
+      const relative = hasRel ? vscode.workspace.asRelativePath(document.uri, false).replace(/\\/g, '/') : '';
       const relTail = `/${process.platform === 'win32' ? relative.toLowerCase() : relative}`;
       for (const [fileKey, fns] of byFile) {
         const cmpKey = process.platform === 'win32' ? fileKey.toLowerCase() : fileKey;
@@ -178,7 +185,7 @@ export function registerProfiler(): Profiler {
         item.iconPath = new vscode.ThemeIcon(row.group === 'callers' ? 'call-incoming' : 'call-outgoing');
         return item;
       }
-      const fn = 'call' in row ? row.fn : row.fn;
+      const fn = row.fn;
       const expandable = fn && (fn.callers.length > 0 || fn.callees.length > 0);
       const item = new vscode.TreeItem('call' in row ? row.call.name : row.fn.name, expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
       if ('call' in row) {

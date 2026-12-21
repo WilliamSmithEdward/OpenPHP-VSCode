@@ -2,6 +2,7 @@
 import { pathAt, walk, type Expr, type Node, type Stmt } from './ast';
 import { lex, type Token } from './lexer';
 import type { Doc, Span } from './service';
+import { lineAtOffset, lineStartsOf } from './words';
 
 /** A fold runs from the line `start` is on to the line `end` is on. */
 export interface Fold extends Span {
@@ -65,24 +66,9 @@ export function folds(doc: Doc): Fold[] {
   const { src } = doc;
   const out: Fold[] = [];
   // Lines are found by halving a list of where each starts: a generated file may be one line a megabyte long.
-  const starts = [0];
-  for (let at = src.indexOf('\n'); at >= 0; at = src.indexOf('\n', at + 1)) {
-    starts.push(at + 1);
-  }
+  const starts = lineStartsOf(src);
   /** The end of the line before the one `at` is on, or -1 on the first line. */
-  const lineBefore = (at: number): number => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >> 1;
-      if (starts[middle] <= at) {
-        low = middle;
-      } else {
-        high = middle - 1;
-      }
-    }
-    return starts[low] - 1;
-  };
+  const lineBefore = (at: number): number => starts[lineAtOffset(starts, at)] - 1;
   /** Whether only spaces and tabs stand between the start of the line and `at`. Stops at the first other character. */
   const blankBefore = (at: number): boolean => {
     let i = at - 1;

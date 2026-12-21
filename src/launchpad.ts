@@ -102,7 +102,7 @@ const classKinds = (): (vscode.QuickPickItem & { classKind: ClassKind })[] => [
 
 type Row = { group: (typeof GROUPS)[number] } | { action: Action } | { status: string; detail: string; icon: string; tooltip?: string; warn?: boolean; action?: Action };
 
-export interface NewFileRequest {
+interface NewFileRequest {
   kind?: ClassKind;
   name?: string;
   folder?: vscode.Uri;
@@ -436,7 +436,8 @@ function composerOf(folder: vscode.Uri): Promise<{ at: vscode.Uri; json: unknown
       if (found) {
         return found;
       }
-      if (at.path === top.path || at.path === vscode.Uri.joinPath(at, '..').path) {
+      const samePath = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+      if (samePath(at.path, top.path) || samePath(at.path, vscode.Uri.joinPath(at, '..').path)) {
         return undefined;
       }
     }
@@ -510,7 +511,7 @@ async function newFile(request?: vscode.Uri | NewFileRequest): Promise<vscode.Ur
   return uri;
 }
 
-export interface GoToTestRequest {
+interface GoToTestRequest {
   /** Create a test that is not there without asking: where the class's place says, or at this path from composer.json's folder. */
   create?: boolean | string;
 }
@@ -857,7 +858,12 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
       changed.fire();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('openphp.php.version') && void showVersion()),
-    vscode.workspace.onDidSaveTextDocument((document) => document.uri.path.endsWith('/composer.json') && void showVersion()),
+    vscode.workspace.onDidSaveTextDocument((document) => {
+      if (document.uri.path.endsWith('/composer.json')) {
+        clearComposerCache();
+        void showVersion();
+      }
+    }),
     workspace.onDidChange(() => {
       showIndex();
       changed.fire();

@@ -153,6 +153,7 @@ export function registerTesting(workspace: Workspace): Testing {
       }
     });
     resolveVisible();
+    dirty = false;
   };
   /** Resolves test items for visible editors so gutter Run/Debug icons appear immediately on open. */
   const resolveVisible = (): void => {
@@ -166,10 +167,30 @@ export function registerTesting(workspace: Workspace): Testing {
       }
     });
   };
+  let dirty = true;
   let timer: NodeJS.Timeout | undefined;
+  const ensureSynced = (): void => {
+    if (dirty || timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+      sync();
+    }
+  };
   const changed = workspace.onDidChange(() => {
+    dirty = true;
     clearTimeout(timer);
-    timer = setTimeout(sync, SYNC_DELAY_MS);
+    timer = setTimeout(() => {
+      timer = undefined;
+      sync();
+    }, SYNC_DELAY_MS);
+  });
+  const configChanged = vscode.workspace.onDidChangeConfiguration((event) => {
+    if (event.affectsConfiguration('openphp.pest')) {
+      dirty = true;
+      clearTimeout(timer);
+      timer = undefined;
+      sync();
+    }
   });
 
   /** The PHPUnit or Pest command for a folder: the setting, or the project's own copy run by the configured PHP. */
@@ -434,7 +455,7 @@ export function registerTesting(workspace: Workspace): Testing {
                 case 'testFinished':
                   // A method with several data sets passes only when none of them failed.
                   if (!settled.has(id ?? '')) {
-                    set(item, 'passed', (test) => run.passed(test, duration));
+                    set(item, 'passed', (test) => run.passed(test, duration), { duration });
                   }
                   if (!settled.has(`${id ?? ''}\0${attrs.name}`)) {
                     set(row, 'passed', (test) => run.passed(test, duration), { duration });
@@ -479,7 +500,7 @@ export function registerTesting(workspace: Workspace): Testing {
               }
             });
           });
-          if (mode === 'coverage') {
+          if (mode === 'coverage' && !token.isCancellationRequested) {
             await addCoverage(run, folder);
           }
         }
@@ -556,11 +577,40 @@ export function registerTesting(workspace: Workspace): Testing {
     }, mode !== 'profile', undefined, mode === 'run'));
   profiles[2].loadDetailedCoverage = async (_run, file) => statements.get(file) ?? [];
 
+  const runSelected = async (
+    ids: string[] | undefined,
+    mode: Mode | undefined,
+    token: vscode.CancellationToken | undefined,
+    details?: Map<string, TestDetail>,
+  ): Promise<Map<string, Outcome>> => {
+    ensureSynced();
+    const cleaned = ids && ids.length > 0 ? ids.map((id) => id.trim().replace(/^\\/, '')).filter(Boolean) : undefined;
+    const roots = cleaned ? [...new Set(cleaned.map((id) => id.split('::')[0]))] : [];
+    if (roots.some((root) => !controller.items.get(root))) {
+      sync();
+    }
+    await Promise.all(roots.flatMap((root) => controller.items.get(root) ?? []).map(resolve));
+    const tests = cleaned?.map((id) => {
+      const file = controller.items.get(id.split('::')[0]);
+      return file && within(file, id);
+    }).filter((item) => item !== undefined);
+    if (token) {
+      return execute(new vscode.TestRunRequest(tests), token, mode, details);
+    }
+    const cts = new vscode.CancellationTokenSource();
+    try {
+      return await execute(new vscode.TestRunRequest(tests), cts.token, mode, details);
+    } finally {
+      cts.dispose();
+    }
+  };
+
   return {
     disposables: [
       controller,
       ...profiles,
       changed,
+      configChanged,
       vscode.window.onDidChangeVisibleTextEditors(resolveVisible),
       {
         dispose: () => {
@@ -574,42 +624,14 @@ export function registerTesting(workspace: Workspace): Testing {
     covered,
     runs: () => ended,
     listIds: () => {
-      sync();
+      ensureSynced();
       return [...controller.items].map(([id]) => id);
     },
-    run: async (ids, mode) => {
-      sync();
-      await Promise.all((ids ?? []).flatMap((id) => controller.items.get(id.split('::')[0]) ?? []).map(resolve));
-      const tests = ids?.map((id) => {
-        const file = controller.items.get(id.split('::')[0]);
-        return file && within(file, id);
-      }).filter((item) => item !== undefined);
-      const cts = new vscode.CancellationTokenSource();
-      try {
-        return await execute(new vscode.TestRunRequest(tests), cts.token, mode);
-      } finally {
-        cts.dispose();
-      }
-    },
+    run: (ids, mode) => runSelected(ids, mode, undefined),
     runDetailed: async (ids, mode, token) => {
-      sync();
-      await Promise.all((ids ?? []).flatMap((id) => controller.items.get(id.split('::')[0]) ?? []).map(resolve));
-      const tests = ids?.map((id) => {
-        const file = controller.items.get(id.split('::')[0]);
-        return file && within(file, id);
-      }).filter((item) => item !== undefined);
       const details = new Map<string, TestDetail>();
-      if (token) {
-        await execute(new vscode.TestRunRequest(tests), token, mode, details);
-        return details;
-      }
-      const cts = new vscode.CancellationTokenSource();
-      try {
-        await execute(new vscode.TestRunRequest(tests), cts.token, mode, details);
-        return details;
-      } finally {
-        cts.dispose();
-      }
+      await runSelected(ids, mode, token, details);
+      return details;
     },
   };
 }

@@ -808,4 +808,21 @@ class Point {
     const dupAfter = dupEdits.sort((a, b) => b.start - a.start).reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), dupSrc);
     expect(dupAfter).toBe('<?php\nnamespace App;\n\nuse Lib\\Used;\n\nnew Used();\n');
   });
+
+  test('Convert to closure preserves parens, nested arrow scopes, and by-ref; inlineMethod guards precedence, writes, and extra args', async () => {
+    const parenClosure = await refactored('Convert to closure', '<?php\n$f = f|n &($x) => ($x + 1) * 2;\n');
+    expect(parenClosure).toBe('<?php\n$f = function &($x) {\n    return ($x + 1) * 2;\n};\n');
+
+    const nestedClosure = await refactored('Convert to closure', '<?php\n$outer = 1;\n$f = f|n($x) => fn($y) => $x + $y + $outer;\n');
+    expect(nestedClosure).toContain('function ($x) use ($outer) {');
+
+    const identity = await fixesAt('<?php\nclass Id {\n    private function i|d(int $x): int { return $x; }\n    public function run(int $a, int $b): int { return $this->id($a + $b) * 2; }\n}\n');
+    expect(identity.apply('Inline method id()')).toBe('<?php\nclass Id {\n    public function run(int $a, int $b): int { return ($a + $b) * 2; }\n}\n');
+
+    const mutated = await fixesAt('<?php\nclass Mut {\n    private function m|ut(int $x): int { return $x = $x + 1; }\n    public function run(): int { return $this->mut(5); }\n}\n');
+    expect(mutated.titles).not.toContain('Inline method mut()');
+
+    const extraArgs = await fixesAt('<?php\nclass Extra {\n    private function f|oo(int $x): int { return $x; }\n    public function run(): int { return $this->foo(1, sideEffect()); }\n}\n');
+    expect(extraArgs.titles).not.toContain('Inline method foo()');
+  });
 });

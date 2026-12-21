@@ -9,6 +9,7 @@ import type { Edit } from './actions';
 import { walk, type Node } from './ast';
 import { lex, type Token } from './lexer';
 import { parse } from './parser';
+import { lineAtOffset, lineStartsOf } from './words';
 
 /**
  * Where an opening brace goes. `keep` leaves it where it is written. `per`
@@ -54,8 +55,8 @@ const BLOCK_WORDS = new Set([
 /** What may stand between a block's head word and its `{`: names, `\`, and the punctuation of types and lists. Brackets are skipped whole. */
 const HEAD_OPS = new Set(['\\', ',', ':', '?', '|', '&']);
 
-/** For each `{` that opens a block, the word heading it and whether it declares a class or function rather than holding code. */
-function blockHead(tokens: Token[], at: number): { word: string; declares: boolean } | undefined {
+/** For each `{` that opens a block, the word heading it, its token index, and whether it declares a class or function rather than holding code. */
+function blockHead(tokens: Token[], at: number): { word: string; at: number; declares: boolean } | undefined {
   let depth = 0;
   for (let n = at - 1; n > 0; n--) {
     const token = tokens[n];
@@ -73,7 +74,7 @@ function blockHead(tokens: Token[], at: number): { word: string; declares: boole
         // A function with a name is declared; one without is a closure. `new class` is an expression.
         const declares = word === 'function' ? next?.kind === 'name' && n + 1 < at
           : ['class', 'interface', 'trait', 'enum'].includes(word) ? !tokens.slice(Math.max(n - 3, 0), n).some((before) => before.kind === 'name' && before.text.toLowerCase() === 'new') : false;
-        return { word, declares };
+        return { word, at: n, declares };
       }
       if (token.kind !== 'name' && !(token.kind === 'op' && HEAD_OPS.has(token.text))) {
         return undefined;
@@ -127,11 +128,7 @@ function placeBraces(src: string, tokens: Token[], style: Exclude<BraceStyle, 'k
       let below = style === 'allman' || (style === 'per' && head.declares);
       // PER: `) {` stays together after a function/method head that runs over lines; class-like headers keep `{` on its own line.
       if (below && style === 'per' && head.word === 'function') {
-        let start = n - 1;
-        while (start > 0 && !(tokens[start].kind === 'name' && tokens[start].text.toLowerCase() === head.word)) {
-          start--;
-        }
-        if (src.slice(tokens[start].start, tokens[n - 1].end).includes('\n')) {
+        if (src.slice(tokens[head.at].start, tokens[n - 1].end).includes('\n')) {
           below = false;
         }
       }
@@ -351,40 +348,23 @@ function addCommas(src: string, version?: string): string {
  */
 function align(src: string): string {
   const tokens = lex(src);
-  const lineStarts = [0];
-  for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) {
-    lineStarts.push(i + 1);
-  }
-  const lineOf = (offset: number): number => {
-    let low = 0;
-    let high = lineStarts.length - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (lineStarts[mid] <= offset) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-    return low;
-  };
+  const lineStarts = lineStartsOf(src);
+  const lineOf = (offset: number): number => lineAtOffset(lineStarts, offset);
   interface Candidate { line: number; group: string; op: number; leftEnd: number; indent: string }
   const candidates: Candidate[] = [];
   const opens: number[] = [];
   const first = new Map<number, number>();
-  for (let n = 0; n < tokens.length; n++) {
-    const line = lineOf(tokens[n].start);
-    if (!first.has(line)) {
-      first.set(line, n);
-    }
-  }
-  // Per line: the bracket it starts inside, and the first `=` or `=>` at that bracket's level.
+  // Per line: the bracket it starts inside, and the first `=` or `=>` at that bracket's level (single O(T + L) pass).
   const lineOpen = new Map<number, number>();
   const found = new Map<number, number[]>();
+  let line = 0;
   for (let n = 0; n < tokens.length; n++) {
     const token = tokens[n];
-    const line = lineOf(token.start);
-    if (first.get(line) === n) {
+    while (line + 1 < lineStarts.length && lineStarts[line + 1] <= token.start) {
+      line++;
+    }
+    if (!first.has(line)) {
+      first.set(line, n);
       lineOpen.set(line, opens[opens.length - 1] ?? -1);
     }
     if (token.kind === 'op' && (token.text === '(' || token.text === '[' || token.text === '{' || token.text === '#[')) {

@@ -117,9 +117,13 @@ export function bladeSymbols(text: string): BladeSymbol[] {
     const [whole, directive, , name] = match;
     const start = match.index;
     if (/^(end|stop|show|overwrite|append)/.test(directive)) {
-      const closing = open.pop();
-      if (closing) {
-        closing.end = start + whole.length;
+      const target = directive.startsWith('end') ? directive.slice(3) : 'section';
+      for (let i = open.length - 1; i >= 0; i--) {
+        if (open[i].kind === target) {
+          const closing = open.splice(i, 1)[0];
+          closing.end = start + whole.length;
+          break;
+        }
       }
       continue;
     }
@@ -130,7 +134,7 @@ export function bladeSymbols(text: string): BladeSymbol[] {
     const symbol = { kind: directive, name, start, end: start + whole.length, nameStart, nameEnd: nameStart + name.length };
     out.push(symbol);
     // `@section('title', 'Text')` is complete on its own line; only the one-argument form has a body.
-    const rest = text.slice(start + whole.length, start + whole.length + 2);
+    const rest = text.slice(start + whole.length, start + whole.length + 64);
     if (OPENS.has(directive) && !/^\s*,/.test(rest)) {
       open.push(symbol);
     }
@@ -163,7 +167,13 @@ export function bladeFolds(text: string): BladeFold[] {
       out.push({ start, end: lineBefore(end), kind: 'comment' });
     }
   }
-  const inComment = (offset: number): boolean => comments.some((c) => offset >= c.start && offset < c.end);
+  let commentIdx = 0;
+  const inComment = (offset: number): boolean => {
+    while (commentIdx < comments.length && comments[commentIdx].end <= offset) {
+      commentIdx++;
+    }
+    return commentIdx < comments.length && offset >= comments[commentIdx].start;
+  };
   const stack: { name: string; start: number }[] = [];
   const dirPattern = /(?<![\w@])@([A-Za-z]\w*)\b/g;
   for (const match of text.matchAll(dirPattern)) {
@@ -396,9 +406,22 @@ export function componentTagAt(text: string, offset: number): { component: strin
   }
   const tag = text.slice(open, offset);
   const match = /^<(x-|livewire:)([\w\-.:]+)(\s[^<>]*)?$/.exec(tag);
-  // Inside an attribute's quotes is a value; `x-slot` and `x-dynamic-component` take no props of their own.
+  // Inside an attribute's single or double quotes is a value; `x-slot` and `x-dynamic-component` take no props of their own.
   const attrs = match?.[3];
-  if (!match || !attrs || (attrs.match(/"/g) ?? []).length % 2 === 1 || (match[1] === 'x-' && /^(slot|dynamic-component)(:|$)/.test(match[2]))) {
+  let quote = '';
+  if (attrs) {
+    for (let i = 0; i < attrs.length; i++) {
+      const ch = attrs[i];
+      if (quote) {
+        if (ch === quote) {
+          quote = '';
+        }
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      }
+    }
+  }
+  if (!match || !attrs || quote !== '' || (match[1] === 'x-' && /^(slot|dynamic-component)(:|$)/.test(match[2]))) {
     return undefined;
   }
   const typed = /(?<=\s)(::?|:?[\w-]*)$/.exec(attrs)?.[1];
@@ -519,9 +542,14 @@ const NAMING = {
 };
 export type RouteFile = keyof typeof NAMING;
 
+const ROUTE_NAME_PATTERNS: Record<RouteFile, RegExp> = {
+  routes: new RegExp(`${NAMING.routes}(?<q>['"])(?<name>[\\w.-]+)\\k<q>`, 'g'),
+  page: new RegExp(`${NAMING.page}(?<q>['"])(?<name>[\\w.-]+)\\k<q>`, 'g'),
+};
+
 /** The route names a route file or a Folio page gives: `->name('users.show')`, `'as' => 'users.show'`, `name('users.show')`. */
 export function routeNames(text: string, file: RouteFile = 'routes'): string[] {
-  return [...text.matchAll(new RegExp(`${NAMING[file]}(?<q>['"])(?<name>[\\w.-]+)\\k<q>`, 'g'))].map((match) => match.groups!.name);
+  return [...text.matchAll(ROUTE_NAME_PATTERNS[file])].map((match) => match.groups!.name);
 }
 
 /** The names a `.env` file sets. Their values are not read. */
