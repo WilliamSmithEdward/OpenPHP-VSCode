@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+- **Native Language Model tools for AI coding agents (`src/lmTools.ts`, `src/core/lm.ts`, `package.json`, `package.nls.json`):**
+  - Register 12 VS Code Language Model tools (`openphp_project_context`, `openphp_find_symbol`, `openphp_symbol_outline`, `openphp_type_hierarchy`, `openphp_find_references`, `openphp_call_hierarchy`, `openphp_inspect_type`, `openphp_diagnostics`, `openphp_framework_map`, `openphp_profile_summary`, `openphp_run_tests`, and `openphp_refactor`) backed by OpenPHP's AST, symbol index, type solver, test runner, and profiler.
+  - Enforce workspace path confinement across single-root and multi-root workspaces, workspace trust gating for test execution and code edits, and deterministic AST refactors (`organize_imports`, `import_missing_classes`, `rename_symbol`, `move_namespace`, `implement_interface`, and `add_return_type`).
+- **Actionable diagnostic related information and immediate save validation (`src/core/checks.ts`, `src/providers.ts`):**
+  - Attach `DiagnosticRelatedInformation` linking diagnostics directly to relevant declarations, interface requirements, and overridden signatures, and trigger immediate re-validation on file save.
+- **Core engine and VS Code host fixes, performance, and cleanup (`src/core/`, `src/`):**
+  - Fix PHPDoc class-constant type resolution (`Status::ACTIVE`), `@method` parsing for DNF/callable return types and nested parameter parentheses, bare `exit;`/`die;` handling in `leaves()`, control-flow highlights on PHP 8 `#[Attribute]` functions, `__construct` `new Class(...)` call-site rewrites and positional-after-named argument guards in `signature.ts`, and edge cases in "Convert to closure", `inlineMethod`, "Convert to early return", and "Add missing enum cases".
+  - Fix inter-token multi-docblock scanning and constant/array-shape skips in `move.ts`, Blade single-quoted component attributes and directive stack matching, multi-line attribute/constant brace placement in `format.ts`, open-document race protection and single-core worker bounds in `workspace.ts`, `openphp.pest` configuration sync in `testing.ts`, async profile gunzip and Windows path handling in `profiler.ts` and `launchpad.ts`, and `setVariable` paging in `debugger.ts`.
+  - Restore debounced declaration re-checking on the typing path, eliminate redundant lex/scan/split passes across `embedded.ts`, `format.ts`, `blade.ts`, `service.ts`, `actions.ts`, `index.ts`, `lmTools.ts`, and `providers.ts`, remove dead helpers and unused exports, and consolidate shared line-offset, URI, type, and call-name utilities.
+
 ## 1.2.3
 
 - **OIDC Trusted Publishing for VS Code Marketplace and Open VSX (`.github/workflows/publish.yml`):**
