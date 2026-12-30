@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- **Exclude built-in PHP stubs from displayed index counts and evict removed-folder PHAR entries (`src/core/index.ts`, `src/workspace.ts`, `src/launchpad.ts`, `src/lmTools.ts`, `src/extension.ts`):**
+  - Separate workspace file and symbol totals from built-in PHP stub totals (`Index.countSymbols()`, `Index.revision`, and cached `Workspace.stats()`).
+  - Show `no folder open` in the Launchpad `Index` row when no folder is open and no workspace/open PHP files are indexed, moving built-in PHP stub symbol counts into tooltips, status detail, logs, and `openphp_project_context`.
+  - Evict matching `phar:` URIs inside `Workspace.forgetTree()` so removing or deleting a workspace folder clears indexed PHAR symbols under it, and refresh the Launchpad and Index status bar on workspace folder changes.
+
 ## 1.3.0
 
 - **Native Language Model tools for AI coding agents (`src/lmTools.ts`, `src/core/lm.ts`, `package.json`, `package.nls.json`):**
