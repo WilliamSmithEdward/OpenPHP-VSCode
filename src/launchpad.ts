@@ -612,13 +612,21 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     const uri = phpFileOf();
     return uri && uri.path.slice(uri.path.lastIndexOf('/') + 1);
   };
-  /** How much the index holds, in words: "1,204 symbols in 87 files". */
+  /** How much the workspace index holds (excluding built-in PHP stubs), in words: "1,204 symbols in 87 files". */
   const indexed = (): string => {
-    const symbols = workspace.index.symbolCount;
-    const files = workspace.index.files.size;
+    const { files, symbols } = workspace.stats();
+    if (files === 0 && !(vscode.workspace.workspaceFolders?.length)) {
+      return vscode.l10n.t('no folder open');
+    }
     return vscode.l10n.t('{0} in {1}',
       symbols === 1 ? vscode.l10n.t('1 symbol') : vscode.l10n.t('{0} symbols', symbols.toLocaleString()),
       files === 1 ? vscode.l10n.t('1 file') : vscode.l10n.t('{0} files', files.toLocaleString()));
+  };
+  const indexTooltip = (): string => {
+    const { stubSymbols } = workspace.stats();
+    return stubSymbols > 0
+      ? vscode.l10n.t('Workspace classes, functions and constants ({0} built-in PHP symbols also loaded).', stubSymbols.toLocaleString())
+      : vscode.l10n.t('Workspace classes, functions and constants.');
   };
   const provider: vscode.TreeDataProvider<Row> = {
     onDidChangeTreeData: changed.event,
@@ -632,7 +640,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
         {
           status: vscode.l10n.t('Index'), detail: workspace.indexing ? vscode.l10n.t('indexing...') : indexed(),
           icon: workspace.indexing ? 'sync~spin' : 'database',
-          tooltip: vscode.l10n.t('The classes, functions and constants OpenPHP knows of, from the workspace and PHP itself.'),
+          tooltip: indexTooltip(),
         },
         version
           ? { status: 'PHP', detail: version, icon: 'pass', tooltip: `${setting<string>('php.executable')} --version` }
@@ -698,7 +706,10 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
   const showIndex = (): void => {
     indexStatus.busy = workspace.indexing;
     indexStatus.text = workspace.indexing ? vscode.l10n.t('Indexing') : indexed();
-    indexStatus.detail = undefined;
+    const { stubSymbols } = workspace.stats();
+    indexStatus.detail = !workspace.indexing && stubSymbols > 0
+      ? vscode.l10n.t('Plus {0} built-in PHP symbols', stubSymbols.toLocaleString())
+      : undefined;
   };
   void showVersion();
   showIndex();
@@ -844,6 +855,8 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
       if (event.removed.length > 0) {
         clearComposerCache();
       }
+      showIndex();
+      changed.fire();
     }),
     { dispose: () => { composerCache.clear(); manifestCache.clear(); } },
     vscode.languages.registerCodeLensProvider({ language: 'json', pattern: '**/composer.json' }, scriptLenses),

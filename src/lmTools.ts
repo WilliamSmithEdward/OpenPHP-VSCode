@@ -272,8 +272,9 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
       prepareInvocation: () => ({ invocationMessage: vscode.l10n.t('Inspecting PHP project context') }),
       async invoke() {
         const folders = vscode.workspace.workspaceFolders ?? [];
+        const { files, symbols, stubFiles, stubSymbols } = workspace.stats();
         const lines: string[] = [
-          `Indexed: ${index.files.size} files, ${index.symbolCount} symbols`,
+          `Indexed: ${files} files, ${symbols} symbols (+ ${stubSymbols} built-in PHP symbols from ${stubFiles} stubs)`,
         ];
         for (const folder of folders) {
           const cfg = vscode.workspace.getConfiguration('openphp', folder.uri);

@@ -146,6 +146,7 @@ export class Workspace implements vscode.Disposable {
   private readonly cacheKey: string;
   private savingCache: Promise<void> | undefined;
   private saveCacheAgain = false;
+  private cachedStats?: { revision: number; files: number; symbols: number; stubFiles: number; stubSymbols: number };
 
   constructor(
     private readonly stubsFolder: vscode.Uri,
@@ -378,6 +379,25 @@ export class Workspace implements vscode.Disposable {
 
   isStub(uri: string): boolean {
     return this.stubs.has(uri);
+  }
+
+  /** Counts indexed workspace files and symbols (excluding built-in PHP stubs), alongside stub totals. */
+  stats(): { files: number; symbols: number; stubFiles: number; stubSymbols: number } {
+    const revision = this.index.revision;
+    if (this.cachedStats?.revision === revision) {
+      return this.cachedStats;
+    }
+    let stubFiles = 0;
+    for (const uri of this.stubs) {
+      if (this.index.files.has(uri)) {
+        stubFiles++;
+      }
+    }
+    const files = this.index.files.size - stubFiles;
+    const symbols = files > 0 ? this.index.countSymbols((uri) => !this.stubs.has(uri)) : 0;
+    const stubSymbols = stubFiles > 0 ? this.index.countSymbols((uri) => this.stubs.has(uri)) : 0;
+    this.cachedStats = { revision, files, symbols, stubFiles, stubSymbols };
+    return this.cachedStats;
   }
 
   /** Whether a file is one nobody edits here: a stub, a file inside a PHAR, or one of Magento's XML files. It gets no problems and is not renamed. */
@@ -761,22 +781,26 @@ export class Workspace implements vscode.Disposable {
     this.fileStats.delete(key);
   }
 
-  /** Removes a file or every indexed file under a moved/deleted folder, including stale open-doc cache entries. */
+  /** Removes a file or every indexed file (including PHAR entries) under a moved/deleted/removed folder. */
   private forgetTree(uri: vscode.Uri): void {
     const key = uri.toString();
-    const target = uriKey(key);
+    const target = uriKey(key).replace(/\/+$/, '');
     const prefix = `${target}/`;
+    const pharTarget = uri.scheme === 'file' ? uriKey(vscode.Uri.from({ scheme: PHAR, path: uri.path }).toString()).replace(/\/+$/, '') : undefined;
+    const pharPrefix = pharTarget ? `${pharTarget}/` : undefined;
+    const matches = (candidate: string): boolean => {
+      const norm = uriKey(candidate);
+      return norm === target || norm.startsWith(prefix) || (pharTarget !== undefined && (norm === pharTarget || norm.startsWith(pharPrefix!)));
+    };
     this.open.delete(key);
     this.forget(key);
     for (const candidate of [...this.open.keys()]) {
-      const norm = uriKey(candidate);
-      if (norm === target || norm.startsWith(prefix)) {
+      if (matches(candidate)) {
         this.open.delete(candidate);
       }
     }
     for (const candidate of [...this.index.files.keys()]) {
-      const norm = uriKey(candidate);
-      if (norm === target || norm.startsWith(prefix)) {
+      if (matches(candidate)) {
         this.forget(candidate);
       }
     }
@@ -1203,7 +1227,8 @@ export class Workspace implements vscode.Disposable {
           await this.indexArchive(archive, maxSize);
         }
         this.indexed = true;
-        this.log.info(`Indexed ${this.index.files.size} files, ${this.index.symbolCount} symbols, in ${Date.now() - started} ms.`);
+        const { files: workspaceFiles, symbols: workspaceSymbols, stubFiles, stubSymbols } = this.stats();
+        this.log.info(`Indexed ${workspaceFiles} files, ${workspaceSymbols} symbols (+ ${stubSymbols} built-in PHP symbols from ${stubFiles} stubs), in ${Date.now() - started} ms.`);
         void this.saveWorkspaceCache();
       } catch (error) {
         this.log.error(`Indexing failed: ${error instanceof Error ? error.message : String(error)}`);

@@ -190,3 +190,35 @@ test('Index.search ranks project symbols ahead of vendor/ and scores CamelCase a
   const acronym = index.search('UR', 10);
   expect(acronym.slice(0, 2).map((s) => s.name)).toEqual(['UrlHelper', 'UserRepository']);
 });
+
+test('Index.countSymbols separates workspace declarations from stubs and revision tracks structural edits', () => {
+  const index = new Index();
+  const stub = 'file:///ext/stubs/core.php';
+  const app = 'file:///ws/src/App.php';
+  const poly = 'file:///ws/vendor/polyfill.php';
+  const r0 = index.revision;
+  index.set(openDoc(stub, '<?php class DateTime {} function str_contains(string $h, string $n): bool {} const PHP_EOL = "\\n";').info);
+  const r1 = index.revision;
+  expect(r1).toBeGreaterThan(r0);
+  expect(index.symbolCount).toBe(3);
+  expect(index.countSymbols((uri) => uri !== stub)).toBe(0);
+  expect(index.countSymbols((uri) => uri === stub)).toBe(3);
+
+  index.set(openDoc(app, '<?php namespace App; class Widget { public function run(): int { return 1; } }').info);
+  const r2 = index.revision;
+  expect(r2).toBeGreaterThan(r1);
+  expect(index.countSymbols((uri) => uri !== stub)).toBe(1);
+
+  // Body-only edit does not bump revision.
+  expect(index.set(openDoc(app, '<?php namespace App; class Widget { public function run(): int { return 2; } }').info)).toBe(false);
+  expect(index.revision).toBe(r2);
+
+  // A workspace polyfill of a built-in stub symbol counts as a workspace symbol without duplicating the stub count.
+  index.set(openDoc(poly, '<?php function str_contains(string $h, string $n): bool { return true; }').info);
+  expect(index.countSymbols((uri) => uri !== stub)).toBe(2);
+  expect(index.countSymbols((uri) => uri === stub)).toBe(3);
+
+  index.delete(app);
+  expect(index.revision).toBeGreaterThan(r2);
+  expect(index.countSymbols((uri) => uri !== stub)).toBe(1);
+});
