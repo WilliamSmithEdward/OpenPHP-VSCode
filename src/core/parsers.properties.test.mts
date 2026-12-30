@@ -5,18 +5,18 @@
 // the Fuzz workflow sets OPENPHP_PROPERTY_RUNS to run them far longer. A
 // failure prints the smallest input that breaks the property, which becomes an
 // example in that reader's own tests with the fix.
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { bladeSymbols, viewReferences } from './blade';
-import { parseXml } from './dbgp';
-import { apply, format } from './format';
-import { readIdeJson } from './idejson';
-import { lex } from './lexer';
-import { parse } from './parser';
-import { pharContent, pharEntries } from './phar';
-import { parseDoc } from './phpdoc';
-import { parseProfile } from './profile';
-import { diffEdits, phpcsReport, phpstanReport, psalmReport, rewriteEdits } from './tools';
+import { bladeSymbols, viewReferences } from './blade.js';
+import { parseXml } from './dbgp.js';
+import { apply, format } from './format.js';
+import { readIdeJson } from './idejson.js';
+import { lex } from './lexer.js';
+import { parse } from './parser.js';
+import { pharContent, pharEntries } from './phar.js';
+import { parseDoc } from './phpdoc.js';
+import { parseProfile } from './profile.js';
+import { diffEdits, phpcsReport, phpstanReport, psalmReport, rewriteEdits } from './tools.js';
 
 const numRuns = Number(process.env.OPENPHP_PROPERTY_RUNS ?? 100);
 // A long run is given the time it needs; the default keeps the unit tests quick.
@@ -38,8 +38,8 @@ const php = fc.oneof(
 );
 const text = fc.oneof(fc.string({ maxLength: 300 }), php);
 
-const run = (property: fc.IProperty<[string]> | fc.IAsyncProperty<[string]>): void => {
-  fc.assert(property as fc.IProperty<[string]>, { numRuns });
+const run = (property: fc.Property<[string]>): void => {
+  fc.assert(property, { numRuns });
 };
 
 test('the lexer does not throw, and gives tokens in order, inside the text, each its own slice of it', () => {
@@ -120,5 +120,5 @@ test("a tool's report, and a fixer's output, are read without throwing, and edit
         expect(edit.start).toBeLessThanOrEqual(edit.end);
       }
     }
-  }) as unknown as fc.IProperty<[string]>);
+  }) as unknown as fc.Property<[string]>);
 }, timeout);
