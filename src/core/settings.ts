@@ -71,6 +71,7 @@ const ACRONYMS: Record<string, string> = {
   url: 'URL',
   api: 'API',
   ide: 'IDE',
+  mcp: 'MCP',
 };
 
 function humanizeSegment(segment: string): string {

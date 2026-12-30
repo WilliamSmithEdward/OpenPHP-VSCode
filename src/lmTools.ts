@@ -1,8 +1,8 @@
 /**
- * Native VS Code Language Model tools (`contributes.languageModelTools`) for
- * AI coding agents such as GitHub Copilot Agent. Each tool is a thin adapter
- * over OpenPHP's live Workspace, Index, Service, Providers, Testing and
- * Profiler instances.
+ * Shared agent tool catalog powering both VS Code's native Language Model tools
+ * (`contributes.languageModelTools`) and OpenPHP's in-process MCP server
+ * (`src/mcp.ts`). Every tool is a thin adapter over OpenPHP's live Workspace,
+ * Index, Service, Providers, Tools, Testing and Profiler instances.
  */
 import { existsSync } from 'node:fs';
 import * as os from 'node:os';
@@ -14,25 +14,65 @@ import {
   findSymbols, formatOutline, formatProfileSummary, formatSymbolSignature,
   frameworkMap, inspectType, truncateOutput, typeHierarchyOf,
 } from './core/lm';
-import type { Doc } from './core/service';
+import type {
+  McpCompletionRef, McpCompletionResult, McpPromptDef, McpPromptResult,
+  McpResourceContent, McpResourceDef, McpResourceTemplateDef,
+  McpToolAnnotations, McpToolCallResult, McpToolDef,
+} from './core/mcp';
+import { testSource } from './core/phpunit';
+import { classSource, type ClassKind } from './core/psr4';
+import { openDoc, type Doc } from './core/service';
+import { changeSignatureEdits, functionDeclOf, parseSignatureInput } from './core/signature';
 import type { Sym } from './core/symbols';
 import { lineAtOffset } from './core/words';
-import { phpVersionOf } from './launchpad';
+import { folderOf, namespaceOf, phpVersionOf } from './launchpad';
 import { namespaceAt, namespaceFix } from './move';
 import type { Profiler } from './profiler';
 import { callNames, privateMemberFiles, type Providers } from './providers';
 import type { Testing } from './testing';
+import type { Tools } from './tools';
 import { lineStartsFor, lineTextAt, rangeOf, type Workspace } from './workspace';
 
 export interface LmToolDeps {
   workspace: Workspace;
   providers: Providers;
+  tools: Tools;
   testing: Testing;
   profiler: Profiler;
 }
 
+export interface AgentToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
+  ready?: boolean;
+  trusted?: boolean;
+  prepareInvocation?: (input: Record<string, unknown>) => vscode.PreparedToolInvocation;
+  run: (input: Record<string, unknown>, token: vscode.CancellationToken) => Promise<McpToolCallResult>;
+}
+
+export interface AgentCatalog {
+  tools: readonly AgentToolSpec[];
+  listMcpTools(): McpToolDef[];
+  callTool(name: string, input: Record<string, unknown>, token: vscode.CancellationToken): Promise<McpToolCallResult>;
+  listResources(): McpResourceDef[];
+  listResourceTemplates(): McpResourceTemplateDef[];
+  readResource(uri: string, token: vscode.CancellationToken): Promise<McpResourceContent | undefined>;
+  listPrompts(): McpPromptDef[];
+  getPrompt(name: string, args: Record<string, string>, token: vscode.CancellationToken): Promise<McpPromptResult | undefined>;
+  complete(ref: McpCompletionRef, argument: { name: string; value: string }): Promise<McpCompletionResult>;
+}
+
 const PHP_NAMESPACE = /^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*(\\[A-Za-z_\x80-\uffff][\w\x80-\uffff]*)*$/;
+const PHP_IDENT = /^[A-Za-z_\x80-\uffff][\w\x80-\uffff]*$/;
 const PROFILES_DIR = path.resolve(os.tmpdir(), 'openphp-profiles');
+const EXTENSION_ID = 'WilliamSmithE.openphp';
+
+const ok = (text: string, structuredContent?: Record<string, unknown>): McpToolCallResult =>
+  structuredContent ? { text: truncateOutput(text), structuredContent } : { text: truncateOutput(text) };
+const fail = (text: string): McpToolCallResult => ({ text: truncateOutput(text), isError: true });
 
 const textResult = (text: string): vscode.LanguageModelToolResult =>
   new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(truncateOutput(text))]);
@@ -90,7 +130,6 @@ function resolveFileUri(
 
   const normalized = trimmed.replace(/\\/g, '/').replace(/^\/+/, '');
   const segments = normalized.split('/').filter(Boolean);
-  // Multi-root: match explicit `<folderName>/...` prefix first.
   if (folders.length > 1 && segments.length > 1) {
     const named = folders.find((f) => f.name === segments[0]);
     if (named) {
@@ -100,7 +139,6 @@ function resolveFileUri(
       }
     }
   }
-  // Search all workspace folders for an existing/indexed file before defaulting to the first folder.
   for (const folder of folders) {
     const joined = vscode.Uri.joinPath(folder.uri, ...segments);
     if (!inWorkspace(joined)) {
@@ -241,36 +279,223 @@ async function resolveTarget(
   return undefined;
 }
 
-export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
-  if (typeof vscode.lm?.registerTool !== 'function') {
-    return [];
+/** Finds the start offset of a docblock immediately preceding `start` (allowing only whitespace between them). */
+function leadingDocStart(src: string, start: number): number {
+  let i = start;
+  while (i > 0 && /\s/.test(src[i - 1])) {
+    i--;
   }
-  const { workspace, providers, testing, profiler } = deps;
+  if (i >= 2 && src.slice(i - 2, i) === '*/') {
+    const open = src.lastIndexOf('/**', i - 2);
+    if (open >= 0 && !src.slice(open + 3, i - 2).includes('*/')) {
+      return open;
+    }
+  }
+  return start;
+}
+
+/** Reads tool descriptions and JSON input schemas directly from `package.json` so there is one source of truth. */
+function manifestSchemas(): Map<string, { description: string; inputSchema: Record<string, unknown> }> {
+  const out = new Map<string, { description: string; inputSchema: Record<string, unknown> }>();
+  const raw = (vscode.extensions.getExtension(EXTENSION_ID)?.packageJSON as
+    { contributes?: { languageModelTools?: { name: string; modelDescription?: string; inputSchema?: Record<string, unknown> }[] } } | undefined)
+    ?.contributes?.languageModelTools ?? [];
+  for (const entry of raw) {
+    out.set(entry.name, {
+      description: entry.modelDescription ?? entry.name,
+      inputSchema: entry.inputSchema ?? { type: 'object', properties: {} },
+    });
+  }
+  return out;
+}
+
+/** Formats a WorkspaceEdit summary for dry-run previews and applied edit reports. */
+function summarizeWorkspaceEdit(edit: vscode.WorkspaceEdit): { files: number; edits: number; filePaths: string[]; preview: string[] } {
+  const entries = edit.entries();
+  let edits = 0;
+  const filePaths: string[] = [];
+  const preview: string[] = [];
+  for (const [uri, list] of entries) {
+    edits += list.length;
+    const rel = relPath(uri);
+    filePaths.push(rel);
+    const lines = list.slice(0, 5).map((e) => `L${e.range.start.line + 1}`).join(', ');
+    preview.push(`- ${rel} (${list.length} edit(s): ${lines}${list.length > 5 ? ', ...' : ''})`);
+  }
+  return { files: entries.length, edits, filePaths, preview };
+}
+
+const sevLabel = (s: vscode.DiagnosticSeverity): string =>
+  s === vscode.DiagnosticSeverity.Error ? 'error'
+    : s === vscode.DiagnosticSeverity.Warning ? 'warning'
+      : s === vscode.DiagnosticSeverity.Information ? 'info' : 'hint';
+
+function formatDiagnosticsBlock(uri: vscode.Uri, all: readonly vscode.Diagnostic[]): string[] {
+  const lines = [`\n${relPath(uri)} (${all.length}):`];
+  for (const d of all) {
+    const lineNo = d.range.start.line + 1;
+    const colNo = d.range.start.character + 1;
+    const code = typeof d.code === 'object' && d.code !== null ? String(d.code.value) : d.code !== undefined ? String(d.code) : '';
+    const tag = [d.source, code].filter(Boolean).join(':');
+    lines.push(`- L${lineNo}:${colNo} [${sevLabel(d.severity)}]${tag ? ` (${tag})` : ''} ${d.message}`);
+    for (const rel of d.relatedInformation ?? []) {
+      const rLine = rel.location.range.start.line + 1;
+      lines.push(`    -> ${rel.message} (${relPath(rel.location.uri)}:${rLine})`);
+    }
+  }
+  return lines;
+}
+
+export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
+  const { workspace, providers, tools, testing, profiler } = deps;
   const { index, service } = workspace;
+  const schemas = manifestSchemas();
 
-  const reg = <T extends object>(
+  const def = <T extends object>(
     name: string,
-    opts: { ready?: boolean; trusted?: boolean },
-    tool: vscode.LanguageModelTool<T>,
-  ): vscode.Disposable => vscode.lm.registerTool<T>(name, {
-    prepareInvocation: tool.prepareInvocation?.bind(tool),
-    async invoke(options, token) {
-      if (opts.trusted && !vscode.workspace.isTrusted) {
-        return textResult('This OpenPHP action requires a trusted workspace.');
-      }
-      if (opts.ready !== false) {
-        await workspace.ready;
-        workspace.flush();
-      }
-      return tool.invoke(options, token);
+    opts: {
+      ready?: boolean;
+      trusted?: boolean;
+      annotations?: McpToolAnnotations;
+      outputSchema?: Record<string, unknown>;
+      fallbackDescription?: string;
+      fallbackSchema?: Record<string, unknown>;
+      prepareInvocation?: (input: T) => vscode.PreparedToolInvocation;
+      run: (input: T, token: vscode.CancellationToken) => Promise<McpToolCallResult>;
     },
-  });
+  ): AgentToolSpec => {
+    const meta = schemas.get(name);
+    return {
+      name,
+      description: meta?.description ?? opts.fallbackDescription ?? name,
+      inputSchema: meta?.inputSchema ?? opts.fallbackSchema ?? { type: 'object', properties: {} },
+      outputSchema: opts.outputSchema,
+      annotations: opts.annotations,
+      ready: opts.ready,
+      trusted: opts.trusted,
+      prepareInvocation: opts.prepareInvocation
+        ? (input) => opts.prepareInvocation!(input as T)
+        : undefined,
+      run: (input, token) => opts.run(input as T, token),
+    };
+  };
 
-  return [
+  /** Shared rename implementation used by both `openphp_rename` and `openphp_refactor(action: 'rename_symbol')`. */
+  const performRename = async (
+    input: { symbol?: string; file?: string; line?: number; column?: number; newName?: string; dryRun?: boolean },
+    allowNamespaceLine: boolean,
+  ): Promise<McpToolCallResult> => {
+    const newName = input.newName?.trim() ?? '';
+    if (!newName) {
+      return fail('`newName` is required for rename.');
+    }
+    let uri: vscode.Uri;
+    let doc: Doc;
+    let pos: vscode.Position;
+    let locationLabel: string;
+
+    if (input.file && input.line !== undefined) {
+      const loaded = await resolvePhpDoc(workspace, input.file, { editable: true });
+      if ('error' in loaded) {
+        return fail(loaded.error);
+      }
+      uri = loaded.uri;
+      doc = loaded.doc;
+      const starts = lineStartsFor(doc);
+      const nsNode = input.column !== undefined
+        ? namespaceAt(doc, offsetAtLineCol(doc, input.line, input.column))
+        : doc.program.body.find((stmt) => stmt.kind === 'Namespace' && stmt.name && lineAtOffset(starts, stmt.name.start) + 1 === input.line);
+      if (nsNode) {
+        if (!allowNamespaceLine) {
+          return fail('Use `action: "move_namespace"` to rename a file namespace.');
+        }
+        const targetNs = newName.replace(/^\\/, '');
+        if (!PHP_NAMESPACE.test(targetNs)) {
+          return fail(`Invalid PHP namespace "${newName}".`);
+        }
+        const edit = await namespaceFix(workspace, uri, targetNs);
+        if (!edit || edit.size === 0) {
+          return fail(`Could not compute namespace rename for ${relPath(uri)} to ${targetNs}.`);
+        }
+        const summary = summarizeWorkspaceEdit(edit);
+        if (input.dryRun) {
+          return ok(`Dry run: would rename namespace to "${targetNs}" across ${summary.files} file(s) (${summary.edits} edit(s)):\n${summary.preview.join('\n')}`, {
+            dryRun: true, applied: false, newName: targetNs, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+          });
+        }
+        const applied = await vscode.workspace.applyEdit(edit, { isRefactoring: true });
+        return applied
+          ? ok(`Renamed namespace to "${targetNs}" across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
+            dryRun: false, applied: true, newName: targetNs, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+          })
+          : fail('Failed to apply namespace rename.');
+      }
+      pos = input.column === undefined
+        ? (() => {
+          const sym = symbolOnLine(doc, input.line);
+          return sym ? rangeOf(doc, { start: sym.nameStart, end: sym.nameStart }).start : new vscode.Position(Math.max(0, input.line - 1), 0);
+        })()
+        : new vscode.Position(Math.max(0, input.line - 1), Math.max(0, input.column - 1));
+      locationLabel = `${relPath(uri)}:${input.line}`;
+    } else if (input.symbol) {
+      const hits = findSymbols(index, input.symbol, {
+        includeVendor: false, includeStubs: false, isStub: (u) => workspace.isStub(u), limit: 5,
+      });
+      const sym = hits.find((s) => !workspace.isFixed(s.uri) && !s.generated);
+      if (!sym) {
+        return fail(`Could not find an editable project symbol matching "${input.symbol}".`);
+      }
+      const loaded = await resolvePhpDoc(workspace, sym.uri, { editable: true });
+      if ('error' in loaded) {
+        return fail(loaded.error);
+      }
+      uri = loaded.uri;
+      doc = loaded.doc;
+      pos = rangeOf(doc, { start: sym.nameStart, end: sym.nameStart }).start;
+      locationLabel = input.symbol;
+    } else {
+      return fail('Provide either `symbol` (FQN or Class::member) or `file` + `line` (+ optional `column`).');
+    }
+
+    try {
+      const edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', uri, pos, newName);
+      if (!edit || edit.size === 0) {
+        return fail(`Rename at ${locationLabel} produced no edits.`);
+      }
+      const summary = summarizeWorkspaceEdit(edit);
+      if (input.dryRun) {
+        return ok(`Dry run: would rename ${locationLabel} to "${newName}" across ${summary.files} file(s) (${summary.edits} edit(s)):\n${summary.preview.join('\n')}`, {
+          dryRun: true, applied: false, newName, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+        });
+      }
+      const applied = await vscode.workspace.applyEdit(edit, { isRefactoring: true });
+      return applied
+        ? ok(`Renamed symbol to "${newName}" across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
+          dryRun: false, applied: true, newName, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+        })
+        : fail('Failed to apply rename.');
+    } catch (error) {
+      return fail(`Cannot rename symbol at ${locationLabel}: ${(error as Error).message}`);
+    }
+  };
+
+  const catalog: AgentToolSpec[] = [
     // 1. Project Context
-    reg<Record<string, never>>('openphp_project_context', {}, {
+    def<Record<string, never>>('openphp_project_context', {
+      annotations: { title: 'PHP Project Context', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          workspaceFiles: { type: 'integer' },
+          workspaceSymbols: { type: 'integer' },
+          stubFiles: { type: 'integer' },
+          stubSymbols: { type: 'integer' },
+          testSuitesCount: { type: 'integer' },
+        },
+        required: ['workspaceFiles', 'workspaceSymbols', 'stubFiles', 'stubSymbols', 'testSuitesCount'],
+      },
       prepareInvocation: () => ({ invocationMessage: vscode.l10n.t('Inspecting PHP project context') }),
-      async invoke() {
+      async run() {
         const folders = vscode.workspace.workspaceFolders ?? [];
         const { files, symbols, stubFiles, stubSymbols } = workspace.stats();
         const lines: string[] = [
@@ -286,7 +511,6 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
           lines.push(`\nWorkspace folder: ${folder.name} (${folder.uri.fsPath})`);
           lines.push(`- Target PHP version: ${versionNote}`);
 
-          // Read composer.json for PSR-4 mappings and framework packages.
           try {
             const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder.uri, 'composer.json'));
             const json = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
@@ -339,14 +563,44 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
         if (testIds.length > 0) {
           lines.push(`\nDiscovered test suites (${testIds.length}): ${testIds.slice(0, 15).join(', ')}${testIds.length > 15 ? ', ...' : ''}`);
         }
-        return textResult(lines.join('\n'));
+        return ok(lines.join('\n'), {
+          workspaceFiles: files,
+          workspaceSymbols: symbols,
+          stubFiles,
+          stubSymbols,
+          testSuitesCount: testIds.length,
+        });
       },
     }),
 
     // 2. Find Symbol
-    reg<{ query: string; kind?: string; includeVendor?: boolean; includeStubs?: boolean; limit?: number }>('openphp_find_symbol', {}, {
-      prepareInvocation: ({ input }) => ({ invocationMessage: vscode.l10n.t('Searching PHP symbols for {0}', input.query) }),
-      async invoke({ input }) {
+    def<{ query: string; kind?: string; includeVendor?: boolean; includeStubs?: boolean; limit?: number }>('openphp_find_symbol', {
+      annotations: { title: 'Find PHP Symbol', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          count: { type: 'integer' },
+          symbols: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                fqn: { type: 'string' },
+                kind: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'integer' },
+                signature: { type: 'string' },
+              },
+              required: ['name', 'fqn', 'kind', 'file', 'signature'],
+            },
+          },
+        },
+        required: ['query', 'count', 'symbols'],
+      },
+      prepareInvocation: (input) => ({ invocationMessage: vscode.l10n.t('Searching PHP symbols for {0}', input.query) }),
+      async run(input) {
         const hits = findSymbols(index, input.query, {
           kind: input.kind,
           includeVendor: input.includeVendor,
@@ -355,36 +609,79 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
           limit: input.limit,
         });
         if (hits.length === 0) {
-          return textResult(`No PHP symbols found matching "${input.query}".`);
+          return ok(`No PHP symbols found matching "${input.query}".`, { query: input.query, count: 0, symbols: [] });
         }
         const lines = [`Found ${hits.length} symbol(s) for "${input.query}":`];
-        for (const sym of hits) {
+        const structured = hits.map((sym) => {
           lines.push(formatSymLocation(workspace, sym));
-        }
-        return textResult(lines.join('\n'));
+          const line = lineOfUri(workspace, sym.uri, sym.nameStart);
+          return {
+            name: sym.name,
+            fqn: sym.container ? `${sym.container}::${sym.name}` : sym.fqn,
+            kind: sym.kind,
+            file: workspace.isStub(sym.uri) ? '(PHP stub)' : relPath(sym.uri),
+            ...(line !== undefined ? { line } : {}),
+            signature: formatSymbolSignature(sym),
+          };
+        });
+        return ok(lines.join('\n'), { query: input.query, count: hits.length, symbols: structured });
       },
     }),
 
     // 3. Symbol Outline
-    reg<{ file: string }>('openphp_symbol_outline', {}, {
-      prepareInvocation: ({ input }) => ({ invocationMessage: vscode.l10n.t('Reading PHP outline of {0}', input.file) }),
-      async invoke({ input }) {
+    def<{ file: string }>('openphp_symbol_outline', {
+      annotations: { title: 'PHP File Outline', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({ invocationMessage: vscode.l10n.t('Reading PHP outline of {0}', input.file) }),
+      async run(input) {
         const loaded = await resolvePhpDoc(workspace, input.file);
         if ('error' in loaded) {
-          return textResult(loaded.error);
+          return fail(loaded.error);
         }
         const starts = lineStartsFor(loaded.doc);
-        return textResult(formatOutline(loaded.doc, (offset) => lineAtOffset(starts, offset), relPath(loaded.uri)));
+        return ok(formatOutline(loaded.doc, (offset) => lineAtOffset(starts, offset), relPath(loaded.uri)));
       },
     }),
 
-    // 4. Type Hierarchy
-    reg<{ className: string; includeVendor?: boolean; limit?: number }>('openphp_type_hierarchy', {}, {
-      prepareInvocation: ({ input }) => ({ invocationMessage: vscode.l10n.t('Inspecting PHP type hierarchy of {0}', input.className) }),
-      async invoke({ input }) {
+    // 4. Read Symbol Source (definition + PHPDoc in one call, including vendor/PHAR/stubs)
+    def<{ symbol?: string; file?: string; line?: number; column?: number; maxLines?: number }>('openphp_read_symbol', {
+      annotations: { title: 'Read PHP Symbol Source', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Reading PHP symbol source for {0}', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`),
+      }),
+      async run(input) {
+        const resolved = await resolveTarget(workspace, input);
+        if (!resolved) {
+          return fail('Could not resolve target symbol. Provide either `symbol` (FQN or Class::member) or `file` + `line` (+ optional `column`).');
+        }
+        const { sym } = resolved;
+        const text = resolved.doc?.uri === sym.uri ? resolved.doc : await workspace.textAt(sym.uri);
+        if (!text) {
+          return fail(`Could not read source for ${formatSymbolSignature(sym)}.`);
+        }
+        const starts = lineStartsFor(text);
+        const startOffset = leadingDocStart(text.src, sym.start);
+        const startLine = lineAtOffset(starts, startOffset);
+        const endLine = lineAtOffset(starts, Math.max(sym.start, sym.end > sym.start ? sym.end - 1 : sym.end));
+        const maxLines = Math.max(1, Math.min(input.maxLines ?? 150, 400));
+        const shownEnd = Math.min(endLine, startLine + maxLines - 1);
+        const body: string[] = [];
+        for (let line = startLine; line <= shownEnd; line++) {
+          body.push(`${line + 1}: ${lineTextAt(text, line)}`);
+        }
+        const where = workspace.isStub(sym.uri) ? `(PHP stub: ${path.basename(vscode.Uri.parse(sym.uri).path)})` : relPath(sym.uri);
+        const note = shownEnd < endLine ? `\n... (${endLine - shownEnd} more line(s) omitted; raise maxLines to see more)` : '';
+        return ok(`${formatSymbolSignature(sym)}\nLocation: ${where}:${startLine + 1}-${endLine + 1}\n\`\`\`php\n${body.join('\n')}${note}\n\`\`\``);
+      },
+    }),
+
+    // 5. Type Hierarchy
+    def<{ className: string; includeVendor?: boolean; limit?: number }>('openphp_type_hierarchy', {
+      annotations: { title: 'PHP Type Hierarchy', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({ invocationMessage: vscode.l10n.t('Inspecting PHP type hierarchy of {0}', input.className) }),
+      async run(input) {
         const result = typeHierarchyOf(index, input.className, { includeVendor: input.includeVendor, limit: input.limit });
         if (!result) {
-          return textResult(`Class, interface, trait, or enum "${input.className}" not found in index.`);
+          return ok(`Class, interface, trait, or enum "${input.className}" not found in index.`);
         }
         const lines: string[] = [
           `Target: ${formatSymLocation(workspace, result.target).slice(2)}`,
@@ -407,19 +704,20 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
         } else {
           lines.push('\nSubtypes / Implementors: none found');
         }
-        return textResult(lines.join('\n'));
+        return ok(lines.join('\n'));
       },
     }),
 
-    // 5. Find References
-    reg<{ file?: string; line?: number; column?: number; symbol?: string; limit?: number }>('openphp_find_references', {}, {
-      prepareInvocation: ({ input }) => ({
+    // 6. Find References
+    def<{ file?: string; line?: number; column?: number; symbol?: string; limit?: number }>('openphp_find_references', {
+      annotations: { title: 'Find PHP References', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Finding PHP references for {0}', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`),
       }),
-      async invoke({ input }, token) {
+      async run(input, token) {
         const resolved = await resolveTarget(workspace, input);
         if (!resolved) {
-          return textResult('Could not resolve target symbol. Provide either `symbol` (FQN or Class::member) or `file` + `line` (+ optional `column`).');
+          return fail('Could not resolve target symbol. Provide either `symbol` (FQN or Class::member) or `file` + `line` (+ optional `column`).');
         }
         const { sym } = resolved;
         const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
@@ -462,19 +760,20 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
         }
 
         const header = `References to ${formatSymbolSignature(sym)} (${hits.length} of ${total}):`;
-        return textResult(hits.length > 0 ? `${header}\n${hits.join('\n')}` : `${header}\n(no references found)`);
+        return ok(hits.length > 0 ? `${header}\n${hits.join('\n')}` : `${header}\n(no references found)`);
       },
     }),
 
-    // 6. Call Hierarchy
-    reg<{ file?: string; line?: number; column?: number; symbol?: string; direction?: 'incoming' | 'outgoing' | 'both'; limit?: number }>('openphp_call_hierarchy', {}, {
-      prepareInvocation: ({ input }) => ({
+    // 7. Call Hierarchy
+    def<{ file?: string; line?: number; column?: number; symbol?: string; direction?: 'incoming' | 'outgoing' | 'both'; limit?: number }>('openphp_call_hierarchy', {
+      annotations: { title: 'PHP Call Hierarchy', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Computing PHP call hierarchy for {0}', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`),
       }),
-      async invoke({ input }, token) {
+      async run(input, token) {
         const resolved = await resolveTarget(workspace, input);
         if (!resolved || (resolved.sym.kind !== 'function' && resolved.sym.kind !== 'method')) {
-          return textResult('Could not resolve a PHP function or method. Provide `symbol` (e.g. `App\\Service::method`) or `file` + `line`.');
+          return fail('Could not resolve a PHP function or method. Provide `symbol` (e.g. `App\\Service::method`) or `file` + `line`.');
         }
         const { sym } = resolved;
         const direction = input.direction ?? 'both';
@@ -515,7 +814,6 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
 
         if ((direction === 'outgoing' || direction === 'both') && !token.isCancellationRequested) {
           const outgoing: string[] = [];
-          // Outgoing calls must always be walked in the symbol's declaring document, not a call-site document.
           const declDoc = resolved.doc?.uri === sym.uri ? resolved.doc : await workspace.docAt(sym.uri, false);
           if (declDoc) {
             const calls = service.callsFrom(declDoc, sym);
@@ -534,22 +832,138 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
           lines.push(...(outgoing.length > 0 ? outgoing : ['- (none)']));
         }
 
-        return textResult(lines.join('\n'));
+        return ok(lines.join('\n'));
       },
     }),
 
-    // 7. Inspect Type
-    reg<{ file?: string; line?: number; column?: number; className?: string; includeInherited?: boolean; limit?: number }>('openphp_inspect_type', {}, {
-      prepareInvocation: ({ input }) => ({
+    // 8. Dependencies (class/file outgoing dependencies and incoming dependants)
+    def<{ file?: string; className?: string; direction?: 'outgoing' | 'incoming' | 'both'; includeVendor?: boolean; limit?: number }>('openphp_dependencies', {
+      annotations: { title: 'PHP Dependencies', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Inspecting PHP dependencies for {0}', input.className ?? input.file ?? ''),
+      }),
+      async run(input, token) {
+        const direction = input.direction ?? 'both';
+        const includeVendor = input.includeVendor ?? false;
+        const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
+        let doc: Doc | undefined;
+        let targetSyms: Sym[] = [];
+        let span: { start: number; end: number };
+        let except: Sym | undefined;
+        let label: string;
+
+        if (input.className) {
+          const clean = input.className.trim().replace(/^\\/, '');
+          const exact = index.lookup('class', clean)[0]
+            ?? findSymbols(index, clean, { includeVendor: true, includeStubs: false, isStub: (u) => workspace.isStub(u), limit: 1 })[0];
+          if (!exact) {
+            return fail(`Symbol "${input.className}" not found in index.`);
+          }
+          doc = await workspace.docAt(exact.uri, false);
+          if (!doc) {
+            return fail(`Could not read declaring file for "${input.className}".`);
+          }
+          targetSyms = [exact];
+          span = { start: exact.start, end: exact.end };
+          except = exact;
+          label = formatSymLocation(workspace, exact).slice(2);
+        } else if (input.file) {
+          const loaded = await resolvePhpDoc(workspace, input.file);
+          if ('error' in loaded) {
+            return fail(loaded.error);
+          }
+          doc = loaded.doc;
+          targetSyms = doc.info.symbols.filter((s) => !s.container && !s.generated);
+          span = { start: 0, end: doc.src.length };
+          label = relPath(loaded.uri);
+        } else {
+          return fail('Provide either `className` or `file`.');
+        }
+
+        const lines: string[] = [`Target: ${label}`];
+
+        if (direction === 'outgoing' || direction === 'both') {
+          const depsFound = service.dependencies(doc, span, except).filter((s) => {
+            if (workspace.isStub(s.uri)) {
+              return false;
+            }
+            if (!includeVendor && /(?:^|\/)vendor\//i.test(s.uri)) {
+              return false;
+            }
+            return true;
+          });
+          lines.push(`\nDepends on (${Math.min(depsFound.length, limit)} of ${depsFound.length}):`);
+          if (depsFound.length === 0) {
+            lines.push('- (none)');
+          } else {
+            for (const dep of depsFound.slice(0, limit)) {
+              lines.push(formatSymLocation(workspace, dep));
+            }
+          }
+        }
+
+        if ((direction === 'incoming' || direction === 'both') && !token.isCancellationRequested) {
+          const incoming: string[] = [];
+          const seen = new Set<string>();
+          if (targetSyms.length > 0) {
+            const names = [...new Set(targetSyms.map((s) => s.name))];
+            const resolvedTarget = { syms: targetSyms, start: targetSyms[0].nameStart, end: targetSyms[0].nameEnd };
+            const stop = new vscode.CancellationTokenSource();
+            const link = token.onCancellationRequested(() => stop.cancel());
+            try {
+              await workspace.eachMentioning(names, stop.token, (otherDoc) => {
+                if (stop.token.isCancellationRequested) {
+                  return;
+                }
+                if (!includeVendor && /(?:^|\/)vendor\//i.test(otherDoc.uri)) {
+                  return;
+                }
+                const found = service.dependants(otherDoc, resolvedTarget);
+                if (found.length === 0) {
+                  return;
+                }
+                const starts = lineStartsFor(otherDoc);
+                for (const dep of found) {
+                  const dedupKey = dep.from ? `${dep.from.uri}:${dep.from.fqn}` : otherDoc.uri;
+                  if (seen.has(dedupKey)) {
+                    continue;
+                  }
+                  seen.add(dedupKey);
+                  const lineNo = lineAtOffset(starts, dep.span.start) + 1;
+                  const who = dep.from ? formatSymbolSignature(dep.from) : '(top-level)';
+                  incoming.push(`- ${who} (${relPath(otherDoc.uri)}:${lineNo})`);
+                  if (incoming.length >= limit) {
+                    stop.cancel();
+                    return;
+                  }
+                }
+              }, false);
+            } finally {
+              link.dispose();
+              stop.dispose();
+            }
+          }
+          lines.push(`\nDepended on by (${incoming.length}):`);
+          lines.push(...(incoming.length > 0 ? incoming : ['- (none)']));
+        }
+
+        return ok(lines.join('\n'));
+      },
+    }),
+
+    // 9. Inspect Type
+    def<{ file?: string; line?: number; column?: number; className?: string; includeInherited?: boolean; limit?: number }>('openphp_inspect_type', {
+      annotations: { title: 'Inspect PHP Type', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Inspecting PHP type for {0}', input.className ?? `${input.file ?? ''}:${input.line ?? ''}`),
       }),
-      async invoke({ input }) {
+      async run(input) {
         let doc: Doc | undefined;
         let offset: number | undefined;
         if (input.file && input.line !== undefined) {
           const loaded = await resolvePhpDoc(workspace, input.file);
           if ('error' in loaded) {
-            return textResult(loaded.error);
+            return fail(loaded.error);
           }
           doc = loaded.doc;
           offset = offsetAtLineCol(doc, input.line, input.column ?? 1);
@@ -559,7 +973,7 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
           limit: input.limit,
         });
         if (!info) {
-          return textResult('Could not resolve type information at the given location or class name.');
+          return ok('Could not resolve type information at the given location or class name.');
         }
         const lines: string[] = [];
         if (info.resolvedType) {
@@ -579,14 +993,39 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
             lines.push(`- ${formatSymbolSignature(m)}${origin}`);
           }
         }
-        return textResult(lines.join('\n'));
+        return ok(lines.join('\n'));
       },
     }),
 
-    // 8. Diagnostics (flushed, cross-file, includes external analyzers)
-    reg<{ files?: string[]; includeExternal?: boolean; maxFiles?: number }>('openphp_diagnostics', {}, {
+    // 10. Diagnostics (flushed, cross-file, includes external analyzers)
+    def<{ files?: string[]; includeExternal?: boolean; maxFiles?: number }>('openphp_diagnostics', {
+      annotations: { title: 'PHP Diagnostics', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          checkedFiles: { type: 'integer' },
+          totalProblems: { type: 'integer' },
+          diagnostics: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                file: { type: 'string' },
+                line: { type: 'integer' },
+                column: { type: 'integer' },
+                severity: { type: 'string' },
+                source: { type: 'string' },
+                code: { type: 'string' },
+                message: { type: 'string' },
+              },
+              required: ['file', 'line', 'column', 'severity', 'message'],
+            },
+          },
+        },
+        required: ['checkedFiles', 'totalProblems', 'diagnostics'],
+      },
       prepareInvocation: () => ({ invocationMessage: vscode.l10n.t('Checking PHP diagnostics') }),
-      async invoke({ input }, token) {
+      async run(input, token) {
         const includeExternal = input.includeExternal ?? true;
         const maxFiles = Math.max(1, Math.min(input.maxFiles ?? 30, 100));
         const unresolved: string[] = [];
@@ -621,12 +1060,8 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
           }
         }
 
-        const sevLabel = (s: vscode.DiagnosticSeverity): string =>
-          s === vscode.DiagnosticSeverity.Error ? 'error'
-            : s === vscode.DiagnosticSeverity.Warning ? 'warning'
-              : s === vscode.DiagnosticSeverity.Information ? 'info' : 'hint';
-
         const lines: string[] = [];
+        const structuredDiags: { file: string; line: number; column: number; severity: string; source?: string; code?: string; message: string }[] = [];
         let totalProblems = 0;
         for (const uri of uris) {
           if (token.isCancellationRequested) {
@@ -641,73 +1076,149 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
             continue;
           }
           totalProblems += all.length;
-          lines.push(`\n${relPath(uri)} (${all.length}):`);
+          lines.push(...formatDiagnosticsBlock(uri, all));
+          const fileRel = relPath(uri);
           for (const d of all) {
-            const lineNo = d.range.start.line + 1;
-            const colNo = d.range.start.character + 1;
-            const code = typeof d.code === 'object' && d.code !== null ? String(d.code.value) : d.code !== undefined ? String(d.code) : '';
-            const tag = [d.source, code].filter(Boolean).join(':');
-            lines.push(`- L${lineNo}:${colNo} [${sevLabel(d.severity)}]${tag ? ` (${tag})` : ''} ${d.message}`);
-            for (const rel of d.relatedInformation ?? []) {
-              const rLine = rel.location.range.start.line + 1;
-              lines.push(`    -> ${rel.message} (${relPath(rel.location.uri)}:${rLine})`);
-            }
+            const code = typeof d.code === 'object' && d.code !== null ? String(d.code.value) : d.code !== undefined ? String(d.code) : undefined;
+            structuredDiags.push({
+              file: fileRel,
+              line: d.range.start.line + 1,
+              column: d.range.start.character + 1,
+              severity: sevLabel(d.severity),
+              ...(d.source ? { source: d.source } : {}),
+              ...(code ? { code } : {}),
+              message: d.message,
+            });
           }
         }
 
         const warnUnresolved = unresolved.length > 0 ? `\nUnresolved path(s): ${unresolved.join(', ')}` : '';
+        const structured = { checkedFiles: uris.length, totalProblems, diagnostics: structuredDiags };
         if (totalProblems === 0) {
-          return textResult(`No diagnostics found across ${uris.length} checked file(s).${warnUnresolved}`);
+          return ok(`No diagnostics found across ${uris.length} checked file(s).${warnUnresolved}`, structured);
         }
-        return textResult(`Found ${totalProblems} diagnostic(s) across ${uris.length} checked file(s):${lines.join('\n')}${warnUnresolved}`);
+        return ok(`Found ${totalProblems} diagnostic(s) across ${uris.length} checked file(s):${lines.join('\n')}${warnUnresolved}`, structured);
       },
     }),
 
-    // 9. Framework Map
-    reg<{ kind?: KeyKind | 'magento-preference' | 'magento-plugin' | 'all'; query?: string; limit?: number }>('openphp_framework_map', {}, {
-      prepareInvocation: ({ input }) => ({
+    // 11. External Analyzers on demand (PHPStan, Psalm, PHP_CodeSniffer)
+    def<{ files?: string[]; tools?: ('phpstan' | 'psalm' | 'phpcs')[] }>('openphp_analyse', {
+      trusted: true,
+      annotations: { title: 'Run PHP Analyzers', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Running external PHP analyzers'),
+        confirmationMessages: {
+          title: vscode.l10n.t('Run PHP analyzers with OpenPHP'),
+          message: new vscode.MarkdownString(
+            input.files && input.files.length > 0
+              ? vscode.l10n.t('Run configured PHP analyzers (PHPStan/Psalm/PHPCS) on {0} file(s)?', String(input.files.length))
+              : vscode.l10n.t('Run configured PHP analyzers (PHPStan/Psalm/PHPCS) across the workspace?'),
+          ),
+        },
+      }),
+      async run(input) {
+        const unresolved: string[] = [];
+        let uris: vscode.Uri[] | undefined;
+        if (input.files && input.files.length > 0) {
+          uris = [];
+          for (const raw of input.files.slice(0, 100)) {
+            const uri = resolveFileUri(workspace, raw);
+            if (uri) {
+              uris.push(uri);
+            } else {
+              unresolved.push(raw);
+            }
+          }
+          if (uris.length === 0) {
+            return fail(`No valid workspace files resolved from: ${unresolved.join(', ')}`);
+          }
+        }
+        const results = await tools.analyseFiles(uris, input.tools);
+        if (results.length === 0) {
+          return ok('No configured external analyzers (PHPStan, Psalm, or PHP_CodeSniffer) were found in the workspace.');
+        }
+        const ranSources = new Set(results.map((r) => r.tool));
+        const summary = results.map((r) =>
+          `${r.tool} (${r.folder}): ${r.count === undefined ? 'failed (see OpenPHP log)' : `${r.count} problem(s)`}`);
+        const lines: string[] = [`Analyzers finished: ${summary.join('; ')}`];
+        const targetEntries: [vscode.Uri, readonly vscode.Diagnostic[]][] = uris
+          ? uris.map((u) => [u, vscode.languages.getDiagnostics(u).filter((d) => d.source && ranSources.has(d.source))])
+          : vscode.languages.getDiagnostics()
+            .map(([u, list]): [vscode.Uri, vscode.Diagnostic[]] => [u, list.filter((d) => d.source && ranSources.has(d.source))])
+            .filter(([, list]) => list.length > 0);
+        for (const [uri, list] of targetEntries) {
+          if (list.length > 0) {
+            lines.push(...formatDiagnosticsBlock(uri, list));
+          }
+        }
+        if (unresolved.length > 0) {
+          lines.push(`\nUnresolved path(s): ${unresolved.join(', ')}`);
+        }
+        return ok(lines.join('\n'));
+      },
+    }),
+
+    // 12. Framework Map
+    def<{ kind?: KeyKind | 'magento-preference' | 'magento-plugin' | 'all'; query?: string; limit?: number }>('openphp_framework_map', {
+      annotations: { title: 'PHP Framework Map', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Querying PHP framework map ({0})', input.kind ?? 'all'),
       }),
-      async invoke({ input }) {
+      async run(input) {
         const entries = frameworkMap(index, { kind: input.kind, query: input.query, limit: input.limit });
         if (entries.length === 0) {
-          return textResult(`No framework entries found (kind=${input.kind ?? 'all'}${input.query ? `, query="${input.query}"` : ''}).`);
+          return ok(`No framework entries found (kind=${input.kind ?? 'all'}${input.query ? `, query="${input.query}"` : ''}).`);
         }
         const lines = [`Found ${entries.length} framework entry/entries:`];
         for (const e of entries) {
           const line = e.span ? lineOfUri(workspace, e.uri, e.span.start) : undefined;
           lines.push(`- [${e.kind}] ${e.name}: ${e.detail} (${relPath(e.uri)}${line ? `:${line}` : ''})`);
         }
-        return textResult(lines.join('\n'));
+        return ok(lines.join('\n'));
       },
     }),
 
-    // 10. Profile Summary
-    reg<{ path?: string; sortBy?: 'inclusive' | 'self'; limit?: number; filter?: string }>('openphp_profile_summary', { ready: false }, {
+    // 13. Profile Summary
+    def<{ path?: string; sortBy?: 'inclusive' | 'self'; limit?: number; filter?: string }>('openphp_profile_summary', {
+      ready: false,
+      annotations: { title: 'Xdebug Profile Summary', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       prepareInvocation: () => ({ invocationMessage: vscode.l10n.t('Summarizing Xdebug profile') }),
-      async invoke({ input }) {
+      async run(input) {
         let profile = profiler.current()?.profile;
         if (input.path) {
           const uri = resolveFileUri(workspace, input.path, { allowProfilesDir: true });
           if (!uri) {
-            return textResult(`Could not resolve profile path "${input.path}" inside the workspace or profile directory.`);
+            return fail(`Could not resolve profile path "${input.path}" inside the workspace or profile directory.`);
           }
           try {
             profile = await profiler.read(uri);
           } catch (error) {
-            return textResult(`Could not read Xdebug profile "${input.path}": ${(error as Error).message}`);
+            return fail(`Could not read Xdebug profile "${input.path}": ${(error as Error).message}`);
           }
         }
         if (!profile) {
-          return textResult('No Xdebug profile is currently open. Pass `path` to a cachegrind.out file or open a profile in OpenPHP first.');
+          return ok('No Xdebug profile is currently open. Pass `path` to a cachegrind.out file or open a profile in OpenPHP first.');
         }
-        return textResult(formatProfileSummary(profile, { sortBy: input.sortBy, limit: input.limit, filter: input.filter }));
+        return ok(formatProfileSummary(profile, { sortBy: input.sortBy, limit: input.limit, filter: input.filter }));
       },
     }),
 
-    // 11. Run Tests (workspace-trusted)
-    reg<{ ids?: string[]; mode?: 'run' | 'coverage' }>('openphp_run_tests', { trusted: true }, {
-      prepareInvocation: ({ input }) => ({
+    // 14. Run Tests (workspace-trusted)
+    def<{ ids?: string[]; mode?: 'run' | 'coverage' }>('openphp_run_tests', {
+      trusted: true,
+      annotations: { title: 'Run PHP Tests', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          total: { type: 'integer' },
+          passed: { type: 'integer' },
+          failed: { type: 'integer' },
+          skipped: { type: 'integer' },
+          errored: { type: 'integer' },
+        },
+        required: ['total', 'passed', 'failed', 'skipped', 'errored'],
+      },
+      prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Running PHP tests'),
         confirmationMessages: {
           title: vscode.l10n.t('Run PHP tests with OpenPHP'),
@@ -718,16 +1229,17 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
           ),
         },
       }),
-      async invoke({ input }, token) {
+      async run(input, token) {
         const normalizedIds = input.ids && input.ids.length > 0
           ? input.ids.map((id) => id.trim().replace(/^\\/, '')).filter(Boolean)
           : undefined;
         const details = await testing.runDetailed(normalizedIds?.length ? normalizedIds : undefined, input.mode ?? 'run', token);
         if (details.size === 0) {
           const known = testing.listIds();
-          return textResult(`No tests ran. Discovered test suites (${known.length}): ${known.slice(0, 20).join(', ') || '(none)'}`);
+          return ok(`No tests ran. Discovered test suites (${known.length}): ${known.slice(0, 20).join(', ') || '(none)'}`, {
+            total: 0, passed: 0, failed: 0, skipped: 0, errored: 0,
+          });
         }
-        // When a test uses @dataProvider, exclude its parent aggregate entry so dataset rows are not double-counted.
         const parentsWithRows = new Set<string>();
         for (const id of details.keys()) {
           const cut = id.indexOf(' with data set ');
@@ -762,95 +1274,370 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
         if (failures.length > 0) {
           lines.push('\nFailures / Errors:', ...failures);
         }
-        return textResult(lines.join('\n'));
+        return ok(lines.join('\n'), { total, ...counts });
       },
     }),
 
-    // 12. Refactor (workspace-trusted, deterministic AST edits)
-    reg<{
+    // 15. Dedicated Rename (symbols, local variables, classes + PSR-4 files, or namespaces)
+    def<{ symbol?: string; file?: string; line?: number; column?: number; newName: string; dryRun?: boolean }>('openphp_rename', {
+      trusted: true,
+      annotations: { title: 'Rename PHP Symbol', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          dryRun: { type: 'boolean' },
+          applied: { type: 'boolean' },
+          newName: { type: 'string' },
+          filesAffected: { type: 'integer' },
+          editsCount: { type: 'integer' },
+          files: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['dryRun', 'applied', 'newName', 'filesAffected', 'editsCount', 'files'],
+      },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Renaming PHP symbol to {0}', input.newName),
+        confirmationMessages: input.dryRun ? undefined : {
+          title: vscode.l10n.t('Rename PHP symbol'),
+          message: new vscode.MarkdownString(
+            vscode.l10n.t('Rename `{0}` to `{1}` across the workspace?', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`, input.newName),
+          ),
+        },
+      }),
+      run: (input) => performRename(input, true),
+    }),
+
+    // 16. Change Signature (declaration, overrides, and all call sites including `new Class(...)`)
+    def<{
+      symbol?: string;
+      file?: string;
+      line?: number;
+      column?: number;
+      parameters: string;
+      callDefaults?: Record<string, string>;
+      dryRun?: boolean;
+    }>('openphp_change_signature', {
+      trusted: true,
+      annotations: { title: 'Change PHP Signature', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          dryRun: { type: 'boolean' },
+          applied: { type: 'boolean' },
+          filesAffected: { type: 'integer' },
+          editsCount: { type: 'integer' },
+          files: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['dryRun', 'applied', 'filesAffected', 'editsCount', 'files'],
+      },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Changing PHP signature of {0}', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`),
+        confirmationMessages: input.dryRun ? undefined : {
+          title: vscode.l10n.t('Change PHP signature'),
+          message: new vscode.MarkdownString(
+            vscode.l10n.t('Update signature of `{0}` to `({1})` across all call sites?', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`, input.parameters),
+          ),
+        },
+      }),
+      async run(input, token) {
+        const resolved = await resolveTarget(workspace, input);
+        if (!resolved || (resolved.sym.kind !== 'function' && resolved.sym.kind !== 'method')) {
+          return fail('Could not resolve a PHP function or method. Provide `symbol` (e.g. `App\\Service::method`) or `file` + `line`.');
+        }
+        const { sym } = resolved;
+        if (workspace.isFixed(sym.uri) || sym.generated) {
+          return fail(`Cannot change signature of read-only or generated symbol ${formatSymbolSignature(sym)}.`);
+        }
+        const loaded = await resolvePhpDoc(workspace, sym.uri, { editable: true });
+        if ('error' in loaded) {
+          return fail(loaded.error);
+        }
+        const declDoc = loaded.doc;
+        const fn = functionDeclOf(declDoc, sym);
+        if (!fn) {
+          return fail(`Could not locate function declaration node for ${formatSymbolSignature(sym)}.`);
+        }
+        const parsed = parseSignatureInput(fn, input.parameters ?? '');
+        if (!parsed) {
+          return fail(`Invalid PHP parameter list: "${input.parameters ?? ''}".`);
+        }
+        for (const param of parsed) {
+          if (param.originalIndex === -1 && !param.hasDefault) {
+            const rawDefault = input.callDefaults?.[param.name] ?? input.callDefaults?.[`$${param.name}`] ?? 'null';
+            const expr = rawDefault.trim() || 'null';
+            if (openDoc('file:///arg.php', `<?php f(${expr});`).errors.length > 0) {
+              return fail(`Invalid PHP default call expression "${expr}" for new required parameter $${param.name}.`);
+            }
+            param.callDefault = expr;
+          }
+        }
+        const callDocs: Doc[] = [declDoc];
+        const seen = new Set<string>([declDoc.uri]);
+        await workspace.eachMentioning(callNames(index, sym), token, (other) => {
+          if (!seen.has(other.uri) && !workspace.isFixed(other.uri)) {
+            seen.add(other.uri);
+            callDocs.push(other);
+          }
+        }, false);
+        if (token.isCancellationRequested) {
+          return fail('Signature change was cancelled.');
+        }
+        const allEdits = changeSignatureEdits(service, declDoc, fn, sym, parsed, callDocs);
+        if (allEdits.length === 0) {
+          return ok('No signature changes needed.', { dryRun: Boolean(input.dryRun), applied: false, filesAffected: 0, editsCount: 0, files: [] });
+        }
+        const wsEdit = new vscode.WorkspaceEdit();
+        for (const file of allEdits) {
+          const fileUri = vscode.Uri.parse(file.uri);
+          const fileDoc = callDocs.find((d) => d.uri === file.uri);
+          if (!fileDoc) {
+            continue;
+          }
+          for (const e of file.edits) {
+            wsEdit.replace(fileUri, rangeOf(fileDoc, e), e.text);
+          }
+        }
+        const summary = summarizeWorkspaceEdit(wsEdit);
+        if (input.dryRun) {
+          return ok(`Dry run: would update signature across ${summary.files} file(s) (${summary.edits} edit(s)):\n${summary.preview.join('\n')}`, {
+            dryRun: true, applied: false, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+          });
+        }
+        const applied = await vscode.workspace.applyEdit(wsEdit, { isRefactoring: true });
+        return applied
+          ? ok(`Updated signature across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
+            dryRun: false, applied: true, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+          })
+          : fail('Failed to apply signature changes.');
+      },
+    }),
+
+    // 17. Create Class / Interface / Trait / Enum / Test (PSR-4 aware)
+    def<{ fqn?: string; folder?: string; name?: string; kind?: ClassKind | 'test'; overwrite?: boolean }>('openphp_create_class', {
+      trusted: true,
+      annotations: { title: 'Create PHP Class File', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string' },
+          fqn: { type: 'string' },
+          file: { type: 'string' },
+        },
+        required: ['kind', 'fqn', 'file'],
+      },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Creating PHP {0} {1}', input.kind ?? 'class', input.fqn ?? input.name ?? ''),
+        confirmationMessages: {
+          title: vscode.l10n.t('Create PHP file'),
+          message: new vscode.MarkdownString(
+            vscode.l10n.t('Create PHP `{0}` file for `{1}`?', input.kind ?? 'class', input.fqn ?? `${input.folder ?? ''}/${input.name ?? ''}`),
+          ),
+        },
+      }),
+      async run(input) {
+        const kind = input.kind ?? 'class';
+        if (!['class', 'interface', 'trait', 'enum', 'test'].includes(kind)) {
+          return fail(`Unsupported kind "${String(kind)}". Expected class, interface, trait, enum, or test.`);
+        }
+        let targetUri: vscode.Uri | undefined;
+        let namespace: string | undefined;
+        let shortName: string;
+        let rootFolder: vscode.WorkspaceFolder | undefined;
+
+        if (input.fqn) {
+          const clean = input.fqn.trim().replace(/^\\/, '');
+          const cut = clean.lastIndexOf('\\');
+          shortName = cut >= 0 ? clean.slice(cut + 1) : clean;
+          namespace = cut >= 0 ? clean.slice(0, cut) : undefined;
+          if (!PHP_IDENT.test(shortName) || (namespace && !PHP_NAMESPACE.test(namespace))) {
+            return fail(`Invalid PHP class FQN "${input.fqn}".`);
+          }
+          for (const folder of vscode.workspace.workspaceFolders ?? []) {
+            const dir = namespace ? await folderOf(folder.uri, namespace) : undefined;
+            if (dir) {
+              targetUri = vscode.Uri.joinPath(dir, `${shortName}.php`);
+              rootFolder = folder;
+              break;
+            }
+          }
+          if (!targetUri) {
+            return fail(`No PSR-4 autoload mapping in composer.json matches "${clean}". Provide \`folder\` and \`name\` explicitly.`);
+          }
+        } else if (input.folder && input.name) {
+          shortName = input.name.trim().replace(/\.php$/i, '');
+          if (!PHP_IDENT.test(shortName)) {
+            return fail(`Invalid PHP identifier "${input.name}".`);
+          }
+          const dir = resolveFileUri(workspace, input.folder);
+          if (!dir) {
+            return fail(`Could not resolve workspace folder path "${input.folder}".`);
+          }
+          targetUri = vscode.Uri.joinPath(dir, `${shortName}.php`);
+          rootFolder = vscode.workspace.getWorkspaceFolder(targetUri);
+          namespace = await namespaceOf(dir);
+        } else {
+          return fail('Provide either `fqn` (e.g. `App\\Service\\Billing`) or `folder` + `name`.');
+        }
+
+        if (!rootFolder && !(vscode.workspace.workspaceFolders ?? []).some((f) => targetUri!.scheme === 'file' && isWithinDir(targetUri!.fsPath, f.uri.fsPath))) {
+          return fail(`Refused to create file outside the workspace: "${targetUri.fsPath}".`);
+        }
+
+        const alreadyExists = await Promise.resolve(vscode.workspace.fs.stat(targetUri)).then(() => true, () => false);
+        if (alreadyExists && !input.overwrite) {
+          return fail(`File "${relPath(targetUri)}" already exists. Pass \`overwrite: true\` to replace it.`);
+        }
+
+        let source: string;
+        if (kind === 'test') {
+          const root = rootFolder?.uri ?? vscode.Uri.joinPath(targetUri, '..');
+          const hasPest = await Promise.resolve(vscode.workspace.fs.stat(vscode.Uri.joinPath(root, 'tests', 'Pest.php'))).then(() => true, () => false)
+            || await Promise.resolve(vscode.workspace.fs.stat(vscode.Uri.joinPath(root, 'vendor', 'pestphp', 'pest'))).then(() => true, () => false);
+          source = testSource(shortName, namespace, hasPest);
+        } else {
+          source = classSource(kind, shortName, namespace);
+        }
+        await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(targetUri, '..'));
+        await vscode.workspace.fs.writeFile(targetUri, new TextEncoder().encode(source));
+        const document = await vscode.workspace.openTextDocument(targetUri);
+        workspace.doc(document);
+        const fqn = namespace ? `${namespace}\\${shortName}` : shortName;
+        const createdRel = relPath(targetUri);
+        return ok(`Created ${kind} ${fqn} at ${createdRel}.`, { kind, fqn, file: createdRel });
+      },
+    }),
+
+    // 18. Format PHP / Blade files using the configured formatter
+    def<{ files: string[] }>('openphp_format', {
+      trusted: true,
+      annotations: { title: 'Format PHP Files', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          formatted: { type: 'array', items: { type: 'string' } },
+          unchanged: { type: 'array', items: { type: 'string' } },
+          skipped: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['formatted', 'unchanged', 'skipped'],
+      },
+      prepareInvocation: (input) => ({
+        invocationMessage: vscode.l10n.t('Formatting {0} PHP file(s)', String(input.files?.length ?? 0)),
+        confirmationMessages: {
+          title: vscode.l10n.t('Format PHP files'),
+          message: new vscode.MarkdownString(vscode.l10n.t('Format {0} PHP file(s) with the configured formatter?', String(input.files?.length ?? 0))),
+        },
+      }),
+      async run(input, token) {
+        if (!Array.isArray(input.files) || input.files.length === 0) {
+          return fail('`files` must be a non-empty array of workspace PHP file paths.');
+        }
+        const formatted: string[] = [];
+        const unchanged: string[] = [];
+        const skipped: string[] = [];
+        for (const raw of input.files.slice(0, 50)) {
+          if (token.isCancellationRequested) {
+            break;
+          }
+          const uri = resolveFileUri(workspace, raw);
+          if (!uri || !workspace.isEditable(uri) || workspace.isFixed(uri.toString()) || !/\.(?:php|blade\.php)$/i.test(uri.path)) {
+            skipped.push(raw);
+            continue;
+          }
+          try {
+            const document = await vscode.workspace.openTextDocument(uri);
+            const edits = await providers.formatDocument(document, token);
+            if (edits.length === 0) {
+              unchanged.push(relPath(uri));
+              continue;
+            }
+            const wsEdit = new vscode.WorkspaceEdit();
+            wsEdit.set(uri, edits);
+            if (await vscode.workspace.applyEdit(wsEdit)) {
+              formatted.push(relPath(uri));
+            } else {
+              skipped.push(raw);
+            }
+          } catch {
+            skipped.push(raw);
+          }
+        }
+        const parts: string[] = [`Formatted ${formatted.length} file(s), ${unchanged.length} unchanged${skipped.length > 0 ? `, ${skipped.length} skipped` : ''}.`];
+        if (formatted.length > 0) {
+          parts.push(`Formatted: ${formatted.join(', ')}`);
+        }
+        if (skipped.length > 0) {
+          parts.push(`Skipped: ${skipped.join(', ')}`);
+        }
+        return ok(parts.join('\n'), { formatted, unchanged, skipped });
+      },
+    }),
+
+    // 19. Refactor (workspace-trusted, deterministic AST edits)
+    def<{
       action: 'organize_imports' | 'import_missing_classes' | 'rename_symbol' | 'move_namespace' | 'implement_interface' | 'add_return_type';
       file: string;
       line?: number;
       column?: number;
       newName?: string;
       namespace?: string;
-    }>('openphp_refactor', { trusted: true }, {
-      prepareInvocation: ({ input }) => ({
+    }>('openphp_refactor', {
+      trusted: true,
+      annotations: { title: 'Apply PHP Refactor', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Applying PHP refactor {0} on {1}', input.action, input.file),
         confirmationMessages: {
           title: vscode.l10n.t('Apply OpenPHP refactor'),
           message: new vscode.MarkdownString(vscode.l10n.t('Apply `{0}` to `{1}`?', input.action, input.file)),
         },
       }),
-      async invoke({ input }) {
+      async run(input) {
+        if (input.action === 'rename_symbol') {
+          if (input.line === undefined || !input.newName) {
+            return fail('`line` and `newName` are required for `rename_symbol`.');
+          }
+          return performRename(input, false);
+        }
         const loaded = await resolvePhpDoc(workspace, input.file, { editable: true });
         if ('error' in loaded) {
-          return textResult(loaded.error);
+          return fail(loaded.error);
         }
         const { uri, doc } = loaded;
 
-        const applyEdits = async (edits: { start: number; end: number; text: string }[]): Promise<string> => {
+        const applyEdits = async (edits: { start: number; end: number; text: string }[]): Promise<{ text: string; isError?: boolean }> => {
           if (edits.length === 0) {
-            return `No edits needed for ${input.action} on ${relPath(uri)}.`;
+            return ok(`No edits needed for ${input.action} on ${relPath(uri)}.`);
           }
           const wsEdit = new vscode.WorkspaceEdit();
           wsEdit.set(uri, edits.map((e) => vscode.TextEdit.replace(rangeOf(doc, e), e.text)));
-          const ok = await vscode.workspace.applyEdit(wsEdit);
-          return ok ? `Applied ${input.action} (${edits.length} edit(s)) to ${relPath(uri)}.` : `Failed to apply ${input.action} to ${relPath(uri)}.`;
+          const applied = await vscode.workspace.applyEdit(wsEdit);
+          return applied
+            ? ok(`Applied ${input.action} (${edits.length} edit(s)) to ${relPath(uri)}.`)
+            : fail(`Failed to apply ${input.action} to ${relPath(uri)}.`);
         };
 
         switch (input.action) {
           case 'organize_imports':
-            return textResult(await applyEdits(organizeImports(doc)));
+            return applyEdits(organizeImports(doc));
           case 'import_missing_classes': {
             const act = importMissingClasses(service, doc, 1);
-            return textResult(act ? await applyEdits(act.edits) : `No unambiguous missing classes to import in ${relPath(uri)}.`);
+            return act ? applyEdits(act.edits) : ok(`No unambiguous missing classes to import in ${relPath(uri)}.`);
           }
           case 'move_namespace': {
             const ns = input.namespace?.trim().replace(/^\\/, '') ?? '';
             if (!ns || !PHP_NAMESPACE.test(ns)) {
-              return textResult(`Invalid or missing PHP namespace "${input.namespace ?? ''}" for \`move_namespace\`.`);
+              return fail(`Invalid or missing PHP namespace "${input.namespace ?? ''}" for \`move_namespace\`.`);
             }
             const edit = await namespaceFix(workspace, uri, ns);
             if (!edit) {
-              return textResult(`Could not compute namespace move for ${relPath(uri)} to ${ns}.`);
+              return fail(`Could not compute namespace move for ${relPath(uri)} to ${ns}.`);
             }
-            const ok = await vscode.workspace.applyEdit(edit);
+            const applied = await vscode.workspace.applyEdit(edit);
             const fileCount = edit.entries().length;
-            return textResult(ok ? `Moved namespace to ${ns} across ${fileCount} file(s).` : 'Failed to apply namespace move.');
-          }
-          case 'rename_symbol': {
-            if (input.line === undefined || !input.newName) {
-              return textResult('`line` and `newName` are required for `rename_symbol`.');
-            }
-            const starts = lineStartsFor(doc);
-            const onNamespace = input.column !== undefined
-              ? namespaceAt(doc, offsetAtLineCol(doc, input.line, input.column)) !== undefined
-              : doc.program.body.some((stmt) => stmt.kind === 'Namespace' && stmt.name && lineAtOffset(starts, stmt.name.start) + 1 === input.line);
-            if (onNamespace) {
-              return textResult('Use `action: "move_namespace"` to rename a file namespace.');
-            }
-            const pos = input.column === undefined
-              ? (() => {
-                const sym = symbolOnLine(doc, input.line);
-                return sym ? rangeOf(doc, { start: sym.nameStart, end: sym.nameStart }).start : new vscode.Position(Math.max(0, input.line - 1), 0);
-              })()
-              : new vscode.Position(Math.max(0, input.line - 1), Math.max(0, input.column - 1));
-            try {
-              const edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', uri, pos, input.newName);
-              if (!edit || edit.size === 0) {
-                return textResult(`Rename at ${relPath(uri)}:${input.line}:${input.column ?? 1} produced no edits.`);
-              }
-              const ok = await vscode.workspace.applyEdit(edit);
-              return textResult(ok ? `Renamed symbol to "${input.newName}" across ${edit.entries().length} file(s).` : 'Failed to apply rename.');
-            } catch (error) {
-              return textResult(`Cannot rename symbol at ${relPath(uri)}:${input.line}: ${(error as Error).message}`);
-            }
+            return applied ? ok(`Moved namespace to ${ns} across ${fileCount} file(s).`) : fail('Failed to apply namespace move.');
           }
           case 'implement_interface':
           case 'add_return_type': {
             if (input.line === undefined) {
-              return textResult(`\`line\` is required for \`${input.action}\`.`);
+              return fail(`\`line\` is required for \`${input.action}\`.`);
             }
             let span: { start: number; end: number };
             if (input.column === undefined) {
@@ -869,12 +1656,348 @@ export function registerLmTools(deps: LmToolDeps): vscode.Disposable[] {
               ? offered.find((a) => a.fixes === 'unimplemented')
               : offered.find((a) => /^Add return type /i.test(a.title));
             if (!match) {
-              return textResult(`No "${input.action}" quick fix available at ${relPath(uri)}:${input.line}.`);
+              return ok(`No "${input.action}" quick fix available at ${relPath(uri)}:${input.line}.`);
             }
-            return textResult(await applyEdits(match.edits));
+            return applyEdits(match.edits);
           }
         }
       },
     }),
   ];
+
+  const byName = new Map(catalog.map((tool) => [tool.name, tool]));
+
+  const callTool = async (
+    name: string,
+    input: Record<string, unknown>,
+    token: vscode.CancellationToken,
+  ): Promise<McpToolCallResult> => {
+    const tool = byName.get(name);
+    if (!tool) {
+      return fail(`Unknown OpenPHP tool: ${name}`);
+    }
+    if (tool.trusted && !vscode.workspace.isTrusted) {
+      return fail('This OpenPHP action requires a trusted workspace.');
+    }
+    if (tool.ready !== false) {
+      await workspace.ready;
+      workspace.flush();
+    }
+    return tool.run(input, token);
+  };
+
+  const resources: McpResourceDef[] = [
+    {
+      uri: 'openphp://project/context',
+      name: 'project_context',
+      title: 'OpenPHP Project Context',
+      description: 'Live target PHP version, Composer PSR-4 roots, detected frameworks/tools, and workspace index stats.',
+      mimeType: 'text/markdown',
+    },
+    {
+      uri: 'openphp://diagnostics/workspace',
+      name: 'workspace_diagnostics',
+      title: 'OpenPHP Workspace Diagnostics',
+      description: 'Flushed cross-file OpenPHP diagnostics and external analyzer problems (PHPStan, Psalm, PHPCS).',
+      mimeType: 'text/markdown',
+    },
+    {
+      uri: 'openphp://profile/latest',
+      name: 'latest_profile',
+      title: 'OpenPHP Latest Xdebug Profile',
+      description: 'Hotspot summary of the currently open Xdebug Cachegrind profile.',
+      mimeType: 'text/markdown',
+    },
+  ];
+
+  const resourceTemplates: McpResourceTemplateDef[] = [
+    {
+      uriTemplate: 'openphp://symbol/{fqn}',
+      name: 'symbol_source',
+      title: 'PHP Symbol Source',
+      description: 'Declaration source code and PHPDoc for a PHP class, method, function, property, or constant (including vendor, PHAR, and PHP stubs).',
+      mimeType: 'text/x-php',
+    },
+  ];
+
+  const prompts: McpPromptDef[] = [
+    {
+      name: 'php_diagnose_and_fix',
+      title: 'Diagnose and Fix PHP Issues',
+      description: 'Loads live OpenPHP and external analyzer diagnostics and guides an end-to-end verified fix.',
+      arguments: [
+        { name: 'file', description: 'Optional workspace PHP file path to focus on (defaults to open editors/project).', required: false },
+      ],
+    },
+    {
+      name: 'php_refactor_plan',
+      title: 'Plan Safe PHP Refactor',
+      description: 'Preloads a symbol definition, references, dependencies, and type hierarchy before refactoring.',
+      arguments: [
+        { name: 'symbol', description: 'Fully qualified PHP symbol name or Class::method to plan refactoring for.', required: true },
+      ],
+    },
+    {
+      name: 'php_code_review',
+      title: 'Review PHP File',
+      description: 'Preloads a PHP file outline, live diagnostics, dependencies, and project PHP version for review.',
+      arguments: [
+        { name: 'file', description: 'Workspace PHP file path to review.', required: true },
+      ],
+    },
+    {
+      name: 'php_write_tests',
+      title: 'Write PHPUnit or Pest Tests',
+      description: 'Preloads target symbol source, dependencies, and project test runner setup to write and run tests.',
+      arguments: [
+        { name: 'symbol', description: 'Fully qualified PHP class or method to write tests for.', required: true },
+      ],
+    },
+  ];
+
+  const readResource = async (uri: string, token: vscode.CancellationToken): Promise<McpResourceContent | undefined> => {
+    if (uri === 'openphp://project/context') {
+      const res = await callTool('openphp_project_context', {}, token);
+      return { uri, mimeType: 'text/markdown', text: res.text };
+    }
+    if (uri === 'openphp://diagnostics/workspace') {
+      const res = await callTool('openphp_diagnostics', {}, token);
+      return { uri, mimeType: 'text/markdown', text: res.text };
+    }
+    if (uri === 'openphp://profile/latest') {
+      const res = await callTool('openphp_profile_summary', {}, token);
+      return { uri, mimeType: 'text/markdown', text: res.text };
+    }
+    if (uri.startsWith('openphp://symbol/')) {
+      let fqn: string;
+      try {
+        fqn = decodeURIComponent(uri.slice('openphp://symbol/'.length)).trim();
+      } catch {
+        return undefined;
+      }
+      if (!fqn) {
+        return undefined;
+      }
+      const res = await callTool('openphp_read_symbol', { symbol: fqn }, token);
+      if (res.isError) {
+        return undefined;
+      }
+      return { uri, mimeType: 'text/x-php', text: res.text };
+    }
+    return undefined;
+  };
+
+  const getPrompt = async (
+    name: string,
+    args: Record<string, string>,
+    token: vscode.CancellationToken,
+  ): Promise<McpPromptResult | undefined> => {
+    switch (name) {
+      case 'php_diagnose_and_fix': {
+        const file = args.file?.trim();
+        const [ctx, diags] = await Promise.all([
+          callTool('openphp_project_context', {}, token),
+          callTool('openphp_diagnostics', file ? { files: [file] } : {}, token),
+        ]);
+        return {
+          description: file ? `Diagnose and fix PHP issues in ${file}` : 'Diagnose and fix PHP workspace issues',
+          messages: [{
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                'Fix the PHP diagnostics below cleanly at their root cause, preserving compatibility with the target PHP version.',
+                'Prefer deterministic OpenPHP tools (`openphp_refactor`, `openphp_rename`, `openphp_change_signature`, `openphp_format`) where applicable, then re-run `openphp_diagnostics` and `openphp_run_tests` to confirm zero regressions.',
+                '',
+                '## Project Context',
+                ctx.text,
+                '',
+                '## Current Diagnostics',
+                diags.text,
+              ].join('\n'),
+            },
+          }],
+        };
+      }
+      case 'php_refactor_plan': {
+        const symbol = args.symbol?.trim();
+        if (!symbol) {
+          return undefined;
+        }
+        const [src, refs, deps] = await Promise.all([
+          callTool('openphp_read_symbol', { symbol }, token),
+          callTool('openphp_find_references', { symbol, limit: 50 }, token),
+          callTool('openphp_dependencies', { className: symbol.split('::')[0], limit: 40 }, token),
+        ]);
+        return {
+          description: `Refactor impact analysis for ${symbol}`,
+          messages: [{
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                `Analyze the blast radius and propose a safe, step-by-step refactor plan for \`${symbol}\`.`,
+                'Use `openphp_rename` (with `dryRun: true` first), `openphp_change_signature`, or `openphp_refactor` for mechanical edits, and verify afterward with `openphp_diagnostics` and `openphp_run_tests`.',
+                '',
+                '## Target Symbol',
+                src.text,
+                '',
+                '## Workspace References',
+                refs.text,
+                '',
+                '## Dependencies',
+                deps.text,
+              ].join('\n'),
+            },
+          }],
+        };
+      }
+      case 'php_code_review': {
+        const file = args.file?.trim();
+        if (!file) {
+          return undefined;
+        }
+        const [ctx, outline, diags, deps] = await Promise.all([
+          callTool('openphp_project_context', {}, token),
+          callTool('openphp_symbol_outline', { file }, token),
+          callTool('openphp_diagnostics', { files: [file] }, token),
+          callTool('openphp_dependencies', { file, limit: 40 }, token),
+        ]);
+        return {
+          description: `Review PHP file ${file}`,
+          messages: [{
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                `Review \`${file}\` for PHP correctness, type safety, edge cases, security, and maintainability against the project's target PHP version.`,
+                '',
+                '## Project Context',
+                ctx.text,
+                '',
+                '## File Outline',
+                outline.text,
+                '',
+                '## Diagnostics',
+                diags.text,
+                '',
+                '## Dependencies',
+                deps.text,
+              ].join('\n'),
+            },
+          }],
+        };
+      }
+      case 'php_write_tests': {
+        const symbol = args.symbol?.trim();
+        if (!symbol) {
+          return undefined;
+        }
+        const [ctx, src, deps] = await Promise.all([
+          callTool('openphp_project_context', {}, token),
+          callTool('openphp_read_symbol', { symbol }, token),
+          callTool('openphp_dependencies', { className: symbol.split('::')[0], direction: 'outgoing', limit: 30 }, token),
+        ]);
+        return {
+          description: `Write tests for ${symbol}`,
+          messages: [{
+            role: 'user',
+            content: {
+              type: 'text',
+              text: [
+                `Write focused, thorough tests for \`${symbol}\` matching this repository's test framework (PHPUnit or Pest) and PSR-4 test namespace.`,
+                'Use `openphp_create_class` (`kind: "test"`) if no test file exists yet, and verify with `openphp_run_tests`.',
+                '',
+                '## Project Context',
+                ctx.text,
+                '',
+                '## Target Source',
+                src.text,
+                '',
+                '## Outgoing Dependencies',
+                deps.text,
+              ].join('\n'),
+            },
+          }],
+        };
+      }
+      default:
+        return undefined;
+    }
+  };
+
+  const complete = async (
+    ref: McpCompletionRef,
+    argument: { name: string; value: string },
+  ): Promise<McpCompletionResult> => {
+    await workspace.ready;
+    workspace.flush();
+    const prefix = argument.value.trim();
+    if (ref.type === 'ref/resource' && ref.uri === 'openphp://symbol/{fqn}' && argument.name === 'fqn') {
+      const hits = prefix
+        ? findSymbols(index, prefix, { includeVendor: true, includeStubs: true, isStub: (u) => workspace.isStub(u), limit: 25 })
+        : index.search('', 25, (u) => workspace.isStub(u));
+      const values = [...new Set(hits.map((s) => (s.container ? `${s.container}::${s.name}` : s.fqn)))];
+      return { values: values.slice(0, 25), total: values.length, hasMore: values.length > 25 };
+    }
+    if (ref.type === 'ref/prompt') {
+      if (argument.name === 'symbol') {
+        const hits = prefix
+          ? findSymbols(index, prefix, { includeVendor: false, includeStubs: false, isStub: (u) => workspace.isStub(u), limit: 25 })
+          : index.search('', 25, (u) => workspace.isStub(u) || /(?:^|\/)vendor\//i.test(u));
+        const values = [...new Set(hits.map((s) => (s.container ? `${s.container}::${s.name}` : s.fqn)))];
+        return { values: values.slice(0, 25), total: values.length, hasMore: values.length > 25 };
+      }
+      if (argument.name === 'file') {
+        const needle = prefix.toLowerCase();
+        const matches: string[] = [];
+        for (const key of index.files.keys()) {
+          if (workspace.isFixed(key) || /(?:^|\/)vendor\//i.test(key)) {
+            continue;
+          }
+          const rel = relPath(key);
+          if (!needle || rel.toLowerCase().includes(needle)) {
+            matches.push(rel);
+          }
+        }
+        matches.sort();
+        return { values: matches.slice(0, 25), total: matches.length, hasMore: matches.length > 25 };
+      }
+    }
+    return { values: [], total: 0, hasMore: false };
+  };
+
+  return {
+    tools: catalog,
+    listMcpTools: () => catalog.map((tool) => ({
+      name: tool.name,
+      ...(tool.annotations?.title ? { title: tool.annotations.title } : {}),
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+      ...(tool.annotations ? { annotations: tool.annotations } : {}),
+    })),
+    callTool,
+    listResources: () => [...resources],
+    listResourceTemplates: () => [...resourceTemplates],
+    readResource,
+    listPrompts: () => [...prompts],
+    getPrompt,
+    complete,
+  };
+}
+
+export function registerLmTools(catalog: AgentCatalog): vscode.Disposable[] {
+  if (typeof vscode.lm?.registerTool !== 'function') {
+    return [];
+  }
+  return catalog.tools.map((tool) => vscode.lm.registerTool<Record<string, unknown>>(tool.name, {
+    prepareInvocation: tool.prepareInvocation
+      ? ({ input }) => tool.prepareInvocation!(input)
+      : undefined,
+    async invoke({ input }, token) {
+      const res = await catalog.callTool(tool.name, input, token);
+      return textResult(res.text);
+    },
+  }));
 }

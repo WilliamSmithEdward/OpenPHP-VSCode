@@ -250,6 +250,8 @@ export interface Tools {
   disposables: vscode.Disposable[];
   /** The chosen formatter's edits to a document; undefined when `openphp.format.engine` chooses OpenPHP's own. */
   format(document: vscode.TextDocument, token?: vscode.CancellationToken): Promise<vscode.TextEdit[] | undefined>;
+  /** Runs configured external analyzers (PHPStan, Psalm, PHP_CodeSniffer) on specific files or the whole workspace. */
+  analyseFiles(uris?: vscode.Uri[], sections?: readonly string[]): Promise<{ tool: string; folder: string; count: number | undefined }[]>;
 }
 
 export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vscode.Event<vscode.Uri>): Tools {
@@ -586,8 +588,52 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
     diskPending.set(fKey, { folder, uris, timer });
   };
 
+  const analyseFiles = async (
+    uris?: vscode.Uri[],
+    sections?: readonly string[],
+  ): Promise<{ tool: string; folder: string; count: number | undefined }[]> => {
+    if (!vscode.workspace.isTrusted) {
+      return [];
+    }
+    const wanted = sections && sections.length > 0 ? new Set(sections.map((s) => s.toLowerCase())) : undefined;
+    const tools = ANALYZERS.filter((tool) => !wanted || wanted.has(tool.section));
+    const runs: { tool: Analyzer; folder: vscode.WorkspaceFolder; files?: vscode.Uri[] }[] = [];
+    if (uris && uris.length > 0) {
+      const byFolder = new Map<vscode.WorkspaceFolder, vscode.Uri[]>();
+      for (const uri of uris) {
+        const folder = vscode.workspace.getWorkspaceFolder(uri);
+        if (folder) {
+          const list = byFolder.get(folder) ?? [];
+          list.push(uri);
+          byFolder.set(folder, list);
+        }
+      }
+      for (const [folder, files] of byFolder) {
+        for (const tool of tools) {
+          if (hasAnalyzer(folder, tool)) {
+            runs.push({ tool, folder, files });
+          }
+        }
+      }
+    } else {
+      for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        for (const tool of tools) {
+          if (hasAnalyzer(folder, tool)) {
+            runs.push({ tool, folder });
+          }
+        }
+      }
+    }
+    return Promise.all(runs.map(async ({ tool, folder, files }) => ({
+      tool: tool.name,
+      folder: folder.name,
+      count: await analyse(tool, folder, files),
+    })));
+  };
+
   return {
     format,
+    analyseFiles,
     disposables: [
       status,
       ...collections.values(),

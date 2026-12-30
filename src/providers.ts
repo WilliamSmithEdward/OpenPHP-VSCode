@@ -169,6 +169,8 @@ export interface Providers {
   diagnoseFile(uri: vscode.Uri, flush?: boolean): Promise<vscode.Diagnostic[]>;
   /** Whether a file is eligible for OpenPHP diagnostics (respecting `openphp.diagnostics.exclude`). */
   isDiagnosed(uri: vscode.Uri): boolean;
+  /** Formats a PHP or Blade document with the configured formatter (OpenPHP, PHP CS Fixer, or phpcbf). */
+  formatDocument(document: vscode.TextDocument, token?: vscode.CancellationToken): Promise<vscode.TextEdit[]>;
 }
 
 export function registerProviders(workspace: Workspace, tools: Tools): Providers {
@@ -843,9 +845,17 @@ export function registerProviders(workspace: Workspace, tools: Tools): Providers
     return diagnose(doc, uri);
   };
 
+  const formatDocument = (document: vscode.TextDocument, token?: vscode.CancellationToken): Promise<vscode.TextEdit[]> => {
+    const editorCfg = vscode.workspace.getConfiguration('editor', document.uri);
+    const tabSize = editorCfg.get<number>('tabSize', 4);
+    const insertSpaces = editorCfg.get<boolean>('insertSpaces', true);
+    return formatEdits(document, { tabSize, insertSpaces }, undefined, false, token);
+  };
+
   return {
     diagnoseFile,
     isDiagnosed: diagnosed,
+    formatDocument,
     disposables: [
     diagnostics,
     manifests,
