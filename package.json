@@ -1867,6 +1867,10 @@
             "dryRun": {
               "type": "boolean",
               "description": "When true, preview affected files and edit counts without modifying files (default false)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying edits so CLI tools (PHPUnit, PHPStan) see them immediately (default false)."
             }
           },
           "required": [
@@ -1915,6 +1919,10 @@
             "dryRun": {
               "type": "boolean",
               "description": "When true, preview affected files and edit counts without modifying files (default false)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying edits so CLI tools (PHPUnit, PHPStan) see them immediately (default false)."
             }
           },
           "required": [
@@ -1980,6 +1988,10 @@
                 "type": "string"
               },
               "description": "Workspace PHP or Blade file paths to format (up to 50 files)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save formatted files to disk after applying edits (default false)."
             }
           },
           "required": [
@@ -2029,11 +2041,69 @@
             "namespace": {
               "type": "string",
               "description": "Target PSR-4 namespace (required for move_namespace)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying edits (default false)."
             }
           },
           "required": [
             "action",
             "file"
+          ]
+        }
+      },
+      {
+        "name": "openphp_code_actions",
+        "displayName": "%lmTools.codeActions.displayName%",
+        "userDescription": "%lmTools.codeActions.userDescription%",
+        "toolReferenceName": "openphpCodeActions",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(lightbulb)",
+        "modelDescription": "Lists or applies OpenPHP's edit-backed Quick Fixes and refactorings at a file location or selection (e.g. generate constructor/getters/setters, promote property, convert to match/arrow function/??/string interpolation, add missing enum match arms, extract method/variable/constant/interface, inline variable, create missing class/method, fix PSR-4 namespace). Use mode='list' first to see available titles, then mode='apply' with the chosen title. Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "list",
+                "apply"
+              ],
+              "description": "List available edit-backed code actions or apply one (default list)."
+            },
+            "file": {
+              "type": "string",
+              "description": "Workspace PHP file path."
+            },
+            "line": {
+              "type": "integer",
+              "description": "1-based start line number."
+            },
+            "column": {
+              "type": "integer",
+              "description": "1-based start column number (optional; defaults to the symbol on that line)."
+            },
+            "endLine": {
+              "type": "integer",
+              "description": "Optional 1-based end line number for selection-based refactorings."
+            },
+            "endColumn": {
+              "type": "integer",
+              "description": "Optional 1-based end column number for selection-based refactorings."
+            },
+            "title": {
+              "type": "string",
+              "description": "Exact or substring title of the code action to apply when mode='apply' (defaults to the preferred action)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying the code action (default false)."
+            }
+          },
+          "required": [
+            "file",
+            "line"
           ]
         }
       }

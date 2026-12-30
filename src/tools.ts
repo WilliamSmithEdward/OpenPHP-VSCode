@@ -258,6 +258,8 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
   const collections = new Map(ANALYZERS.map((tool) => [tool, vscode.languages.createDiagnosticCollection(tool.section)]));
   /** For each analyzer and folder that has a run going, the files saved meanwhile, or undefined for the whole project. */
   const running = new Map<string, Set<string> | undefined>();
+  /** Active analyzer run promises so explicit callers can await completion of an in-flight run and its queued follow-up. */
+  const inFlight = new Map<string, Promise<number | undefined>>();
   /** Tools and folders already told a formatter or analyzer did not run, so a save does not say it every time. */
   const told = new Set<string>();
   /** Tools and folders whose last run failed to produce a report. */
@@ -318,9 +320,9 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
   updateStatus();
 
   /** Analyses files, or the whole project when none are given, and says how many problems the tool reported. */
-  const analyse = async (tool: Analyzer, folder: vscode.WorkspaceFolder, files?: vscode.Uri[]): Promise<number | undefined> => {
+  const analyse = (tool: Analyzer, folder: vscode.WorkspaceFolder, files?: vscode.Uri[]): Promise<number | undefined> => {
     if (!vscode.workspace.isTrusted || !hasAnalyzer(folder, tool)) {
-      return undefined;
+      return Promise.resolve(undefined);
     }
     const key = `${tool.section} ${folder.uri.toString()}`;
     if (running.has(key)) {
@@ -332,121 +334,131 @@ export function registerTools(log: vscode.LogOutputChannel, onDidDeletePath?: vs
       } else {
         running.set(key, undefined);
       }
-      // Nothing is wrong: the run waiting will report.
-      return 0;
+      const active = inFlight.get(key);
+      return active ? active.then(() => inFlight.get(key) ?? active) : Promise.resolve(0);
     }
     running.set(key, new Set());
     runningNames.set(key, tool.name);
     updateStatus();
     const problems = collections.get(tool)!;
-    try {
-      // Include files in this folder that currently hold diagnostics so cross-file fixes clear stale problems in one pass.
-      let targetFiles = files;
-      if (files) {
-        const seen = new Set<string>();
-        const merged: vscode.Uri[] = [];
-        for (const uri of [...files, ...existingProblemUris(problems, folder)]) {
-          if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
-            problems.delete(uri);
+    let task: Promise<number | undefined> | undefined;
+    task = (async (): Promise<number | undefined> => {
+      try {
+        // Include files in this folder that currently hold diagnostics so cross-file fixes clear stale problems in one pass.
+        let targetFiles = files;
+        if (files) {
+          const seen = new Set<string>();
+          const merged: vscode.Uri[] = [];
+          for (const uri of [...files, ...existingProblemUris(problems, folder)]) {
+            if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
+              problems.delete(uri);
+              continue;
+            }
+            const norm = uriKey(uri.toString());
+            if (!seen.has(norm)) {
+              seen.add(norm);
+              merged.push(uri);
+            }
+          }
+          if (merged.length === 0) {
+            return 0;
+          }
+          targetFiles = merged;
+        }
+        const command = toolCommand(folder, tool.section, tool.bin);
+        const args = tool.args((targetFiles ?? []).map(fromFolder));
+        log.info(`> ${[...command, ...args].join(' ')}`);
+        const ran = await run(command, args, folder.uri.fsPath, undefined, undefined, activeProcesses, ANALYZER_TIMEOUT_MS);
+        if (disposed) {
+          return undefined;
+        }
+        const report = ran.failed ? undefined : tool.read(ran.stdout);
+        if (!report) {
+          failedRuns.add(key);
+          log.warn(`${tool.name} gave no report${ran.failed ? `: ${ran.failed}` : ''}. ${ran.stderr.trim()} ${ran.stdout.trim()}`.trim());
+          return undefined;
+        }
+        failedRuns.delete(key);
+        report.general.forEach((error) => log.warn(`${tool.name}: ${error}`));
+        const found = new Map<string, { uri: vscode.Uri; list: vscode.Diagnostic[] }>();
+        for (const problem of report.problems) {
+          const uri = localFile(problem.file, folder);
+          if (!uri) {
+            log.debug(`${tool.name} named a file not in ${folder.name}: ${problem.file}`);
             continue;
           }
+          const line = Math.max(problem.line - 1, 0);
+          // A column marks where the problem starts; without one the whole line is marked.
+          const range = new vscode.Range(line, problem.column ? problem.column - 1 : 0, line, Number.MAX_SAFE_INTEGER);
+          const diagnostic = new vscode.Diagnostic(range, problem.message, SEVERITY[problem.severity]);
+          diagnostic.source = tool.name;
+          diagnostic.code = problem.identifier;
           const norm = uriKey(uri.toString());
-          if (!seen.has(norm)) {
-            seen.add(norm);
-            merged.push(uri);
+          const entry = found.get(norm);
+          if (entry) {
+            entry.list.push(diagnostic);
+          } else {
+            found.set(norm, { uri, list: [diagnostic] });
           }
         }
-        if (merged.length === 0) {
-          return 0;
-        }
-        targetFiles = merged;
-      }
-      const command = toolCommand(folder, tool.section, tool.bin);
-      const args = tool.args((targetFiles ?? []).map(fromFolder));
-      log.info(`> ${[...command, ...args].join(' ')}`);
-      const ran = await run(command, args, folder.uri.fsPath, undefined, undefined, activeProcesses, ANALYZER_TIMEOUT_MS);
-      if (disposed) {
-        return undefined;
-      }
-      const report = ran.failed ? undefined : tool.read(ran.stdout);
-      if (!report) {
-        failedRuns.add(key);
-        log.warn(`${tool.name} gave no report${ran.failed ? `: ${ran.failed}` : ''}. ${ran.stderr.trim()} ${ran.stdout.trim()}`.trim());
-        return undefined;
-      }
-      failedRuns.delete(key);
-      report.general.forEach((error) => log.warn(`${tool.name}: ${error}`));
-      const found = new Map<string, { uri: vscode.Uri; list: vscode.Diagnostic[] }>();
-      for (const problem of report.problems) {
-        const uri = localFile(problem.file, folder);
-        if (!uri) {
-          log.debug(`${tool.name} named a file not in ${folder.name}: ${problem.file}`);
-          continue;
-        }
-        const line = Math.max(problem.line - 1, 0);
-        // A column marks where the problem starts; without one the whole line is marked.
-        const range = new vscode.Range(line, problem.column ? problem.column - 1 : 0, line, Number.MAX_SAFE_INTEGER);
-        const diagnostic = new vscode.Diagnostic(range, problem.message, SEVERITY[problem.severity]);
-        diagnostic.source = tool.name;
-        diagnostic.code = problem.identifier;
-        const norm = uriKey(uri.toString());
-        const entry = found.get(norm);
-        if (entry) {
-          entry.list.push(diagnostic);
+        // The files analysed lose the problems they no longer have; a whole-project run settles every file in this folder.
+        const settled = new Map<string, vscode.Uri>();
+        if (targetFiles) {
+          for (const uri of targetFiles) {
+            settled.set(uriKey(uri.toString()), uri);
+          }
         } else {
-          found.set(norm, { uri, list: [diagnostic] });
-        }
-      }
-      // The files analysed lose the problems they no longer have; a whole-project run settles every file in this folder.
-      const settled = new Map<string, vscode.Uri>();
-      if (targetFiles) {
-        for (const uri of targetFiles) {
-          settled.set(uriKey(uri.toString()), uri);
-        }
-      } else {
-        const folderPrefix = `${uriKey(folder.uri.toString())}/`;
-        for (const [uri] of problems) {
-          const norm = uriKey(uri.toString());
-          if (norm.startsWith(folderPrefix)) {
-            settled.set(norm, uri);
+          const folderPrefix = `${uriKey(folder.uri.toString())}/`;
+          for (const [uri] of problems) {
+            const norm = uriKey(uri.toString());
+            if (norm.startsWith(folderPrefix)) {
+              settled.set(norm, uri);
+            }
           }
         }
-      }
-      for (const [norm, uri] of settled) {
-        if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
-          deleteTree(problems, uri);
-          continue;
-        }
-        const hit = found.get(norm);
-        if (hit && hit.list.length > 0) {
-          problems.set(uri, hit.list);
-        } else {
-          problems.delete(uri);
-        }
-      }
-      for (const [norm, { uri, list }] of found) {
-        if (!settled.has(norm)) {
+        for (const [norm, uri] of settled) {
           if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
             deleteTree(problems, uri);
+            continue;
+          }
+          const hit = found.get(norm);
+          if (hit && hit.list.length > 0) {
+            problems.set(uri, hit.list);
           } else {
-            problems.set(uri, list);
+            problems.delete(uri);
+          }
+        }
+        for (const [norm, { uri, list }] of found) {
+          if (!settled.has(norm)) {
+            if (uri.scheme === 'file' && !existsSync(uri.fsPath)) {
+              deleteTree(problems, uri);
+            } else {
+              problems.set(uri, list);
+            }
+          }
+        }
+        return report.problems.length;
+      } finally {
+        const queued = running.get(key);
+        running.delete(key);
+        runningNames.delete(key);
+        if (task && inFlight.get(key) === task) {
+          inFlight.delete(key);
+        }
+        if (!disposed) {
+          updateStatus();
+          if (queued === undefined) {
+            void analyse(tool, folder);
+          } else if (queued.size > 0) {
+            void analyse(tool, folder, [...queued].map((uri) => vscode.Uri.parse(uri)));
           }
         }
       }
-      return report.problems.length;
-    } finally {
-      const queued = running.get(key);
-      running.delete(key);
-      runningNames.delete(key);
-      if (!disposed) {
-        updateStatus();
-        if (queued === undefined) {
-          void analyse(tool, folder);
-        } else if (queued.size > 0) {
-          void analyse(tool, folder, [...queued].map((uri) => vscode.Uri.parse(uri)));
-        }
-      }
+    })();
+    if (running.has(key)) {
+      inFlight.set(key, task);
     }
+    return task;
   };
 
   const format = async (document: vscode.TextDocument, token?: vscode.CancellationToken): Promise<vscode.TextEdit[] | undefined> => {

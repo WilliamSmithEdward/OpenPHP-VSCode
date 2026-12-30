@@ -45,6 +45,7 @@ the same steps.
 - [Formatting](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#formatting)
 - [Tests](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#tests)
 - [Debugging](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#debugging)
+- [MCP Server and AI agent tools](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#mcp-server-and-ai-agent-tools)
 - [Settings](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#settings)
 - [Left out, and why](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#left-out-and-why)
 - [How it was checked](https://github.com/WilliamSmithEdward/OpenPHP-VSCode#how-it-was-checked)
@@ -563,6 +564,44 @@ it, as 3.5 does. A running script can be paused only when PHP runs on the
 same Linux machine as the editor, through Xdebug 3.5's control socket. A
 breakpoint added while the script runs takes effect at its next pause.
 
+## MCP Server and AI agent tools
+
+OpenPHP exposes its semantic PHP engine directly to AI coding agents in VS Code
+through two native integrations backed by one shared catalog:
+
+- **In-process MCP server** (`contributes.mcpServerDefinitionProviders`, VS Code
+  1.101 or later): speaks MCP Streamable HTTP (JSON-RPC 2.0 + SSE) locally over
+  `127.0.0.1` on an ephemeral port, with a per-session 32-byte random Bearer
+  token and `Host`/`Origin` validation. It starts lazily only when an MCP client
+  connects, requires no separate process or Node runtime dependency, and can be
+  switched off with `openphp.mcp.enabled`.
+- **Language Model tools** (`contributes.languageModelTools`, VS Code 1.95 or
+  later): registers the same 20 PHP tools natively for VS Code chat agents.
+
+What the server exposes:
+
+- **20 semantic tools** (with structured JSON outputs where applicable): project
+  context, workspace symbol search, compact file outline, symbol source reader
+  (including `vendor/`, PHAR archives and built-in PHP stubs), type hierarchy,
+  semantic references, call hierarchy, incoming/outgoing dependencies, type
+  inspection, flushed cross-file diagnostics, on-demand PHPStan/Psalm/PHPCS
+  runs, framework maps (WordPress, Symfony, Laravel, Magento), Xdebug profile
+  hotspots, PHPUnit/Pest test execution, workspace rename (with PSR-4 class file
+  renames and `dryRun`), change signature across call sites, PSR-4 class/test
+  scaffolding, formatting, edit-backed code actions (`openphp_code_actions`),
+  and deterministic AST refactors. Edit-producing tools accept `save: true` to
+  flush modified buffers to disk immediately for CLI tools.
+- **Resources and live notifications**: `openphp://project/context`,
+  `openphp://diagnostics/workspace`, `openphp://profile/latest`, and the
+  `openphp://symbol/{fqn}` template, with `resources/subscribe` updates pushed
+  over SSE when diagnostics, the workspace index or the open profile changes.
+- **Workflow prompts and argument completions**: `php_diagnose_and_fix`,
+  `php_refactor_plan`, `php_code_review` and `php_write_tests`, with live
+  completions for PHP symbols and workspace files.
+
+Mutating tools and commands that execute external PHP tools (tests, analyzers,
+formatters, refactorings) require a trusted workspace.
+
 ## Settings
 
 | Setting | Default | Purpose |
@@ -608,6 +647,7 @@ breakpoint added while the script runs takes effect at its next pause.
 | `openphp.codeLens.overrides` | `true` | Show the method a method overrides or implements above it. |
 | `openphp.phpunit.command` | (empty) | The command that runs PHPUnit; `vendor/bin/phpunit` with the PHP executable when empty. |
 | `openphp.pest.command` | (empty) | The command that runs Pest; `vendor/bin/pest` with the PHP executable when empty. Setting it shows the folder's Pest tests. |
+| `openphp.mcp.enabled` | `true` | Expose OpenPHP's in-process loopback MCP server (`127.0.0.1`) to VS Code and compatible AI agents. Turn off if you only use built-in Language Model tools. |
 
 OpenPHP turns off VS Code's basic PHP suggestions (`php.suggest.basic`) by
 default so built-in functions are not listed twice, and its PHP validation

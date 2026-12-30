@@ -310,19 +310,52 @@ function manifestSchemas(): Map<string, { description: string; inputSchema: Reco
 }
 
 /** Formats a WorkspaceEdit summary for dry-run previews and applied edit reports. */
-function summarizeWorkspaceEdit(edit: vscode.WorkspaceEdit): { files: number; edits: number; filePaths: string[]; preview: string[] } {
+function summarizeWorkspaceEdit(edit: vscode.WorkspaceEdit): { files: number; edits: number; uris: vscode.Uri[]; filePaths: string[]; preview: string[] } {
   const entries = edit.entries();
   let edits = 0;
+  const uris: vscode.Uri[] = [];
   const filePaths: string[] = [];
   const preview: string[] = [];
   for (const [uri, list] of entries) {
     edits += list.length;
+    uris.push(uri);
     const rel = relPath(uri);
     filePaths.push(rel);
     const lines = list.slice(0, 5).map((e) => `L${e.range.start.line + 1}`).join(', ');
     preview.push(`- ${rel} (${list.length} edit(s): ${lines}${list.length > 5 ? ', ...' : ''})`);
   }
-  return { files: entries.length, edits, filePaths, preview };
+  return { files: entries.length, edits, uris, filePaths, preview };
+}
+
+/** Saves modified open documents to disk when requested by a write tool (`save: true`). */
+async function saveTouched(uris: readonly vscode.Uri[], save?: boolean): Promise<number> {
+  if (!save) {
+    return 0;
+  }
+  let saved = 0;
+  const wanted = new Set(uris.map((u) => u.toString()));
+  for (const doc of vscode.workspace.textDocuments) {
+    if (wanted.has(doc.uri.toString()) && doc.isDirty) {
+      if (await doc.save()) {
+        saved++;
+      }
+    }
+  }
+  return saved;
+}
+
+/** Returns a note listing workspace PHP editors with unsaved changes that external CLI runners will not see on disk. */
+function dirtyPhpWarning(): string {
+  const dirty = vscode.workspace.textDocuments
+    .filter((d) => d.isDirty && (d.languageId === 'php' || d.languageId === 'blade')
+      && vscode.workspace.getWorkspaceFolder(d.uri) !== undefined
+      && (d.uri.scheme !== 'file' || existsSync(d.uri.fsPath)))
+    .map((d) => relPath(d.uri));
+  if (dirty.length === 0) {
+    return '';
+  }
+  const shown = dirty.slice(0, 10).join(', ');
+  return `\nNote: ${dirty.length} PHP file(s) have unsaved editor changes that external CLI tools will not see on disk (${shown}${dirty.length > 10 ? ', ...' : ''}). Save them (or pass \`save: true\` on edit tools) before running external tools.`;
 }
 
 const sevLabel = (s: vscode.DiagnosticSeverity): string =>
@@ -382,7 +415,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
 
   /** Shared rename implementation used by both `openphp_rename` and `openphp_refactor(action: 'rename_symbol')`. */
   const performRename = async (
-    input: { symbol?: string; file?: string; line?: number; column?: number; newName?: string; dryRun?: boolean },
+    input: { symbol?: string; file?: string; line?: number; column?: number; newName?: string; dryRun?: boolean; save?: boolean },
     allowNamespaceLine: boolean,
   ): Promise<McpToolCallResult> => {
     const newName = input.newName?.trim() ?? '';
@@ -424,6 +457,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           });
         }
         const applied = await vscode.workspace.applyEdit(edit, { isRefactoring: true });
+        if (applied) {
+          await saveTouched(summary.uris, input.save);
+        }
         return applied
           ? ok(`Renamed namespace to "${targetNs}" across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
             dryRun: false, applied: true, newName: targetNs, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
@@ -463,15 +499,33 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         return fail(`Rename at ${locationLabel} produced no edits.`);
       }
       const summary = summarizeWorkspaceEdit(edit);
+      // Detect PSR-4 class file rename (`OldClass.php` -> `NewClass.php`) even when triggered from a reference site.
+      const cleanName = newName.replace(/^\$/, '');
+      const resolvedTarget = service.resolveAt(doc, offsetAtLineCol(doc, pos.line + 1, pos.character + 1));
+      const declUri = resolvedTarget?.syms[0] ? vscode.Uri.parse(resolvedTarget.syms[0].uri) : uri;
+      const origDir = vscode.Uri.joinPath(declUri, '..').toString();
+      const expectedRenamed = vscode.Uri.joinPath(declUri, '..', `${cleanName}.php`);
+      const renamedTo = expectedRenamed.toString() !== declUri.toString()
+        && summary.uris.some((u) => u.toString() === expectedRenamed.toString())
+        && !summary.uris.some((u) => u.toString() === declUri.toString())
+        && vscode.Uri.joinPath(expectedRenamed, '..').toString() === origDir
+        ? { from: relPath(declUri), to: relPath(expectedRenamed) }
+        : undefined;
+      const moveNote = renamedTo ? `\nFile rename: ${renamedTo.from} -> ${renamedTo.to}` : '';
       if (input.dryRun) {
-        return ok(`Dry run: would rename ${locationLabel} to "${newName}" across ${summary.files} file(s) (${summary.edits} edit(s)):\n${summary.preview.join('\n')}`, {
+        return ok(`Dry run: would rename ${locationLabel} to "${newName}" across ${summary.files} file(s) (${summary.edits} edit(s)):${moveNote}\n${summary.preview.join('\n')}`, {
           dryRun: true, applied: false, newName, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+          ...(renamedTo ? { renamedFile: renamedTo } : {}),
         });
       }
       const applied = await vscode.workspace.applyEdit(edit, { isRefactoring: true });
+      if (applied) {
+        await saveTouched(summary.uris, input.save);
+      }
       return applied
-        ? ok(`Renamed symbol to "${newName}" across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
+        ? ok(`Renamed symbol to "${newName}" across ${summary.files} file(s) (${summary.edits} edit(s)).${moveNote}`, {
           dryRun: false, applied: true, newName, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
+          ...(renamedTo ? { renamedFile: renamedTo } : {}),
         })
         : fail('Failed to apply rename.');
     } catch (error) {
@@ -677,11 +731,33 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
     // 5. Type Hierarchy
     def<{ className: string; includeVendor?: boolean; limit?: number }>('openphp_type_hierarchy', {
       annotations: { title: 'PHP Type Hierarchy', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          found: { type: 'boolean' },
+          target: { type: 'string' },
+          parents: { type: 'array', items: { type: 'string' } },
+          interfaces: { type: 'array', items: { type: 'string' } },
+          traits: { type: 'array', items: { type: 'string' } },
+          totalSubtypes: { type: 'integer' },
+          subtypes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { fqn: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } },
+              required: ['fqn', 'file'],
+            },
+          },
+        },
+        required: ['found', 'parents', 'interfaces', 'traits', 'totalSubtypes', 'subtypes'],
+      },
       prepareInvocation: (input) => ({ invocationMessage: vscode.l10n.t('Inspecting PHP type hierarchy of {0}', input.className) }),
       async run(input) {
         const result = typeHierarchyOf(index, input.className, { includeVendor: input.includeVendor, limit: input.limit });
         if (!result) {
-          return ok(`Class, interface, trait, or enum "${input.className}" not found in index.`);
+          return ok(`Class, interface, trait, or enum "${input.className}" not found in index.`, {
+            found: false, parents: [], interfaces: [], traits: [], totalSubtypes: 0, subtypes: [],
+          });
         }
         const lines: string[] = [
           `Target: ${formatSymLocation(workspace, result.target).slice(2)}`,
@@ -704,13 +780,46 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         } else {
           lines.push('\nSubtypes / Implementors: none found');
         }
-        return ok(lines.join('\n'));
+        return ok(lines.join('\n'), {
+          found: true,
+          target: result.target.fqn,
+          parents: result.parents.map((p) => p.fqn),
+          interfaces: result.interfaces.map((i) => i.fqn),
+          traits: result.traits.map((t) => t.fqn),
+          totalSubtypes: result.totalSubtypes,
+          subtypes: result.subtypes.map((s) => {
+            const line = lineOfUri(workspace, s.uri, s.nameStart);
+            return { fqn: s.fqn, file: workspace.isStub(s.uri) ? '(PHP stub)' : relPath(s.uri), ...(line !== undefined ? { line } : {}) };
+          }),
+        });
       },
     }),
 
     // 6. Find References
     def<{ file?: string; line?: number; column?: number; symbol?: string; limit?: number }>('openphp_find_references', {
       annotations: { title: 'Find PHP References', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          symbol: { type: 'string' },
+          total: { type: 'integer' },
+          returned: { type: 'integer' },
+          references: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                file: { type: 'string' },
+                line: { type: 'integer' },
+                access: { type: 'string' },
+                snippet: { type: 'string' },
+              },
+              required: ['file', 'line', 'access', 'snippet'],
+            },
+          },
+        },
+        required: ['symbol', 'total', 'returned', 'references'],
+      },
       prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Finding PHP references for {0}', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`),
       }),
@@ -723,6 +832,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
         const target = { kind: sym.kind, syms: [sym], start: sym.nameStart, end: sym.nameEnd };
         const hits: string[] = [];
+        const structuredRefs: { file: string; line: number; access: 'read' | 'write'; snippet: string }[] = [];
         let total = 0;
 
         const collectDoc = (doc: Doc): void => {
@@ -734,12 +844,15 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
             return;
           }
           const starts = lineStartsFor(doc);
+          const file = relPath(doc.uri);
           for (const ref of refs) {
             total++;
             if (hits.length < limit) {
               const lineIdx = lineAtOffset(starts, ref.start);
               const snippet = lineTextAt(doc, lineIdx).trim().slice(0, 120);
-              hits.push(`- ${relPath(doc.uri)}:${lineIdx + 1} [${ref.write ? 'write' : 'read'}] \`${snippet}\``);
+              const access: 'read' | 'write' = ref.write ? 'write' : 'read';
+              hits.push(`- ${file}:${lineIdx + 1} [${access}] \`${snippet}\``);
+              structuredRefs.push({ file, line: lineIdx + 1, access, snippet });
             }
           }
         };
@@ -759,14 +872,40 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           await workspace.eachMentioning([sym.name], token, collectDoc, false);
         }
 
-        const header = `References to ${formatSymbolSignature(sym)} (${hits.length} of ${total}):`;
-        return ok(hits.length > 0 ? `${header}\n${hits.join('\n')}` : `${header}\n(no references found)`);
+        const sig = formatSymbolSignature(sym);
+        const header = `References to ${sig} (${hits.length} of ${total}):`;
+        return ok(hits.length > 0 ? `${header}\n${hits.join('\n')}` : `${header}\n(no references found)`, {
+          symbol: sig, total, returned: structuredRefs.length, references: structuredRefs,
+        });
       },
     }),
 
     // 7. Call Hierarchy
     def<{ file?: string; line?: number; column?: number; symbol?: string; direction?: 'incoming' | 'outgoing' | 'both'; limit?: number }>('openphp_call_hierarchy', {
       annotations: { title: 'PHP Call Hierarchy', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          target: { type: 'string' },
+          incoming: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { caller: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } },
+              required: ['caller', 'file', 'line'],
+            },
+          },
+          outgoing: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { callee: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } },
+              required: ['callee', 'file', 'line'],
+            },
+          },
+        },
+        required: ['target', 'incoming', 'outgoing'],
+      },
       prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Computing PHP call hierarchy for {0}', input.symbol ?? `${input.file ?? ''}:${input.line ?? ''}`),
       }),
@@ -779,6 +918,8 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         const direction = input.direction ?? 'both';
         const limit = Math.max(1, Math.min(input.limit ?? 40, 150));
         const lines: string[] = [`Target: ${formatSymLocation(workspace, sym).slice(2)}`];
+        const structuredIncoming: { caller: string; file: string; line: number }[] = [];
+        const structuredOutgoing: { callee: string; file: string; line: number }[] = [];
 
         if (direction === 'incoming' || direction === 'both') {
           const incoming: string[] = [];
@@ -794,6 +935,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
                 return;
               }
               const starts = lineStartsFor(doc);
+              const file = relPath(doc.uri);
               for (const call of calls) {
                 if (incoming.length >= limit) {
                   stop.cancel();
@@ -801,7 +943,8 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
                 }
                 const lineNo = lineAtOffset(starts, call.span.start) + 1;
                 const caller = call.from ? formatSymbolSignature(call.from) : '(top-level)';
-                incoming.push(`- ${caller} at ${relPath(doc.uri)}:${lineNo}`);
+                incoming.push(`- ${caller} at ${file}:${lineNo}`);
+                structuredIncoming.push({ caller, file, line: lineNo });
               }
             }, false);
           } finally {
@@ -819,12 +962,15 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
             const calls = service.callsFrom(declDoc, sym);
             if (calls.length > 0) {
               const starts = lineStartsFor(declDoc);
+              const file = relPath(declDoc.uri);
               for (const call of calls) {
                 if (outgoing.length >= limit) {
                   break;
                 }
                 const lineNo = lineAtOffset(starts, call.span.start) + 1;
-                outgoing.push(`- ${formatSymbolSignature(call.to)} (called at ${relPath(declDoc.uri)}:${lineNo})`);
+                const callee = formatSymbolSignature(call.to);
+                outgoing.push(`- ${callee} (called at ${file}:${lineNo})`);
+                structuredOutgoing.push({ callee, file, line: lineNo });
               }
             }
           }
@@ -832,13 +978,40 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           lines.push(...(outgoing.length > 0 ? outgoing : ['- (none)']));
         }
 
-        return ok(lines.join('\n'));
+        return ok(lines.join('\n'), {
+          target: formatSymbolSignature(sym),
+          incoming: structuredIncoming,
+          outgoing: structuredOutgoing,
+        });
       },
     }),
 
     // 8. Dependencies (class/file outgoing dependencies and incoming dependants)
     def<{ file?: string; className?: string; direction?: 'outgoing' | 'incoming' | 'both'; includeVendor?: boolean; limit?: number }>('openphp_dependencies', {
       annotations: { title: 'PHP Dependencies', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          target: { type: 'string' },
+          dependsOn: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { fqn: { type: 'string' }, kind: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } },
+              required: ['fqn', 'kind', 'file'],
+            },
+          },
+          dependedOnBy: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { symbol: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } },
+              required: ['symbol', 'file', 'line'],
+            },
+          },
+        },
+        required: ['target', 'dependsOn', 'dependedOnBy'],
+      },
       prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Inspecting PHP dependencies for {0}', input.className ?? input.file ?? ''),
       }),
@@ -881,6 +1054,8 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         }
 
         const lines: string[] = [`Target: ${label}`];
+        const structuredDependsOn: { fqn: string; kind: string; file: string; line?: number }[] = [];
+        const structuredDependedOnBy: { symbol: string; file: string; line: number }[] = [];
 
         if (direction === 'outgoing' || direction === 'both') {
           const depsFound = service.dependencies(doc, span, except).filter((s) => {
@@ -898,6 +1073,8 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           } else {
             for (const dep of depsFound.slice(0, limit)) {
               lines.push(formatSymLocation(workspace, dep));
+              const line = lineOfUri(workspace, dep.uri, dep.nameStart);
+              structuredDependsOn.push({ fqn: dep.fqn, kind: dep.kind, file: relPath(dep.uri), ...(line !== undefined ? { line } : {}) });
             }
           }
         }
@@ -923,6 +1100,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
                   return;
                 }
                 const starts = lineStartsFor(otherDoc);
+                const file = relPath(otherDoc.uri);
                 for (const dep of found) {
                   const dedupKey = dep.from ? `${dep.from.uri}:${dep.from.fqn}` : otherDoc.uri;
                   if (seen.has(dedupKey)) {
@@ -931,7 +1109,8 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
                   seen.add(dedupKey);
                   const lineNo = lineAtOffset(starts, dep.span.start) + 1;
                   const who = dep.from ? formatSymbolSignature(dep.from) : '(top-level)';
-                  incoming.push(`- ${who} (${relPath(otherDoc.uri)}:${lineNo})`);
+                  incoming.push(`- ${who} (${file}:${lineNo})`);
+                  structuredDependedOnBy.push({ symbol: who, file, line: lineNo });
                   if (incoming.length >= limit) {
                     stop.cancel();
                     return;
@@ -947,7 +1126,11 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           lines.push(...(incoming.length > 0 ? incoming : ['- (none)']));
         }
 
-        return ok(lines.join('\n'));
+        return ok(lines.join('\n'), {
+          target: label,
+          dependsOn: structuredDependsOn,
+          dependedOnBy: structuredDependedOnBy,
+        });
       },
     }),
 
@@ -1105,6 +1288,37 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
     def<{ files?: string[]; tools?: ('phpstan' | 'psalm' | 'phpcs')[] }>('openphp_analyse', {
       trusted: true,
       annotations: { title: 'Run PHP Analyzers', readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          analyzers: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { tool: { type: 'string' }, folder: { type: 'string' }, count: { type: ['integer', 'null'] } },
+              required: ['tool', 'folder', 'count'],
+            },
+          },
+          totalProblems: { type: 'integer' },
+          diagnostics: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                file: { type: 'string' },
+                line: { type: 'integer' },
+                column: { type: 'integer' },
+                severity: { type: 'string' },
+                source: { type: 'string' },
+                code: { type: 'string' },
+                message: { type: 'string' },
+              },
+              required: ['file', 'line', 'column', 'severity', 'message'],
+            },
+          },
+        },
+        required: ['analyzers', 'totalProblems', 'diagnostics'],
+      },
       prepareInvocation: (input) => ({
         invocationMessage: vscode.l10n.t('Running external PHP analyzers'),
         confirmationMessages: {
@@ -1135,7 +1349,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         }
         const results = await tools.analyseFiles(uris, input.tools);
         if (results.length === 0) {
-          return ok('No configured external analyzers (PHPStan, Psalm, or PHP_CodeSniffer) were found in the workspace.');
+          return ok(`No configured external analyzers (PHPStan, Psalm, or PHP_CodeSniffer) were found in the workspace.${dirtyPhpWarning()}`, {
+            analyzers: [], totalProblems: 0, diagnostics: [],
+          });
         }
         const ranSources = new Set(results.map((r) => r.tool));
         const summary = results.map((r) =>
@@ -1146,15 +1362,37 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           : vscode.languages.getDiagnostics()
             .map(([u, list]): [vscode.Uri, vscode.Diagnostic[]] => [u, list.filter((d) => d.source && ranSources.has(d.source))])
             .filter(([, list]) => list.length > 0);
+        const structuredDiags: { file: string; line: number; column: number; severity: string; source?: string; code?: string; message: string }[] = [];
         for (const [uri, list] of targetEntries) {
           if (list.length > 0) {
             lines.push(...formatDiagnosticsBlock(uri, list));
+            const fileRel = relPath(uri);
+            for (const d of list) {
+              const code = typeof d.code === 'object' && d.code !== null ? String(d.code.value) : d.code !== undefined ? String(d.code) : undefined;
+              structuredDiags.push({
+                file: fileRel,
+                line: d.range.start.line + 1,
+                column: d.range.start.character + 1,
+                severity: sevLabel(d.severity),
+                ...(d.source ? { source: d.source } : {}),
+                ...(code ? { code } : {}),
+                message: d.message,
+              });
+            }
           }
         }
         if (unresolved.length > 0) {
           lines.push(`\nUnresolved path(s): ${unresolved.join(', ')}`);
         }
-        return ok(lines.join('\n'));
+        const dirtyNote = dirtyPhpWarning();
+        if (dirtyNote) {
+          lines.push(dirtyNote);
+        }
+        return ok(lines.join('\n'), {
+          analyzers: results.map((r) => ({ tool: r.tool, folder: r.folder, count: r.count ?? null })),
+          totalProblems: structuredDiags.length,
+          diagnostics: structuredDiags,
+        });
       },
     }),
 
@@ -1274,12 +1512,16 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         if (failures.length > 0) {
           lines.push('\nFailures / Errors:', ...failures);
         }
+        const dirtyNote = dirtyPhpWarning();
+        if (dirtyNote) {
+          lines.push(dirtyNote);
+        }
         return ok(lines.join('\n'), { total, ...counts });
       },
     }),
 
     // 15. Dedicated Rename (symbols, local variables, classes + PSR-4 files, or namespaces)
-    def<{ symbol?: string; file?: string; line?: number; column?: number; newName: string; dryRun?: boolean }>('openphp_rename', {
+    def<{ symbol?: string; file?: string; line?: number; column?: number; newName: string; dryRun?: boolean; save?: boolean }>('openphp_rename', {
       trusted: true,
       annotations: { title: 'Rename PHP Symbol', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       outputSchema: {
@@ -1291,6 +1533,11 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           filesAffected: { type: 'integer' },
           editsCount: { type: 'integer' },
           files: { type: 'array', items: { type: 'string' } },
+          renamedFile: {
+            type: 'object',
+            properties: { from: { type: 'string' }, to: { type: 'string' } },
+            required: ['from', 'to'],
+          },
         },
         required: ['dryRun', 'applied', 'newName', 'filesAffected', 'editsCount', 'files'],
       },
@@ -1315,6 +1562,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
       parameters: string;
       callDefaults?: Record<string, string>;
       dryRun?: boolean;
+      save?: boolean;
     }>('openphp_change_signature', {
       trusted: true,
       annotations: { title: 'Change PHP Signature', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1403,6 +1651,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           });
         }
         const applied = await vscode.workspace.applyEdit(wsEdit, { isRefactoring: true });
+        if (applied) {
+          await saveTouched(summary.uris, input.save);
+        }
         return applied
           ? ok(`Updated signature across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
             dryRun: false, applied: true, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
@@ -1452,7 +1703,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
             return fail(`Invalid PHP class FQN "${input.fqn}".`);
           }
           for (const folder of vscode.workspace.workspaceFolders ?? []) {
-            const dir = namespace ? await folderOf(folder.uri, namespace) : undefined;
+            const dir = await folderOf(folder.uri, namespace ?? '');
             if (dir) {
               targetUri = vscode.Uri.joinPath(dir, `${shortName}.php`);
               rootFolder = folder;
@@ -1497,9 +1748,18 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           source = classSource(kind, shortName, namespace);
         }
         await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(targetUri, '..'));
-        await vscode.workspace.fs.writeFile(targetUri, new TextEncoder().encode(source));
-        const document = await vscode.workspace.openTextDocument(targetUri);
-        workspace.doc(document);
+        const existingOpen = vscode.workspace.textDocuments.find((d) => d.uri.toString() === targetUri!.toString());
+        if (existingOpen && alreadyExists) {
+          const replace = new vscode.WorkspaceEdit();
+          replace.replace(targetUri, new vscode.Range(new vscode.Position(0, 0), existingOpen.positionAt(existingOpen.getText().length)), source);
+          await vscode.workspace.applyEdit(replace);
+          await existingOpen.save();
+          workspace.doc(existingOpen);
+        } else {
+          await vscode.workspace.fs.writeFile(targetUri, new TextEncoder().encode(source));
+          const document = await vscode.workspace.openTextDocument(targetUri);
+          workspace.doc(document);
+        }
         const fqn = namespace ? `${namespace}\\${shortName}` : shortName;
         const createdRel = relPath(targetUri);
         return ok(`Created ${kind} ${fqn} at ${createdRel}.`, { kind, fqn, file: createdRel });
@@ -1507,7 +1767,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
     }),
 
     // 18. Format PHP / Blade files using the configured formatter
-    def<{ files: string[] }>('openphp_format', {
+    def<{ files: string[]; save?: boolean }>('openphp_format', {
       trusted: true,
       annotations: { title: 'Format PHP Files', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       outputSchema: {
@@ -1552,6 +1812,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
             const wsEdit = new vscode.WorkspaceEdit();
             wsEdit.set(uri, edits);
             if (await vscode.workspace.applyEdit(wsEdit)) {
+              if (input.save && document.isDirty) {
+                await document.save();
+              }
               formatted.push(relPath(uri));
             } else {
               skipped.push(raw);
@@ -1571,7 +1834,104 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
       },
     }),
 
-    // 19. Refactor (workspace-trusted, deterministic AST edits)
+    // 19. Code Actions (discover or apply any OpenPHP Quick Fix or Refactoring at a location)
+    def<{
+      mode?: 'list' | 'apply';
+      file: string;
+      line: number;
+      column?: number;
+      endLine?: number;
+      endColumn?: number;
+      title?: string;
+      save?: boolean;
+    }>('openphp_code_actions', {
+      trusted: true,
+      annotations: { title: 'PHP Code Actions', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          mode: { type: 'string' },
+          actions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { title: { type: 'string' }, kind: { type: 'string' }, preferred: { type: 'boolean' } },
+              required: ['title', 'preferred'],
+            },
+          },
+          applied: { type: 'string' },
+          filesAffected: { type: 'integer' },
+        },
+        required: ['mode', 'actions'],
+      },
+      prepareInvocation: (input) => ({
+        invocationMessage: input.mode === 'apply'
+          ? vscode.l10n.t('Applying PHP code action in {0}', input.file)
+          : vscode.l10n.t('Listing PHP code actions in {0}', input.file),
+        confirmationMessages: input.mode === 'apply' ? {
+          title: vscode.l10n.t('Apply PHP code action'),
+          message: new vscode.MarkdownString(
+            vscode.l10n.t('Apply code action `{0}` in `{1}`?', input.title ?? '(preferred)', input.file),
+          ),
+        } : undefined,
+      }),
+      async run(input) {
+        const mode = input.mode ?? 'list';
+        const loaded = await resolvePhpDoc(workspace, input.file, { editable: true });
+        if ('error' in loaded) {
+          return fail(loaded.error);
+        }
+        const { uri, doc } = loaded;
+        const startOffset = input.column === undefined
+          ? (symbolOnLine(doc, input.line)?.nameStart ?? offsetAtLineCol(doc, input.line, 1))
+          : offsetAtLineCol(doc, input.line, input.column);
+        const startPos = rangeOf(doc, { start: startOffset, end: startOffset }).start;
+        const endPos = input.endLine !== undefined
+          ? rangeOf(doc, { start: offsetAtLineCol(doc, input.endLine, input.endColumn ?? 1), end: offsetAtLineCol(doc, input.endLine, input.endColumn ?? 1) }).start
+          : startPos;
+        const range = new vscode.Range(startPos, endPos);
+        // Ensure OpenPHP diagnostics exist for this file before querying Quick Fixes.
+        await providers.diagnoseFile(uri, false);
+        const offered = (await vscode.commands.executeCommand<vscode.CodeAction[]>(
+          'vscode.executeCodeActionProvider', uri, range, undefined, 20,
+        )) ?? [];
+        const applicable = offered.filter((a) => a && typeof a.title === 'string' && a.edit && a.edit.size > 0);
+        const structuredActions = applicable.map((a) => ({
+          title: a.title,
+          ...(a.kind?.value ? { kind: a.kind.value } : {}),
+          preferred: Boolean(a.isPreferred),
+        }));
+        if (mode === 'list') {
+          if (applicable.length === 0) {
+            return ok(`No edit-backed code actions available at ${relPath(uri)}:${input.line}.`, { mode, actions: [] });
+          }
+          const lines = [`Available code actions at ${relPath(uri)}:${input.line} (${applicable.length}):`];
+          for (const a of structuredActions) {
+            lines.push(`- ${a.title}${a.kind ? ` [${a.kind}]` : ''}${a.preferred ? ' (preferred)' : ''}`);
+          }
+          return ok(lines.join('\n'), { mode, actions: structuredActions });
+        }
+        const query = input.title?.trim().toLowerCase();
+        const chosen = query
+          ? applicable.find((a) => a.title.toLowerCase() === query)
+            ?? applicable.find((a) => a.title.toLowerCase().includes(query))
+          : applicable.find((a) => a.isPreferred) ?? applicable[0];
+        if (!chosen?.edit) {
+          return fail(`No matching code action${input.title ? ` "${input.title}"` : ''} available at ${relPath(uri)}:${input.line}.`);
+        }
+        const summary = summarizeWorkspaceEdit(chosen.edit);
+        const applied = await vscode.workspace.applyEdit(chosen.edit, { isRefactoring: true });
+        if (!applied) {
+          return fail(`Failed to apply code action "${chosen.title}".`);
+        }
+        await saveTouched(summary.uris, input.save);
+        return ok(`Applied "${chosen.title}" across ${summary.files} file(s) (${summary.edits} edit(s)).`, {
+          mode, actions: structuredActions, applied: chosen.title, filesAffected: summary.files,
+        });
+      },
+    }),
+
+    // 20. Refactor (workspace-trusted, deterministic AST edits)
     def<{
       action: 'organize_imports' | 'import_missing_classes' | 'rename_symbol' | 'move_namespace' | 'implement_interface' | 'add_return_type';
       file: string;
@@ -1579,6 +1939,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
       column?: number;
       newName?: string;
       namespace?: string;
+      save?: boolean;
     }>('openphp_refactor', {
       trusted: true,
       annotations: { title: 'Apply PHP Refactor', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1602,13 +1963,16 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         }
         const { uri, doc } = loaded;
 
-        const applyEdits = async (edits: { start: number; end: number; text: string }[]): Promise<{ text: string; isError?: boolean }> => {
+        const applyEdits = async (edits: { start: number; end: number; text: string }[]): Promise<McpToolCallResult> => {
           if (edits.length === 0) {
             return ok(`No edits needed for ${input.action} on ${relPath(uri)}.`);
           }
           const wsEdit = new vscode.WorkspaceEdit();
           wsEdit.set(uri, edits.map((e) => vscode.TextEdit.replace(rangeOf(doc, e), e.text)));
           const applied = await vscode.workspace.applyEdit(wsEdit);
+          if (applied) {
+            await saveTouched([uri], input.save);
+          }
           return applied
             ? ok(`Applied ${input.action} (${edits.length} edit(s)) to ${relPath(uri)}.`)
             : fail(`Failed to apply ${input.action} to ${relPath(uri)}.`);
@@ -1631,6 +1995,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
               return fail(`Could not compute namespace move for ${relPath(uri)} to ${ns}.`);
             }
             const applied = await vscode.workspace.applyEdit(edit);
+            if (applied) {
+              await saveTouched(summarizeWorkspaceEdit(edit).uris, input.save);
+            }
             const fileCount = edit.entries().length;
             return applied ? ok(`Moved namespace to ${ns} across ${fileCount} file(s).`) : fail('Failed to apply namespace move.');
           }

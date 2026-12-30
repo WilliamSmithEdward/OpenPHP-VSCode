@@ -36,6 +36,8 @@ import type { AgentCatalog } from './lmTools';
 const MCP_PROVIDER_ID = 'openphp.mcp';
 const MCP_PATH = '/mcp';
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const BODY_READ_TIMEOUT_MS = 15_000;
+const HTTP_TIMEOUT_MS = 15_000;
 const MAX_BATCH_SIZE = 32;
 const MAX_SSE_STREAMS = 8;
 const NOTIFY_DEBOUNCE_MS = 1000;
@@ -107,33 +109,43 @@ interface RunningServer {
   sseStreams: Set<http.ServerResponse>;
 }
 
-/** Reads an HTTP request body up to `MAX_BODY_BYTES`, rejecting oversized payloads. */
-function readBody(req: http.IncomingMessage): Promise<string | 'too-large'> {
+/** Reads an HTTP request body up to `MAX_BODY_BYTES` within `BODY_READ_TIMEOUT_MS`. */
+function readBody(req: http.IncomingMessage): Promise<string | 'too-large' | 'timeout'> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    let over = false;
+    let settled = false;
+    const done = (value: string | 'too-large' | 'timeout'): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      chunks.length = 0;
+      done('timeout');
+      req.destroy();
+    }, BODY_READ_TIMEOUT_MS);
     req.on('data', (chunk: Buffer) => {
-      if (over) {
+      if (settled) {
         return;
       }
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        over = true;
         chunks.length = 0;
-        resolve('too-large');
+        done('too-large');
         req.resume();
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => {
-      if (!over) {
-        resolve(Buffer.concat(chunks).toString('utf8'));
-      }
-    });
+    req.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
     req.on('error', (error) => {
-      if (!over) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
         reject(error);
       }
     });
@@ -151,11 +163,16 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown, pr
   res.end(body);
 }
 
+export interface McpServerEvents {
+  onWorkspaceChange?: vscode.Event<void>;
+  onProfileChange?: vscode.Event<void>;
+}
+
 export function registerMcpServer(
   catalog: AgentCatalog,
   version: string,
   log: vscode.LogOutputChannel,
-  onWorkspaceChange?: vscode.Event<void>,
+  events: McpServerEvents = {},
 ): McpServerHandle {
   const lmApi = vscode.lm as unknown as McpProviderApi | undefined;
   const McpHttpCtor = (vscode as unknown as { McpHttpServerDefinition?: McpHttpServerDefCtor }).McpHttpServerDefinition;
@@ -164,9 +181,9 @@ export function registerMcpServer(
   let running: RunningServer | undefined;
   let starting: Promise<RunningServer> | undefined;
   let disposed = false;
-  let negotiatedVersion = DEFAULT_PROTOCOL_VERSION;
   let minLogLevel: McpLogLevel = 'info';
   const subscriptions = new Set<string>();
+  const pendingNotify = new Set<string>();
   let notifyTimer: ReturnType<typeof setTimeout> | undefined;
 
   const enabled = (): boolean => vscode.workspace.getConfiguration('openphp.mcp').get<boolean>('enabled', true);
@@ -182,13 +199,45 @@ export function registerMcpServer(
         active.sseStreams.delete(stream);
         continue;
       }
-      stream.write(payload);
+      try {
+        stream.write(payload);
+      } catch {
+        active.sseStreams.delete(stream);
+      }
     }
+  };
+
+  const scheduleResourceNotify = (uris: readonly string[]): void => {
+    if (!running || running.sseStreams.size === 0) {
+      return;
+    }
+    let any = false;
+    for (const uri of uris) {
+      if (subscriptions.has(uri)) {
+        pendingNotify.add(uri);
+        any = true;
+      }
+    }
+    if (!any) {
+      return;
+    }
+    clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => {
+      notifyTimer = undefined;
+      const toSend = [...pendingNotify];
+      pendingNotify.clear();
+      for (const uri of toSend) {
+        if (subscriptions.has(uri)) {
+          broadcastNotification('notifications/resources/updated', { uri });
+        }
+      }
+    }, NOTIFY_DEBOUNCE_MS);
   };
 
   const stop = (): void => {
     clearTimeout(notifyTimer);
     notifyTimer = undefined;
+    pendingNotify.clear();
     subscriptions.clear();
     const active = running;
     running = undefined;
@@ -197,7 +246,11 @@ export function registerMcpServer(
     }
     for (const stream of active.sseStreams) {
       if (!stream.writableEnded) {
-        stream.end();
+        try {
+          stream.end();
+        } catch {
+          // Ignore broken pipe on teardown.
+        }
       }
     }
     active.sseStreams.clear();
@@ -208,13 +261,14 @@ export function registerMcpServer(
     active.server.close();
   };
 
-  const resolveProtocolHeader = (req: http.IncomingMessage): string => {
+  /** Validates incoming `MCP-Protocol-Version`: returns version string, or `undefined` if explicitly unsupported. */
+  const validateProtocolHeader = (req: http.IncomingMessage): string | undefined => {
     const raw = req.headers['mcp-protocol-version'];
-    const header = Array.isArray(raw) ? raw[0] : raw;
-    if (header && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(header)) {
-      return header;
+    const header = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+    if (!header) {
+      return DEFAULT_PROTOCOL_VERSION;
     }
-    return negotiatedVersion;
+    return (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(header) ? header : undefined;
   };
 
   const handleHttpRequest = async (
@@ -239,10 +293,20 @@ export function registerMcpServer(
       return;
     }
 
-    const protocolHeader = resolveProtocolHeader(req);
+    const protocolHeader = validateProtocolHeader(req);
+    if (!protocolHeader) {
+      sendJson(res, 400, {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: JSON_RPC_INVALID_REQUEST, message: `Unsupported MCP-Protocol-Version header. Supported: ${SUPPORTED_PROTOCOL_VERSIONS.join(', ')}` },
+      }, DEFAULT_PROTOCOL_VERSION);
+      return;
+    }
+
     const method = (req.method ?? 'GET').toUpperCase();
     if (method === 'DELETE') {
       subscriptions.clear();
+      pendingNotify.clear();
       res.writeHead(200, { 'Cache-Control': 'no-store', 'MCP-Protocol-Version': protocolHeader });
       res.end();
       return;
@@ -265,9 +329,14 @@ export function registerMcpServer(
         Connection: 'keep-alive',
         'MCP-Protocol-Version': protocolHeader,
       });
-      res.write(': openphp-mcp\n\n');
-      active.sseStreams.add(res);
+      res.on('error', () => active.sseStreams.delete(res));
       res.on('close', () => active.sseStreams.delete(res));
+      active.sseStreams.add(res);
+      try {
+        res.write(': openphp-mcp\n\n');
+      } catch {
+        active.sseStreams.delete(res);
+      }
       return;
     }
     if (method !== 'POST') {
@@ -276,7 +345,7 @@ export function registerMcpServer(
       return;
     }
 
-    let rawBody: string | 'too-large';
+    let rawBody: string | 'too-large' | 'timeout';
     try {
       rawBody = await readBody(req);
     } catch {
@@ -287,6 +356,13 @@ export function registerMcpServer(
     if (rawBody === 'too-large') {
       res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Payload Too Large');
+      return;
+    }
+    if (rawBody === 'timeout') {
+      if (!res.headersSent) {
+        res.writeHead(408, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Request Timeout');
+      }
       return;
     }
 
@@ -325,6 +401,7 @@ export function registerMcpServer(
       },
       unsubscribeResource: (uri) => {
         subscriptions.delete(uri);
+        pendingNotify.delete(uri);
       },
       listPrompts: () => catalog.listPrompts(),
       getPrompt: (name, args) => catalog.getPrompt(name, args, cts.token),
@@ -336,6 +413,7 @@ export function registerMcpServer(
     };
 
     try {
+      let replyVersion = protocolHeader;
       if (Array.isArray(parsed)) {
         if (parsed.length === 0 || parsed.length > MAX_BATCH_SIZE) {
           sendJson(res, 400, {
@@ -349,8 +427,9 @@ export function registerMcpServer(
         for (const item of parsed) {
           const reply = await handleMcpMessage(item, handlers, ac.signal);
           if (reply) {
-            if (typeof (reply.result as { protocolVersion?: unknown } | undefined)?.protocolVersion === 'string') {
-              negotiatedVersion = (reply.result as { protocolVersion: string }).protocolVersion;
+            const negotiated = (reply.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+            if (typeof negotiated === 'string') {
+              replyVersion = negotiated;
             }
             responses.push(reply);
           }
@@ -359,10 +438,10 @@ export function registerMcpServer(
           return;
         }
         if (responses.length === 0) {
-          res.writeHead(202, { 'Cache-Control': 'no-store', 'MCP-Protocol-Version': negotiatedVersion });
+          res.writeHead(202, { 'Cache-Control': 'no-store', 'MCP-Protocol-Version': replyVersion });
           res.end();
         } else {
-          sendJson(res, 200, responses, negotiatedVersion);
+          sendJson(res, 200, responses, replyVersion);
         }
         return;
       }
@@ -372,14 +451,15 @@ export function registerMcpServer(
         return;
       }
       if (!reply) {
-        res.writeHead(202, { 'Cache-Control': 'no-store', 'MCP-Protocol-Version': negotiatedVersion });
+        res.writeHead(202, { 'Cache-Control': 'no-store', 'MCP-Protocol-Version': replyVersion });
         res.end();
         return;
       }
-      if (typeof (reply.result as { protocolVersion?: unknown } | undefined)?.protocolVersion === 'string') {
-        negotiatedVersion = (reply.result as { protocolVersion: string }).protocolVersion;
+      const negotiated = (reply.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+      if (typeof negotiated === 'string') {
+        replyVersion = negotiated;
       }
-      sendJson(res, 200, reply, negotiatedVersion);
+      sendJson(res, 200, reply, replyVersion);
     } finally {
       res.off('close', onClose);
       cts.dispose();
@@ -410,6 +490,10 @@ export function registerMcpServer(
           }
         });
       });
+      server.headersTimeout = HTTP_TIMEOUT_MS;
+      server.keepAliveTimeout = HTTP_TIMEOUT_MS;
+      // Disable overall request timeout so long test/analyzer runs and SSE streams are not cut off; body reads use BODY_READ_TIMEOUT_MS.
+      server.requestTimeout = 0;
       server.on('connection', (socket) => {
         sockets.add(socket);
         socket.on('close', () => sockets.delete(socket));
@@ -452,19 +536,14 @@ export function registerMcpServer(
         didChange.fire();
       }
     }),
-    ...(onWorkspaceChange ? [onWorkspaceChange(() => {
-      if (subscriptions.size === 0 || !running || running.sseStreams.size === 0) {
-        return;
-      }
-      clearTimeout(notifyTimer);
-      notifyTimer = setTimeout(() => {
-        notifyTimer = undefined;
-        for (const uri of subscriptions) {
-          if (uri === 'openphp://project/context' || uri === 'openphp://diagnostics/workspace') {
-            broadcastNotification('notifications/resources/updated', { uri });
-          }
-        }
-      }, NOTIFY_DEBOUNCE_MS);
+    vscode.languages.onDidChangeDiagnostics(() => {
+      scheduleResourceNotify(['openphp://diagnostics/workspace']);
+    }),
+    ...(events.onWorkspaceChange ? [events.onWorkspaceChange(() => {
+      scheduleResourceNotify(['openphp://project/context', 'openphp://diagnostics/workspace']);
+    })] : []),
+    ...(events.onProfileChange ? [events.onProfileChange(() => {
+      scheduleResourceNotify(['openphp://profile/latest']);
     })] : []),
     {
       dispose: () => {

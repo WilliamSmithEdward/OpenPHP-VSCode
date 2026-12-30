@@ -163,7 +163,7 @@
   "configuration.WebServer.server.address.description": "The host and port the built-in web server listens on.",
   "configuration.WebServer.server.documentRoot.description": "The built-in web server's document root, relative to the workspace folder. When empty, a public folder is used if there is one, otherwise the workspace folder.",
   "configuration.McpServer.title": "MCP Server",
-  "configuration.McpServer.mcp.enabled.description": "Expose OpenPHP's in-process Model Context Protocol (MCP) server to VS Code and compatible AI agents. Starts lazily on 127.0.0.1 only when an MCP client connects.",
+  "configuration.McpServer.mcp.enabled.description": "Expose OpenPHP's in-process Model Context Protocol (MCP) server to VS Code and compatible AI agents. Starts lazily on 127.0.0.1 only when an MCP client connects. Turn off if you only use built-in Language Model tools and want to avoid duplicate tool entries.",
   "mcp.provider.label": "OpenPHP",
   "lmTools.projectContext.displayName": "OpenPHP: Project Context",
   "lmTools.projectContext.userDescription": "Inspect the PHP project version, PSR-4 roots, detected frameworks, and configured commands.",
@@ -202,5 +202,7 @@
   "lmTools.format.displayName": "OpenPHP: Format Files",
   "lmTools.format.userDescription": "Format PHP or Blade files with the configured formatter (OpenPHP, PHP CS Fixer, or phpcbf).",
   "lmTools.refactor.displayName": "OpenPHP: Refactor",
-  "lmTools.refactor.userDescription": "Apply deterministic AST-backed PHP refactors (imports, rename, namespace move, interface implementation, return type)."
+  "lmTools.refactor.userDescription": "Apply deterministic AST-backed PHP refactors (imports, rename, namespace move, interface implementation, return type).",
+  "lmTools.codeActions.displayName": "OpenPHP: Code Actions",
+  "lmTools.codeActions.userDescription": "List or apply OpenPHP Quick Fixes and refactorings at a file location."
 }

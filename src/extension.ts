@@ -62,7 +62,10 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const settings = registerSettings(context);
   const agentCatalog = createAgentCatalog({ workspace, providers, tools, testing, profiler });
   const lmTools = registerLmTools(agentCatalog);
-  const mcp = registerMcpServer(agentCatalog, version, log, workspace.onDidChange);
+  const mcp = registerMcpServer(agentCatalog, version, log, {
+    onWorkspaceChange: workspace.onDidChange,
+    onProfileChange: profiler.onDidChange,
+  });
   context.subscriptions.push(log, workspace, ...providers.disposables, ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...settings.disposables, ...registerDebugger(), ...profiler.disposables,
     ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace), ...lmTools, ...mcp.disposables);
   // Providers answer from the open document at once; the rest of the workspace arrives as the scan runs.
