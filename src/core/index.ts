@@ -64,6 +64,12 @@ export class Index {
   private readonly columnTable = new Map<string, { uri: string; event: ColumnEvent }[]>();
   /** Return-type overrides from `.phpstorm.meta.php` files, keyed by lowercase `class::method` or `function`. */
   private readonly metaTable = new Map<string, { uri: string; rule: MetaOverride }[]>();
+  /** Monotonic counter bumped whenever files or declarations are structurally added, changed, or removed. */
+  private _revision = 0;
+
+  get revision(): number {
+    return this._revision;
+  }
 
   /** Whether any `.phpstorm.meta.php` override rules are currently indexed. */
   get hasMeta(): boolean {
@@ -176,6 +182,7 @@ export class Index {
 
   /** Clears derived cross-file caches without allocating fresh maps/objects when already empty. */
   private resetCaches(): void {
+    this._revision++;
     if (this.memberCache.size > 0) {
       this.memberCache.clear();
     }
@@ -595,6 +602,19 @@ export class Index {
 
   get symbolCount(): number {
     return this.tables.class.size + this.tables.function.size + this.tables.const.size;
+  }
+
+  /** Counts unique top-level symbols that have at least one declaration matching `include`. */
+  countSymbols(include: (uri: string) => boolean): number {
+    let count = 0;
+    for (const table of [this.tables.class, this.tables.function, this.tables.const]) {
+      for (const list of table.values()) {
+        if (list.some((sym) => include(sym.uri))) {
+          count++;
+        }
+      }
+    }
+    return count;
   }
 
   /** A class's own members, then those of its traits, parents and interfaces that it does not redeclare. */

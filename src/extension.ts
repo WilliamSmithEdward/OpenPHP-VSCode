@@ -18,7 +18,7 @@ import { Workspace } from './workspace';
 /** What the integration suite reads: when the first index is ready, and what it holds. */
 export interface OpenPhpApi {
   ready(): Promise<void>;
-  stats(): { files: number; symbols: number };
+  stats(): { files: number; symbols: number; workspaceFiles: number; workspaceSymbols: number };
   /** Runs the tests with these ids (`Ns\Class` or `Ns\Class::method`), or all of them, and says how each ended. */
   runTests(ids?: string[], mode?: Mode): Promise<Map<string, Outcome>>;
   /** The lines that ran in the last coverage run, by file URI. */
@@ -64,7 +64,10 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   void workspace.scan();
   return {
     ready: () => workspace.ready,
-    stats: () => ({ files: workspace.index.files.size, symbols: workspace.index.symbolCount }),
+    stats: () => {
+      const { files: workspaceFiles, symbols: workspaceSymbols } = workspace.stats();
+      return { files: workspace.index.files.size, symbols: workspace.index.symbolCount, workspaceFiles, workspaceSymbols };
+    },
     runTests: testing.run,
     covered: () => testing.covered,
     testRuns: () => testing.runs(),

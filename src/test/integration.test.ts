@@ -76,9 +76,11 @@ suite('OpenPHP', () => {
   teardown(revertAll);
 
   test('indexes the workspace and the built-in stubs', () => {
-    const { files, symbols } = api.stats();
+    const { files, symbols, workspaceFiles, workspaceSymbols } = api.stats();
     assert.ok(files >= 8, `seven fixture files and the stubs should be indexed, got ${files}`);
     assert.ok(symbols > 300, `the stubs alone declare hundreds of symbols, got ${symbols}`);
+    assert.ok(workspaceFiles >= 7 && workspaceFiles < files, `workspace file count (${workspaceFiles}) should exclude built-in stubs (total ${files})`);
+    assert.ok(workspaceSymbols > 0 && workspaceSymbols < symbols, `workspace symbol count (${workspaceSymbols}) should exclude built-in stubs (total ${symbols})`);
   });
 
   test('registers every command the manifest contributes', async () => {
@@ -2861,7 +2863,7 @@ suite('OpenPHP settings page', () => {
       textOf(await vscode.lm.invokeTool(name, { input, toolInvocationToken: undefined }));
 
     const ctx = await invoke('openphp_project_context', {});
-    assert.match(ctx, /Indexed:\s+\d+ files/);
+    assert.match(ctx, /Indexed:\s+\d+ files, \d+ symbols \(\+ \d+ built-in PHP symbols from \d+ stubs\)/);
     assert.match(ctx, /PSR-4 autoload roots/);
 
     const sym = await invoke('openphp_find_symbol', { query: 'Greeter' });
