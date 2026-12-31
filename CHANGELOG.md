@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+- **In-process VS Code MCP server (`src/core/mcp.ts`, `src/mcp.ts`, `src/extension.ts`, `src/profiler.ts`, `src/settings.ts`, `package.json`, `package.nls.json`, `README.md`):**
+  - Contribute `mcpServerDefinitionProviders` (`openphp.mcp`, runtime-guarded for VS Code `^1.95.0` and native on `1.101+`), controlled by `openphp.mcp.enabled` (with a dedicated `MCP Server` section and icon in OpenPHP Settings).
+  - Speak MCP Streamable HTTP (JSON-RPC 2.0 and SSE, revisions `2024-11-05` through `2026-07-28`, defaulting to `2025-11-25`) over `127.0.0.1` on an ephemeral port, starting lazily on first client connection with a per-session 32-byte random Bearer token, `Host`/`Origin` loopback checks, per-request `MCP-Protocol-Version` validation (`400` on unsupported revisions), HTTP timeouts, and zero third-party runtime dependencies.
+  - Expose live MCP Resources (`openphp://project/context`, `openphp://diagnostics/workspace`, `openphp://profile/latest`, and `openphp://symbol/{fqn}`), debounced `resources/subscribe` updates for diagnostics, workspace index, and Xdebug profile changes, 4 PHP workflow Prompts (`php_diagnose_and_fix`, `php_refactor_plan`, `php_code_review`, `php_write_tests`), live PHP symbol and workspace file argument completions (`completion/complete`), `logging/setLevel`, and embedded SVG server icon metadata.
+- **Expanded 20-tool shared PHP agent catalog (`src/lmTools.ts`, `src/tools.ts`, `src/providers.ts`):**
+  - Add 8 new semantic PHP tools alongside the existing 12 (shared across both MCP and native Language Model tools): `openphp_read_symbol`, `openphp_dependencies`, `openphp_analyse`, `openphp_rename` (with `dryRun` preview and PSR-4 class file-rename reporting), `openphp_change_signature` (with `dryRun`), `openphp_create_class` (PSR-4 class, interface, trait, enum, and PHPUnit/Pest test scaffolding), `openphp_format`, and `openphp_code_actions` (list and apply edit-backed Quick Fixes and refactorings).
+  - Add optional `save: true` disk flushing on edit tools, unsaved PHP editor warnings on CLI test and analyzer tools, typed `outputSchema` and `structuredContent` across read, analysis, and edit tools, and in-flight external analyzer tracking in `src/tools.ts` so on-demand `openphp_analyse` awaits active and queued passes instead of returning stale diagnostics.
+- **Development dependency security update (`package.json`, `package-lock.json`):**
+  - Update the dev-dependency override for `glob` to `15.0.20` (`GHSA-c2rc-mfgr-7g6v`, `GHSA-hp5p-9wvv-f553`, `GHSA-ph72-6qx5-m2gq`).
+
 ## 1.3.1
 
 - **Exclude built-in PHP stubs from displayed index counts and evict removed-folder PHAR entries (`src/core/index.ts`, `src/workspace.ts`, `src/launchpad.ts`, `src/lmTools.ts`, `src/extension.ts`):**
