@@ -175,6 +175,13 @@ describe('MCP protocol dispatcher', () => {
     const missingArg = await handleMcpMessage({ jsonrpc: '2.0', id: 3, method: 'prompts/get', params: { name: 'php_review' } }, handlers);
     expect(missingArg?.error?.code).toBe(JSON_RPC_INVALID_PARAMS);
 
+    const protoSafe = await handleMcpMessage({
+      jsonrpc: '2.0', id: 31, method: 'prompts/get',
+      params: { name: 'php_review', arguments: JSON.parse('{"file":"src/App.php","__proto__":{"polluted":"1"},"constructor":"bad"}') },
+    }, handlers);
+    expect((protoSafe?.result as { messages: { content: { text: string } }[] }).messages[0].content.text).toBe('Review src/App.php');
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
     const comp = await handleMcpMessage({
       jsonrpc: '2.0', id: 4, method: 'completion/complete',
       params: { ref: { type: 'ref/resource', uri: 'openphp://symbol/{fqn}' }, argument: { name: 'fqn', value: 'User' } },

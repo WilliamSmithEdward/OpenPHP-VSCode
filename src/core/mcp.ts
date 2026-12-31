@@ -333,14 +333,18 @@ export async function handleMcpMessage(
         if (!isPlainObject(rawArgs)) {
           return err(id, JSON_RPC_INVALID_PARAMS, 'Invalid params: prompt arguments must be an object.');
         }
-        const stringArgs: Record<string, string> = {};
+        const entries: [string, string][] = [];
         for (const [k, v] of Object.entries(rawArgs)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+            continue;
+          }
           if (typeof v === 'string') {
-            stringArgs[k] = v;
+            entries.push([k, v]);
           } else if (v !== undefined && v !== null) {
-            stringArgs[k] = String(v);
+            entries.push([k, String(v)]);
           }
         }
+        const stringArgs: Record<string, string> = Object.fromEntries(entries);
         const prompt = await handlers.getPrompt(params.name, stringArgs, signal);
         if (!prompt) {
           return err(id, JSON_RPC_INVALID_PARAMS, `Unknown prompt or missing required arguments: ${params.name}`);
