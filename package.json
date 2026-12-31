@@ -44,8 +44,10 @@
   "main": "./out/extension.js",
   "l10n": "./l10n",
   "activationEvents": [
+    "onStartupFinished",
     "onLanguage:php",
     "onLanguage:blade",
+    "workspaceContains:**/*.php",
     "workspaceContains:composer.json",
     "onDebugResolve:openphp",
     "onFileSystem:phar"
@@ -63,7 +65,8 @@
         "openphp.phpCsFixer.command",
         "openphp.psalm.command",
         "openphp.phpcs.command",
-        "openphp.phpcbf.command"
+        "openphp.phpcbf.command",
+        "openphp.mcp.enabled"
       ]
     }
   },

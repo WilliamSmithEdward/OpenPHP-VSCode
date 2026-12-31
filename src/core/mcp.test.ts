@@ -118,6 +118,8 @@ describe('MCP protocol dispatcher', () => {
     expect((fallback?.result as { protocolVersion: string }).protocolVersion).toBe(DEFAULT_PROTOCOL_VERSION);
 
     expect(await handleMcpMessage({ jsonrpc: '2.0', method: 'notifications/initialized' }, handlers)).toBeUndefined();
+    expect(await handleMcpMessage({ jsonrpc: '2.0', id: 99, result: {} }, handlers)).toBeUndefined();
+    expect(await handleMcpMessage({ jsonrpc: '2.0', id: 100, error: { code: -32601, message: 'nope' } }, handlers)).toBeUndefined();
     expect(await handleMcpMessage({ jsonrpc: '2.0', id: 4, method: 'ping' }, handlers)).toEqual({ jsonrpc: '2.0', id: 4, result: {} });
   });
 
@@ -177,10 +179,16 @@ describe('MCP protocol dispatcher', () => {
 
     const protoSafe = await handleMcpMessage({
       jsonrpc: '2.0', id: 31, method: 'prompts/get',
-      params: { name: 'php_review', arguments: JSON.parse('{"file":"src/App.php","__proto__":{"polluted":"1"},"constructor":"bad"}') },
+      params: { name: 'php_review', arguments: JSON.parse('{"file":"src/App.php","extra":"ignored","__proto__":{"polluted":"1"},"constructor":"bad"}') },
     }, handlers);
     expect((protoSafe?.result as { messages: { content: { text: string } }[] }).messages[0].content.text).toBe('Review src/App.php');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    const unknownPrompt = await handleMcpMessage({
+      jsonrpc: '2.0', id: 32, method: 'prompts/get',
+      params: { name: 'does_not_exist' },
+    }, handlers);
+    expect(unknownPrompt?.error?.code).toBe(JSON_RPC_INVALID_PARAMS);
 
     const comp = await handleMcpMessage({
       jsonrpc: '2.0', id: 4, method: 'completion/complete',

@@ -2964,6 +2964,15 @@ suite('OpenPHP settings page', () => {
       'MCP-Protocol-Version': '2025-11-25',
     });
     assert.equal(goodProto.status, 200);
+    const badMedia = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), {
+      Authorization: `Bearer ${ep.token}`,
+      'Content-Type': 'text/plain',
+    });
+    assert.equal(badMedia.status, 415);
+    const clientResp = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 77, result: {} }), {
+      Authorization: `Bearer ${ep.token}`,
+    });
+    assert.equal(clientResp.status, 202);
 
     // Initialize (2025-11-25), server metadata, capabilities, tools/list, resources, prompts, completions, and SSE.
     const init = await rpc('initialize', { protocolVersion: '2025-11-25', clientInfo: { name: 'test', version: '1.0' }, capabilities: {} });

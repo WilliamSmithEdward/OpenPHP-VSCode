@@ -4,7 +4,7 @@
  * (`src/mcp.ts`). Every tool is a thin adapter over OpenPHP's live Workspace,
  * Index, Service, Providers, Tools, Testing and Profiler instances.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -77,10 +77,67 @@ const fail = (text: string): McpToolCallResult => ({ text: truncateOutput(text),
 const textResult = (text: string): vscode.LanguageModelToolResult =>
   new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(truncateOutput(text))]);
 
-/** Whether `fsPath` is inside `root` (case-insensitive on Windows). */
+/** Resolves symlinks for `fsPath`, walking up to the nearest existing ancestor when the leaf does not exist yet. */
+function resolveRealPath(fsPath: string): string {
+  const abs = path.resolve(fsPath);
+  try {
+    return realpathSync.native(abs);
+  } catch {
+    const tail: string[] = [];
+    let cur = abs;
+    for (;;) {
+      const parent = path.dirname(cur);
+      if (parent === cur) {
+        return abs;
+      }
+      tail.unshift(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(realpathSync.native(cur), ...tail);
+      } catch {
+        // Keep walking up until an existing ancestor is found.
+      }
+    }
+  }
+}
+
+/** Whether `fsPath` (after resolving symlinks) is inside `root` (case-insensitive on Windows). */
 function isWithinDir(fsPath: string, root: string): boolean {
-  const rel = path.relative(path.resolve(root), path.resolve(fsPath));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const logicalRel = path.relative(path.resolve(root), path.resolve(fsPath));
+  if (logicalRel !== '' && (logicalRel.startsWith('..') || path.isAbsolute(logicalRel))) {
+    return false;
+  }
+  const realRel = path.relative(resolveRealPath(root), resolveRealPath(fsPath));
+  return realRel === '' || (!realRel.startsWith('..') && !path.isAbsolute(realRel));
+}
+
+/** Blocks write/create tools from modifying protected VCS or dependency folders (case-insensitive). */
+function isProtectedWritePath(uri: vscode.Uri): boolean {
+  return /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/i.test(uri.path);
+}
+
+/** Captures open editor versions for a set of URIs to detect concurrent edits before `applyEdit`. */
+function snapshotOpenVersions(uris: readonly vscode.Uri[]): Map<string, number> {
+  const wanted = new Set(uris.map((u) => u.toString()));
+  const snap = new Map<string, number>();
+  for (const doc of vscode.workspace.textDocuments) {
+    const key = doc.uri.toString();
+    if (wanted.has(key)) {
+      snap.set(key, doc.version);
+    }
+  }
+  return snap;
+}
+
+/** Returns true if every open editor recorded in `snap` still has the same document version. */
+function versionsUnchanged(snap: ReadonlyMap<string, number>): boolean {
+  for (const [key, version] of snap) {
+    const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === key);
+    if (doc && doc.version !== version) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -99,16 +156,19 @@ function resolveFileUri(
   }
   const folders = vscode.workspace.workspaceFolders ?? [];
   const inWorkspace = (uri: vscode.Uri): boolean => {
+    if (uri.scheme === 'file') {
+      if (folders.some((f) => isWithinDir(uri.fsPath, f.uri.fsPath))) {
+        return true;
+      }
+      if (options.allowProfilesDir && isWithinDir(uri.fsPath, PROFILES_DIR)) {
+        return true;
+      }
+      return Boolean(options.allowIndexed && workspace.index.files.has(uri.toString()));
+    }
     if (vscode.workspace.getWorkspaceFolder(uri) !== undefined) {
       return true;
     }
-    if (uri.scheme === 'file' && folders.some((f) => isWithinDir(uri.fsPath, f.uri.fsPath))) {
-      return true;
-    }
     if (options.allowIndexed && workspace.index.files.has(uri.toString())) {
-      return true;
-    }
-    if (options.allowProfilesDir && uri.scheme === 'file' && isWithinDir(uri.fsPath, PROFILES_DIR)) {
       return true;
     }
     return false;
@@ -211,7 +271,7 @@ async function resolvePhpDoc(
   if (!uri) {
     return { error: `Could not resolve workspace file path "${file}".` };
   }
-  if (options.editable && (!workspace.isEditable(uri) || workspace.isFixed(uri.toString()))) {
+  if (options.editable && (!workspace.isEditable(uri) || workspace.isFixed(uri.toString()) || isProtectedWritePath(uri))) {
     return { error: `File "${relPath(uri)}" is read-only or not editable.` };
   }
   const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
@@ -446,6 +506,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         if (!PHP_NAMESPACE.test(targetNs)) {
           return fail(`Invalid PHP namespace "${newName}".`);
         }
+        const nsSnap = snapshotOpenVersions([uri]);
         const edit = await namespaceFix(workspace, uri, targetNs);
         if (!edit || edit.size === 0) {
           return fail(`Could not compute namespace rename for ${relPath(uri)} to ${targetNs}.`);
@@ -455,6 +516,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           return ok(`Dry run: would rename namespace to "${targetNs}" across ${summary.files} file(s) (${summary.edits} edit(s)):\n${summary.preview.join('\n')}`, {
             dryRun: true, applied: false, newName: targetNs, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
           });
+        }
+        if (!versionsUnchanged(nsSnap)) {
+          return fail(`Aborting namespace rename because ${relPath(uri)} was modified concurrently.`);
         }
         const applied = await vscode.workspace.applyEdit(edit, { isRefactoring: true });
         if (applied) {
@@ -494,6 +558,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
     }
 
     try {
+      const renameSnap = snapshotOpenVersions([uri]);
       const edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit>('vscode.executeDocumentRenameProvider', uri, pos, newName);
       if (!edit || edit.size === 0) {
         return fail(`Rename at ${locationLabel} produced no edits.`);
@@ -517,6 +582,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           dryRun: true, applied: false, newName, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
           ...(renamedTo ? { renamedFile: renamedTo } : {}),
         });
+      }
+      if (!versionsUnchanged(renameSnap)) {
+        return fail(`Aborting rename because ${relPath(uri)} was modified concurrently.`);
       }
       const applied = await vscode.workspace.applyEdit(edit, { isRefactoring: true });
       if (applied) {
@@ -1629,6 +1697,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         if (token.isCancellationRequested) {
           return fail('Signature change was cancelled.');
         }
+        const snap = snapshotOpenVersions(callDocs.map((d) => vscode.Uri.parse(d.uri)));
         const allEdits = changeSignatureEdits(service, declDoc, fn, sym, parsed, callDocs);
         if (allEdits.length === 0) {
           return ok('No signature changes needed.', { dryRun: Boolean(input.dryRun), applied: false, filesAffected: 0, editsCount: 0, files: [] });
@@ -1649,6 +1718,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           return ok(`Dry run: would update signature across ${summary.files} file(s) (${summary.edits} edit(s)):\n${summary.preview.join('\n')}`, {
             dryRun: true, applied: false, filesAffected: summary.files, editsCount: summary.edits, files: summary.filePaths,
           });
+        }
+        if (!versionsUnchanged(snap)) {
+          return fail('Aborting signature change because one or more target files were modified concurrently.');
         }
         const applied = await vscode.workspace.applyEdit(wsEdit, { isRefactoring: true });
         if (applied) {
@@ -1729,8 +1801,8 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           return fail('Provide either `fqn` (e.g. `App\\Service\\Billing`) or `folder` + `name`.');
         }
 
-        if (!rootFolder && !(vscode.workspace.workspaceFolders ?? []).some((f) => targetUri!.scheme === 'file' && isWithinDir(targetUri!.fsPath, f.uri.fsPath))) {
-          return fail(`Refused to create file outside the workspace: "${targetUri.fsPath}".`);
+        if (isProtectedWritePath(targetUri) || (targetUri.scheme === 'file' && !(vscode.workspace.workspaceFolders ?? []).some((f) => isWithinDir(targetUri!.fsPath, f.uri.fsPath)))) {
+          return fail(`Refused to create file outside the workspace or in a protected folder: "${targetUri.fsPath}".`);
         }
 
         const alreadyExists = await Promise.resolve(vscode.workspace.fs.stat(targetUri)).then(() => true, () => false);
@@ -1800,15 +1872,20 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
             break;
           }
           const uri = resolveFileUri(workspace, raw);
-          if (!uri || !workspace.isEditable(uri) || workspace.isFixed(uri.toString()) || !/\.(?:php|blade\.php)$/i.test(uri.path)) {
+          if (!uri || !workspace.isEditable(uri) || workspace.isFixed(uri.toString()) || isProtectedWritePath(uri) || !/\.(?:php|blade\.php)$/i.test(uri.path)) {
             skipped.push(raw);
             continue;
           }
           try {
             const document = await vscode.workspace.openTextDocument(uri);
+            const versionBefore = document.version;
             const edits = await providers.formatDocument(document, token);
             if (edits.length === 0) {
               unchanged.push(relPath(uri));
+              continue;
+            }
+            if (document.version !== versionBefore) {
+              skipped.push(raw);
               continue;
             }
             const wsEdit = new vscode.WorkspaceEdit();
@@ -1895,6 +1972,7 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           ? rangeOf(doc, { start: offsetAtLineCol(doc, input.endLine, input.endColumn ?? 1), end: offsetAtLineCol(doc, input.endLine, input.endColumn ?? 1) }).start
           : startPos;
         const range = new vscode.Range(startPos, endPos);
+        const snap = snapshotOpenVersions([uri]);
         // Ensure OpenPHP diagnostics exist for this file before querying Quick Fixes.
         await providers.diagnoseFile(uri, false);
         const offered = (await vscode.commands.executeCommand<vscode.CodeAction[]>(
@@ -1923,6 +2001,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           : applicable.find((a) => a.isPreferred) ?? applicable[0];
         if (!chosen?.edit) {
           return fail(`No matching code action${input.title ? ` "${input.title}"` : ''} available at ${relPath(uri)}:${input.line}.`);
+        }
+        if (!versionsUnchanged(snap)) {
+          return fail(`Aborting code action "${chosen.title}" because ${relPath(uri)} was modified concurrently.`);
         }
         const summary = summarizeWorkspaceEdit(chosen.edit);
         const applied = await vscode.workspace.applyEdit(chosen.edit, { isRefactoring: true });
@@ -1967,10 +2048,14 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
           return fail(loaded.error);
         }
         const { uri, doc } = loaded;
+        const snap = snapshotOpenVersions([uri]);
 
         const applyEdits = async (edits: { start: number; end: number; text: string }[]): Promise<McpToolCallResult> => {
           if (edits.length === 0) {
             return ok(`No edits needed for ${input.action} on ${relPath(uri)}.`);
+          }
+          if (!versionsUnchanged(snap)) {
+            return fail(`Aborting ${input.action} because ${relPath(uri)} was modified concurrently.`);
           }
           const wsEdit = new vscode.WorkspaceEdit();
           wsEdit.set(uri, edits.map((e) => vscode.TextEdit.replace(rangeOf(doc, e), e.text)));
@@ -1998,6 +2083,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
             const edit = await namespaceFix(workspace, uri, ns);
             if (!edit) {
               return fail(`Could not compute namespace move for ${relPath(uri)} to ${ns}.`);
+            }
+            if (!versionsUnchanged(snap)) {
+              return fail(`Aborting move_namespace because ${relPath(uri)} was modified concurrently.`);
             }
             const applied = await vscode.workspace.applyEdit(edit);
             if (applied) {
