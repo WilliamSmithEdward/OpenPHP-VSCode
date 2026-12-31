@@ -214,6 +214,7 @@ describe('MCP loopback security guards', () => {
     expect(isAllowedOrigin('https://evil.example')).toBe(false);
     expect(isAllowedOrigin('http://localhost.evil.example')).toBe(false);
     expect(isAllowedOrigin('file:///etc/passwd')).toBe(false);
+    expect(isAllowedOrigin('null')).toBe(false);
   });
 
   test('hasValidBearerToken requires exact Bearer match', () => {

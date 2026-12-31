@@ -125,8 +125,8 @@ function readBody(req: http.IncomingMessage): Promise<string | 'too-large' | 'ti
     };
     const timer = setTimeout(() => {
       chunks.length = 0;
+      req.pause();
       done('timeout');
-      req.destroy();
     }, BODY_READ_TIMEOUT_MS);
     req.on('data', (chunk: Buffer) => {
       if (settled) {
@@ -153,6 +153,9 @@ function readBody(req: http.IncomingMessage): Promise<string | 'too-large' | 'ti
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown, protocolVersion: string): void {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -179,7 +182,7 @@ export function registerMcpServer(
   const supported = typeof lmApi?.registerMcpServerDefinitionProvider === 'function' && typeof McpHttpCtor === 'function';
 
   let running: RunningServer | undefined;
-  let starting: Promise<RunningServer> | undefined;
+  let starting: Promise<RunningServer | undefined> | undefined;
   let disposed = false;
   let minLogLevel: McpLogLevel = 'info';
   const subscriptions = new Set<string>();
@@ -305,6 +308,8 @@ export function registerMcpServer(
 
     const method = (req.method ?? 'GET').toUpperCase();
     if (method === 'DELETE') {
+      clearTimeout(notifyTimer);
+      notifyTimer = undefined;
       subscriptions.clear();
       pendingNotify.clear();
       res.writeHead(200, { 'Cache-Control': 'no-store', 'MCP-Protocol-Version': protocolHeader });
@@ -323,6 +328,7 @@ export function registerMcpServer(
         res.end('Too Many Streams');
         return;
       }
+      res.setTimeout(0);
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-store',
@@ -354,13 +360,13 @@ export function registerMcpServer(
       return;
     }
     if (rawBody === 'too-large') {
-      res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(413, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Payload Too Large');
       return;
     }
     if (rawBody === 'timeout') {
       if (!res.headersSent) {
-        res.writeHead(408, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.writeHead(408, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Request Timeout');
       }
       return;
@@ -476,7 +482,7 @@ export function registerMcpServer(
     if (starting) {
       return starting;
     }
-    starting = new Promise<RunningServer>((resolve, reject) => {
+    starting = new Promise<RunningServer | undefined>((resolve, reject) => {
       const token = randomBytes(32).toString('hex');
       const sockets = new Set<Socket>();
       const sseStreams = new Set<http.ServerResponse>();
@@ -484,7 +490,7 @@ export function registerMcpServer(
       const server = http.createServer((req, res) => {
         void handleHttpRequest(req, res, state).catch((error) => {
           log.debug(`MCP request failed: ${error instanceof Error ? error.message : String(error)}`);
-          if (!res.headersSent) {
+          if (!res.headersSent && !res.destroyed) {
             res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
             res.end('Internal Server Error');
           }
@@ -508,7 +514,7 @@ export function registerMcpServer(
         server.on('error', (error) => log.debug(`MCP server error: ${error.message}`));
         if (disposed || !enabled()) {
           server.close();
-          reject(new Error('OpenPHP MCP server was disabled during startup.'));
+          resolve(undefined);
           return;
         }
         state.port = (server.address() as AddressInfo).port;

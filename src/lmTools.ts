@@ -1752,7 +1752,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
         if (existingOpen && alreadyExists) {
           const replace = new vscode.WorkspaceEdit();
           replace.replace(targetUri, new vscode.Range(new vscode.Position(0, 0), existingOpen.positionAt(existingOpen.getText().length)), source);
-          await vscode.workspace.applyEdit(replace);
+          if (!(await vscode.workspace.applyEdit(replace))) {
+            return fail(`Failed to overwrite open file "${relPath(targetUri)}".`);
+          }
           await existingOpen.save();
           workspace.doc(existingOpen);
         } else {
@@ -1877,6 +1879,9 @@ export function createAgentCatalog(deps: LmToolDeps): AgentCatalog {
       }),
       async run(input) {
         const mode = input.mode ?? 'list';
+        if (mode !== 'list' && mode !== 'apply') {
+          return fail(`Invalid \`mode\` "${String(mode)}": expected "list" or "apply".`);
+        }
         const loaded = await resolvePhpDoc(workspace, input.file, { editable: true });
         if ('error' in loaded) {
           return fail(loaded.error);

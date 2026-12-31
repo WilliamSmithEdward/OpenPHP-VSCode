@@ -12,6 +12,7 @@ describe('settings core helpers', () => {
     expect(settingTitle('openphp.format.html')).toBe('Format: HTML');
     expect(settingTitle('openphp.todo.keywords')).toBe('TODO: Keywords');
     expect(settingTitle('openphp.php.executable')).toBe('PHP: Executable');
+    expect(settingTitle('openphp.mcp.enabled')).toBe('MCP: Enabled');
   });
 
   it('extracts every OpenPHP configuration section from package.json', () => {
@@ -23,6 +24,7 @@ describe('settings core helpers', () => {
     expect(allKeys).toContain('openphp.diagnostics.severity');
     expect(allKeys).toContain('openphp.format.preset');
     expect(allKeys).toContain('openphp.index.exclude');
+    expect(allKeys).toContain('openphp.mcp.enabled');
     const severity = sections.flatMap((s) => s.settings).find((x) => x.key === 'openphp.diagnostics.severity');
     expect(severity?.kind).toBe('object');
     expect(severity?.valueEnum).toEqual(['error', 'warning', 'information', 'hint', 'off']);
