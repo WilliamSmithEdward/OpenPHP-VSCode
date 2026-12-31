@@ -560,26 +560,36 @@ export function registerMcpServer(
   ];
 
   if (supported) {
+    const makeDefinition = (label: string, started: RunningServer): McpHttpServerDef =>
+      new McpHttpCtor!(
+        label,
+        vscode.Uri.parse(`http://127.0.0.1:${started.port}${MCP_PATH}`),
+        { Authorization: `Bearer ${started.token}` },
+        version,
+      );
     disposables.push(
       lmApi!.registerMcpServerDefinitionProvider!(MCP_PROVIDER_ID, {
         onDidChangeMcpServerDefinitions: didChange.event,
-        provideMcpServerDefinitions() {
+        async provideMcpServerDefinitions() {
           if (!enabled()) {
             return [];
           }
-          return [new McpHttpCtor!('OpenPHP', vscode.Uri.parse(`http://127.0.0.1${MCP_PATH}`), undefined, version)];
+          try {
+            const started = await ensureStarted();
+            return started ? [makeDefinition('OpenPHP', started)] : [];
+          } catch (error) {
+            log.error(`Failed to start OpenPHP MCP server: ${error instanceof Error ? error.message : String(error)}`);
+            return [];
+          }
         },
         async resolveMcpServerDefinition(server) {
-          const started = await ensureStarted();
-          if (!started) {
+          try {
+            const started = await ensureStarted();
+            return started ? makeDefinition(server.label, started) : undefined;
+          } catch (error) {
+            log.error(`Failed to resolve OpenPHP MCP server: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
           }
-          return new McpHttpCtor!(
-            server.label,
-            vscode.Uri.parse(`http://127.0.0.1:${started.port}${MCP_PATH}`),
-            { Authorization: `Bearer ${started.token}` },
-            version,
-          );
         },
       }),
     );

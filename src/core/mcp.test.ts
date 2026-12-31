@@ -218,6 +218,7 @@ describe('MCP loopback security guards', () => {
     expect(isAllowedOrigin('http://127.0.0.1:1234')).toBe(true);
     expect(isAllowedOrigin('http://localhost:3000')).toBe(true);
     expect(isAllowedOrigin('vscode-webview://abc123')).toBe(true);
+    expect(isAllowedOrigin('vscode-file://vscode-app')).toBe(true);
     expect(isAllowedOrigin('https://evil.example')).toBe(false);
     expect(isAllowedOrigin('http://localhost.evil.example')).toBe(false);
     expect(isAllowedOrigin('file:///etc/passwd')).toBe(false);

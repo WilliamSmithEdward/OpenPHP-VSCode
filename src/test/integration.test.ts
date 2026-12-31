@@ -3138,6 +3138,23 @@ suite('OpenPHP settings page', () => {
       });
       assert.match(Buffer.from(await vscode.workspace.fs.readFile(renamedClassUri)).toString('utf8'), /class McpRenamedService/);
       assert.match(Buffer.from(await vscode.workspace.fs.readFile(callerUri)).toString('utf8'), /McpRenamedService \$svc/);
+
+      // Start OpenPHP's MCP server through VS Code's native MCP client and verify all 20 tools are discovered.
+      const commands = await vscode.commands.getCommands(true);
+      if (commands.includes('workbench.mcp.startServer') && typeof vscode.lm?.tools !== 'undefined') {
+        try {
+          await vscode.commands.executeCommand('workbench.mcp.startServer', 'williamsmithe.openphp/OpenPHP', { waitForLiveTools: true });
+          const discovered = await until(() => {
+            const mcpTools = vscode.lm.tools.filter((t) => /^mcp_.*openphp_/.test(t.name));
+            return mcpTools.length >= 20 ? mcpTools : undefined;
+          }, 'VS Code native MCP client should discover all 20 OpenPHP MCP tools', 10000);
+          assert.equal(discovered.length, 20);
+        } finally {
+          if (commands.includes('workbench.mcp.stopServer')) {
+            await vscode.commands.executeCommand('workbench.mcp.stopServer', 'williamsmithe.openphp/OpenPHP');
+          }
+        }
+      }
     } finally {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(createdUri).then(() => undefined, () => undefined);

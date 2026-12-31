@@ -572,8 +572,8 @@ through two native integrations backed by one shared catalog:
 - **In-process MCP server** (`contributes.mcpServerDefinitionProviders`, VS Code
   1.101 or later): speaks MCP Streamable HTTP (JSON-RPC 2.0 + SSE) locally over
   `127.0.0.1` on an ephemeral port, with a per-session 32-byte random Bearer
-  token and `Host`/`Origin` validation. It starts lazily only when an MCP client
-  connects, requires no separate process or Node runtime dependency, and can be
+  token and `Host`/`Origin` validation. It binds only when OpenPHP is active and
+  enabled, requires no separate process or Node runtime dependency, and can be
   switched off with `openphp.mcp.enabled`.
 - **Language Model tools** (`contributes.languageModelTools`, VS Code 1.95 or
   later): registers the same 20 PHP tools natively for VS Code chat agents.

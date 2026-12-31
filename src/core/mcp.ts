@@ -170,7 +170,7 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
     return true;
   }
   const trimmed = origin.trim();
-  if (/^vscode-webview:\/\/[a-z0-9._-]+$/i.test(trimmed)) {
+  if (/^vscode-(?:webview|file):\/\/[a-z0-9._-]+$/i.test(trimmed)) {
     return true;
   }
   try {
