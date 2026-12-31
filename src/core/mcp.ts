@@ -170,7 +170,7 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
     return true;
   }
   const trimmed = origin.trim();
-  if (/^vscode-webview:\/\/[a-z0-9._-]+$/i.test(trimmed)) {
+  if (/^vscode-(?:webview|file):\/\/[a-z0-9._-]+$/i.test(trimmed)) {
     return true;
   }
   try {
@@ -216,6 +216,10 @@ export async function handleMcpMessage(
   const id: JsonRpcId = typeof rawId === 'string' || typeof rawId === 'number' || rawId === null ? rawId : null;
   if (hasId && typeof rawId !== 'string' && typeof rawId !== 'number' && rawId !== null) {
     return err(null, JSON_RPC_INVALID_REQUEST, 'Invalid Request: id must be string, number, or null.');
+  }
+  // Client JSON-RPC responses (id + result/error, no method) receive HTTP 202 with no body per MCP Streamable HTTP.
+  if (raw.jsonrpc === '2.0' && hasId && raw.method === undefined && ('result' in raw || 'error' in raw)) {
+    return undefined;
   }
   if (raw.jsonrpc !== '2.0' || typeof raw.method !== 'string' || raw.method.length === 0) {
     return hasId ? err(id, JSON_RPC_INVALID_REQUEST, 'Invalid Request: jsonrpc "2.0" and method string are required.') : undefined;
@@ -333,15 +337,21 @@ export async function handleMcpMessage(
         if (!isPlainObject(rawArgs)) {
           return err(id, JSON_RPC_INVALID_PARAMS, 'Invalid params: prompt arguments must be an object.');
         }
+        const promptDef = handlers.listPrompts?.().find((p) => p.name === params.name);
+        if (handlers.listPrompts && !promptDef) {
+          return err(id, JSON_RPC_INVALID_PARAMS, `Unknown prompt: ${params.name}`);
+        }
+        const allowedNames = promptDef?.arguments?.map((a) => a.name) ?? [];
         const entries: [string, string][] = [];
-        for (const [k, v] of Object.entries(rawArgs)) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+        for (const argName of allowedNames) {
+          if (!Object.prototype.hasOwnProperty.call(rawArgs, argName)) {
             continue;
           }
+          const v = rawArgs[argName];
           if (typeof v === 'string') {
-            entries.push([k, v]);
+            entries.push([argName, v]);
           } else if (v !== undefined && v !== null) {
-            entries.push([k, String(v)]);
+            entries.push([argName, String(v)]);
           }
         }
         const stringArgs: Record<string, string> = Object.fromEntries(entries);

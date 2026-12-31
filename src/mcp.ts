@@ -40,6 +40,7 @@ const BODY_READ_TIMEOUT_MS = 15_000;
 const HTTP_TIMEOUT_MS = 15_000;
 const MAX_BATCH_SIZE = 32;
 const MAX_SSE_STREAMS = 8;
+const MAX_CONCURRENT_REQUESTS = 16;
 const NOTIFY_DEBOUNCE_MS = 1000;
 
 const SUBSCRIBABLE_RESOURCES = new Set([
@@ -110,12 +111,12 @@ interface RunningServer {
 }
 
 /** Reads an HTTP request body up to `MAX_BODY_BYTES` within `BODY_READ_TIMEOUT_MS`. */
-function readBody(req: http.IncomingMessage): Promise<string | 'too-large' | 'timeout'> {
+function readBody(req: http.IncomingMessage): Promise<string | 'too-large' | 'timeout' | 'aborted'> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
-    const done = (value: string | 'too-large' | 'timeout'): void => {
+    const done = (value: string | 'too-large' | 'timeout' | 'aborted'): void => {
       if (settled) {
         return;
       }
@@ -142,6 +143,16 @@ function readBody(req: http.IncomingMessage): Promise<string | 'too-large' | 'ti
       chunks.push(chunk);
     });
     req.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
+    req.on('aborted', () => {
+      chunks.length = 0;
+      done('aborted');
+    });
+    req.on('close', () => {
+      if (!req.complete) {
+        chunks.length = 0;
+        done('aborted');
+      }
+    });
     req.on('error', (error) => {
       if (!settled) {
         settled = true;
@@ -185,6 +196,7 @@ export function registerMcpServer(
   let starting: Promise<RunningServer | undefined> | undefined;
   let disposed = false;
   let minLogLevel: McpLogLevel = 'info';
+  let activeRequests = 0;
   const subscriptions = new Set<string>();
   const pendingNotify = new Set<string>();
   let notifyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -351,12 +363,36 @@ export function registerMcpServer(
       return;
     }
 
-    let rawBody: string | 'too-large' | 'timeout';
+    const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (contentType !== 'application/json') {
+      res.writeHead(415, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Unsupported Media Type');
+      return;
+    }
+    const declaredLength = req.headers['content-length'];
+    if (declaredLength !== undefined) {
+      const len = Number(Array.isArray(declaredLength) ? declaredLength[0] : declaredLength);
+      if (!Number.isFinite(len) || len < 0 || len > MAX_BODY_BYTES) {
+        res.writeHead(413, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Payload Too Large');
+        return;
+      }
+    }
+    if (activeRequests >= MAX_CONCURRENT_REQUESTS) {
+      res.writeHead(429, { 'Retry-After': '1', Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Too Many Requests');
+      return;
+    }
+
+    let rawBody: string | 'too-large' | 'timeout' | 'aborted';
     try {
       rawBody = await readBody(req);
     } catch {
       res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bad Request');
+      return;
+    }
+    if (rawBody === 'aborted') {
       return;
     }
     if (rawBody === 'too-large') {
@@ -380,6 +416,7 @@ export function registerMcpServer(
       return;
     }
 
+    activeRequests++;
     const cts = new vscode.CancellationTokenSource();
     const ac = new AbortController();
     const onClose = (): void => {
@@ -388,6 +425,7 @@ export function registerMcpServer(
         ac.abort();
       }
     };
+    req.on('aborted', onClose);
     res.on('close', onClose);
 
     const handlers: McpHandlers = {
@@ -467,6 +505,8 @@ export function registerMcpServer(
       }
       sendJson(res, 200, reply, replyVersion);
     } finally {
+      activeRequests--;
+      req.off('aborted', onClose);
       res.off('close', onClose);
       cts.dispose();
     }
@@ -560,26 +600,36 @@ export function registerMcpServer(
   ];
 
   if (supported) {
+    const makeDefinition = (label: string, started: RunningServer): McpHttpServerDef =>
+      new McpHttpCtor!(
+        label,
+        vscode.Uri.parse(`http://127.0.0.1:${started.port}${MCP_PATH}`),
+        { Authorization: `Bearer ${started.token}` },
+        version,
+      );
     disposables.push(
       lmApi!.registerMcpServerDefinitionProvider!(MCP_PROVIDER_ID, {
         onDidChangeMcpServerDefinitions: didChange.event,
-        provideMcpServerDefinitions() {
+        async provideMcpServerDefinitions() {
           if (!enabled()) {
             return [];
           }
-          return [new McpHttpCtor!('OpenPHP', vscode.Uri.parse(`http://127.0.0.1${MCP_PATH}`), undefined, version)];
+          try {
+            const started = await ensureStarted();
+            return started ? [makeDefinition('OpenPHP', started)] : [];
+          } catch (error) {
+            log.error(`Failed to start OpenPHP MCP server: ${error instanceof Error ? error.message : String(error)}`);
+            return [];
+          }
         },
         async resolveMcpServerDefinition(server) {
-          const started = await ensureStarted();
-          if (!started) {
+          try {
+            const started = await ensureStarted();
+            return started ? makeDefinition(server.label, started) : undefined;
+          } catch (error) {
+            log.error(`Failed to resolve OpenPHP MCP server: ${error instanceof Error ? error.message : String(error)}`);
             return undefined;
           }
-          return new McpHttpCtor!(
-            server.label,
-            vscode.Uri.parse(`http://127.0.0.1:${started.port}${MCP_PATH}`),
-            { Authorization: `Bearer ${started.token}` },
-            version,
-          );
         },
       }),
     );

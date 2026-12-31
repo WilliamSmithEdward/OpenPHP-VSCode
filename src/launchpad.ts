@@ -597,13 +597,24 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     .filter((command) => command.enablement?.includes('isWorkspaceTrusted')).map((command) => command.command));
   const changed = new vscode.EventEmitter<void>();
   let version: string | undefined;
-  const probe = (): void => void phpVersion().then((found) => {
-    version = found;
-    // The walkthrough's first step is done once PHP has answered.
-    void vscode.commands.executeCommand('setContext', 'openphp.phpFound', Boolean(found));
-    changed.fire();
-  });
-  probe();
+  let probed = false;
+  const probe = (): void => {
+    probed = true;
+    void phpVersion().then((found) => {
+      version = found;
+      // The walkthrough's first step is done once PHP has answered.
+      void vscode.commands.executeCommand('setContext', 'openphp.phpFound', Boolean(found));
+      changed.fire();
+    });
+  };
+  const ensureProbed = (): void => {
+    if (!probed) {
+      probe();
+    }
+  };
+  if (vscode.workspace.textDocuments.some((d) => d.languageId === 'php' || d.languageId === 'blade')) {
+    ensureProbed();
+  }
 
   const setExecutable: Action = { label: 'Set openphp.php.executable', icon: 'gear', command: 'openphp.openSettings', args: ['openphp.php.executable'] };
   const manageTrust: Action = { label: 'Manage Workspace Trust', icon: 'shield', command: 'workbench.trust.manage' };
@@ -634,6 +645,7 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
       if (row) {
         return 'group' in row ? row.group.actions.map((action) => ({ action })) : [];
       }
+      ensureProbed();
       // The status rows say what OpenPHP is working with. Only a row that needs something done acts when selected;
       // reindexing is the view's title button and the Workspace group's, where it is asked for by name.
       return [
@@ -711,7 +723,9 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
       ? vscode.l10n.t('Plus {0} built-in PHP symbols', stubSymbols.toLocaleString())
       : undefined;
   };
-  void showVersion();
+  if (vscode.window.activeTextEditor?.document.languageId === 'php') {
+    void showVersion();
+  }
   showIndex();
 
   // Above each script in composer.json, a lens that runs it. Composer is not run in an untrusted workspace, so there
@@ -865,8 +879,11 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
     ...installListeners,
     reinstalled,
     vscode.languages.registerInlayHintsProvider({ language: 'json', pattern: '**/composer.json' }, versionHints),
-    vscode.window.onDidChangeActiveTextEditor(() => {
-      void showVersion();
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (editor?.document.languageId === 'php' || editor?.document.languageId === 'blade') {
+        ensureProbed();
+        void showVersion();
+      }
       // The current-file actions name the file the editor now shows.
       changed.fire();
     }),
@@ -878,11 +895,18 @@ export function registerLaunchpad(workspace: Workspace, log: vscode.LogOutputCha
       }
     }),
     workspace.onDidChange(() => {
+      if (workspace.stats().files > 0) {
+        ensureProbed();
+      }
       showIndex();
       changed.fire();
     }),
-    vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('openphp.php.executable') && probe()),
-    vscode.workspace.onDidGrantWorkspaceTrust(probe),
+    vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('openphp.php.executable') && probed && probe()),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      if (probed) {
+        probe();
+      }
+    }),
     vscode.window.registerTreeDataProvider('openphp.launchpad', provider),
     vscode.commands.registerCommand('openphp.runFile', runFile),
     vscode.commands.registerCommand('openphp.startServer', startServer),
