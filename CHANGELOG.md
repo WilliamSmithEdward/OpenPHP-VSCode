@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.1
+
+- **Fix MCP server connection errors and list visibility (`src/mcp.ts`, `src/launchpad.ts`, `package.json`, `package.nls.json`, `README.md`):**
+  - Bind the loopback MCP server (`127.0.0.1:0`) and return the live `http://127.0.0.1:<port>/mcp` URI and `Authorization: Bearer <token>` header directly from `provideMcpServerDefinitions()` (in addition to `resolveMcpServerDefinition()`), fixing `POST http://127.0.0.1/mcp` port-80 errors in Agent Host / Copilot Chat forwarding and cached MCP definitions.
+  - Add `onStartupFinished` and `workspaceContains:**/*.php` to `activationEvents` so OpenPHP appears immediately in VS Code's `Customizations -> MCP Servers` list, while deferring `php --version` probing and PHP version status resolution in `src/launchpad.ts` until PHP files are open/indexed or the Launchpad view is opened.
+  - Add `openphp.mcp.enabled` to `capabilities.untrustedWorkspaces.restrictedConfigurations`.
+- **MCP protocol, HTTP transport, symlink, and concurrent-edit hardening (`src/core/mcp.ts`, `src/mcp.ts`, `src/lmTools.ts`):**
+  - Return HTTP `202` for client JSON-RPC responses (`result`/`error` without `method`), allow-list `prompts/get` argument keys strictly from `promptDef.arguments`, and accept `vscode-file://` renderer origins alongside `vscode-webview://`.
+  - Enforce HTTP `415` on non-JSON `POST`, upfront `Content-Length` `413` with `Connection: close`, a `429` concurrency limit (16), and immediate `req` `aborted`/`close` cleanup.
+  - Enforce `realpathSync` symlink containment in `isWithinDir()`, block writes inside `.git/` and `node_modules/` case-insensitively, and verify open editor document versions before `vscode.workspace.applyEdit` across edit and refactor tools.
+
 ## 1.4.0
 
 - **In-process VS Code MCP server (`src/core/mcp.ts`, `src/mcp.ts`, `src/extension.ts`, `src/profiler.ts`, `src/settings.ts`, `package.json`, `package.nls.json`, `README.md`):**
