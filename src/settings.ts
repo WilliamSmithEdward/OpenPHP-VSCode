@@ -1277,6 +1277,7 @@ function renderHtml(webview: vscode.Webview, version: string): string {
       'code-lens-and-inlay-hints': '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
       testing: '<path d="M9 3h6"/><path d="M10 3v5.4L4.7 17.7A2 2 0 0 0 6.4 21h11.2a2 2 0 0 0 1.7-3.3L14 8.4V3"/>',
       'web-server': '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+      'mcp-server': '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>',
     };
     const path = icons[id] || '<circle cx="12" cy="12" r="9"/>';
     return '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';

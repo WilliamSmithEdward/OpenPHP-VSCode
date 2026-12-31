@@ -7,6 +7,7 @@
 import * as assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { utimesSync } from 'node:fs';
+import * as http from 'node:http';
 import * as net from 'node:net';
 import * as vscode from 'vscode';
 import type { Profile } from '../core/profile';
@@ -93,7 +94,7 @@ suite('OpenPHP', () => {
     const manifest = JSON.stringify(vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON);
     assert.deepEqual([...manifest.matchAll(/"%[^"%]+%"/g)].map((match) => match[0]), []);
     const settings = vscode.extensions.getExtension(EXTENSION_ID)!.packageJSON.contributes.configuration as { title: string }[];
-    assert.deepEqual(settings.map((category) => category.title), ['PHP', 'Index', 'Problems', 'Formatting', 'Code Lens and Inlay Hints', 'Testing', 'Web Server']);
+    assert.deepEqual(settings.map((category) => category.title), ['PHP', 'Index', 'Problems', 'Formatting', 'Code Lens and Inlay Hints', 'Testing', 'Web Server', 'MCP Server']);
   });
 
   test('completes the members of a typed parameter', async () => {
@@ -2847,10 +2848,11 @@ suite('OpenPHP settings page', () => {
       this.skip();
     }
     const expected = [
-      'openphp_project_context', 'openphp_find_symbol', 'openphp_symbol_outline',
-      'openphp_type_hierarchy', 'openphp_find_references', 'openphp_call_hierarchy',
-      'openphp_inspect_type', 'openphp_diagnostics', 'openphp_framework_map',
-      'openphp_profile_summary', 'openphp_run_tests', 'openphp_refactor',
+      'openphp_project_context', 'openphp_find_symbol', 'openphp_symbol_outline', 'openphp_read_symbol',
+      'openphp_type_hierarchy', 'openphp_find_references', 'openphp_call_hierarchy', 'openphp_dependencies',
+      'openphp_inspect_type', 'openphp_diagnostics', 'openphp_analyse', 'openphp_framework_map',
+      'openphp_profile_summary', 'openphp_run_tests', 'openphp_rename', 'openphp_change_signature',
+      'openphp_create_class', 'openphp_format', 'openphp_code_actions', 'openphp_refactor',
     ];
     const registered = new Set(vscode.lm.tools.map((t) => t.name));
     for (const name of expected) {
@@ -2899,8 +2901,248 @@ suite('OpenPHP settings page', () => {
       const badRename = await invoke('openphp_refactor', { action: 'rename_symbol', file: 'src/LmImplTest.php', line: 2, newName: 'Other' });
       assert.match(badRename, /move_namespace/);
     } finally {
+      await revertAll();
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       await vscode.workspace.fs.delete(implUri).then(() => undefined, () => undefined);
+    }
+  });
+
+  test('exposes the in-process loopback MCP server with tools, resources, rename, signature change, scaffolding, and auth guards', async function () {
+    this.timeout(20000);
+    const api = await vscode.extensions.getExtension<OpenPhpApi>(EXTENSION_ID)!.activate();
+    await api.ready();
+    const ep = await api.mcpEndpoint();
+    assert.ok(ep, 'MCP endpoint should start when openphp.mcp.enabled is true');
+    const parsedUrl = new URL(ep.url);
+    assert.equal(parsedUrl.hostname, '127.0.0.1');
+
+    const postRaw = (body: string, headers: Record<string, string>): Promise<{ status: number; body: string }> =>
+      new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: parsedUrl.hostname,
+          port: Number(parsedUrl.port),
+          path: parsedUrl.pathname,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)), ...headers },
+        }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', reject);
+        req.end(body);
+      });
+
+    const rpc = async (method: string, params?: Record<string, unknown>): Promise<any> => {
+      const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) });
+      const res = await postRaw(payload, { Authorization: `Bearer ${ep.token}` });
+      assert.equal(res.status, 200, `MCP ${method} failed (${res.status}): ${res.body}`);
+      return JSON.parse(res.body);
+    };
+    const callToolRaw = async (name: string, args: Record<string, unknown> = {}): Promise<{ text: string; structuredContent?: Record<string, unknown> }> => {
+      const reply = await rpc('tools/call', { name, arguments: args });
+      assert.equal(reply.error, undefined, `tools/call ${name} returned error: ${JSON.stringify(reply.error)}`);
+      return { text: reply.result.content[0].text as string, structuredContent: reply.result.structuredContent };
+    };
+    const callTool = async (name: string, args: Record<string, unknown> = {}): Promise<string> => (await callToolRaw(name, args)).text;
+
+    // Auth and origin security checks.
+    const unauth = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), {});
+    assert.equal(unauth.status, 401);
+    const badOrigin = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), {
+      Authorization: `Bearer ${ep.token}`,
+      Origin: 'https://evil.example',
+    });
+    assert.equal(badOrigin.status, 403);
+    const badProto = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), {
+      Authorization: `Bearer ${ep.token}`,
+      'MCP-Protocol-Version': '1999-01-01',
+    });
+    assert.equal(badProto.status, 400);
+    const goodProto = await postRaw(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), {
+      Authorization: `Bearer ${ep.token}`,
+      'MCP-Protocol-Version': '2025-11-25',
+    });
+    assert.equal(goodProto.status, 200);
+
+    // Initialize (2025-11-25), server metadata, capabilities, tools/list, resources, prompts, completions, and SSE.
+    const init = await rpc('initialize', { protocolVersion: '2025-11-25', clientInfo: { name: 'test', version: '1.0' }, capabilities: {} });
+    assert.equal(init.result.protocolVersion, '2025-11-25');
+    assert.equal(init.result.serverInfo.name, 'openphp');
+    assert.equal(init.result.serverInfo.title, 'OpenPHP Language Server');
+    assert.ok(Array.isArray(init.result.serverInfo.icons) && init.result.serverInfo.icons.length > 0);
+    assert.ok(init.result.capabilities.tools);
+    assert.equal(init.result.capabilities.resources.subscribe, true);
+    assert.ok(init.result.capabilities.prompts);
+    assert.ok(init.result.capabilities.completions);
+    assert.ok(init.result.capabilities.logging);
+
+    const listed = await rpc('tools/list');
+    const toolByName = new Map((listed.result.tools as { name: string; title?: string; outputSchema?: unknown }[]).map((t) => [t.name, t]));
+    for (const name of [
+      'openphp_rename', 'openphp_read_symbol', 'openphp_change_signature', 'openphp_dependencies',
+      'openphp_create_class', 'openphp_analyse', 'openphp_format', 'openphp_code_actions',
+    ]) {
+      assert.ok(toolByName.has(name), `MCP tools/list should expose ${name}`);
+    }
+    for (const name of [
+      'openphp_rename', 'openphp_code_actions', 'openphp_find_references', 'openphp_dependencies',
+      'openphp_type_hierarchy', 'openphp_call_hierarchy', 'openphp_analyse',
+    ]) {
+      assert.ok(toolByName.get(name)?.outputSchema, `${name} should advertise outputSchema`);
+    }
+
+    const resources = await rpc('resources/list');
+    assert.ok((resources.result.resources as { uri: string }[]).some((r) => r.uri === 'openphp://project/context'));
+    const ctxRes = await rpc('resources/read', { uri: 'openphp://project/context' });
+    assert.match(ctxRes.result.contents[0].text, /PSR-4 autoload roots/);
+    const symRes = await rpc('resources/read', { uri: 'openphp://symbol/App%5CService%5CGreeter%3A%3Agreet' });
+    assert.match(symRes.result.contents[0].text, /function greet/);
+
+    // Prompts, completions, subscriptions, logging, and SSE stream.
+    const prompts = await rpc('prompts/list');
+    assert.ok((prompts.result.prompts as { name: string }[]).some((p) => p.name === 'php_refactor_plan'));
+    const refactorPrompt = await rpc('prompts/get', { name: 'php_refactor_plan', arguments: { symbol: 'App\\Service\\Greeter' } });
+    assert.match(refactorPrompt.result.messages[0].content.text, /class Greeter/);
+
+    const symComp = await rpc('completion/complete', {
+      ref: { type: 'ref/resource', uri: 'openphp://symbol/{fqn}' },
+      argument: { name: 'fqn', value: 'Greeter' },
+    });
+    assert.ok((symComp.result.completion.values as string[]).includes('App\\Service\\Greeter'));
+
+    const fileComp = await rpc('completion/complete', {
+      ref: { type: 'ref/prompt', name: 'php_code_review' },
+      argument: { name: 'file', value: 'Greeter' },
+    });
+    assert.ok((fileComp.result.completion.values as string[]).includes('src/Service/Greeter.php'));
+
+    assert.deepEqual((await rpc('resources/subscribe', { uri: 'openphp://project/context' })).result, {});
+    assert.deepEqual((await rpc('resources/unsubscribe', { uri: 'openphp://project/context' })).result, {});
+    assert.deepEqual((await rpc('logging/setLevel', { level: 'debug' })).result, {});
+
+    const sseStatus = await new Promise<number>((resolve, reject) => {
+      const req = http.request({
+        hostname: parsedUrl.hostname,
+        port: Number(parsedUrl.port),
+        path: parsedUrl.pathname,
+        method: 'GET',
+        headers: { Authorization: `Bearer ${ep.token}`, Accept: 'text/event-stream' },
+      }, (res) => {
+        const status = res.statusCode ?? 0;
+        req.destroy();
+        resolve(status);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(sseStatus, 200);
+
+    // Structured tool output, read symbol (workspace + stub), references, hierarchies, and dependencies.
+    const findRes = await callToolRaw('openphp_find_symbol', { query: 'Greeter' });
+    assert.ok((findRes.structuredContent?.count as number) >= 1);
+    const readWork = await callTool('openphp_read_symbol', { symbol: 'App\\Service\\Greeter::greet' });
+    assert.match(readWork, /function greet/);
+    const readStub = await callTool('openphp_read_symbol', { symbol: 'strlen' });
+    assert.match(readStub, /PHP stub/);
+    const refsRes = await callToolRaw('openphp_find_references', { symbol: 'App\\Service\\Greeter::greet' });
+    assert.ok((refsRes.structuredContent?.total as number) >= 1);
+    assert.ok(Array.isArray(refsRes.structuredContent?.references));
+    const hierRes = await callToolRaw('openphp_type_hierarchy', { className: 'App\\Service\\Greeter' });
+    assert.equal(hierRes.structuredContent?.found, true);
+    assert.ok(Array.isArray(hierRes.structuredContent?.parents));
+    assert.ok(Array.isArray(hierRes.structuredContent?.interfaces));
+    assert.ok(Array.isArray(hierRes.structuredContent?.traits));
+    assert.ok(Array.isArray(hierRes.structuredContent?.subtypes));
+    const callsRes = await callToolRaw('openphp_call_hierarchy', { symbol: 'App\\Service\\Greeter::greet' });
+    assert.ok(Array.isArray(callsRes.structuredContent?.incoming));
+    assert.ok(Array.isArray(callsRes.structuredContent?.outgoing));
+    const deps = await callToolRaw('openphp_dependencies', { className: 'App\\Service\\Greeter' });
+    assert.match(deps.text, /App\\Model\\User/);
+    assert.ok(Array.isArray(deps.structuredContent?.dependsOn));
+    assert.ok(Array.isArray(deps.structuredContent?.dependedOnBy));
+
+    // Scaffold PSR-4 class, dirty-buffer warning, code actions, rename (method + class file + save:true), change signature, and format.
+    const createdUri = fileUri('src/Service/McpDemoService.php');
+    const renamedClassUri = fileUri('src/Service/McpRenamedService.php');
+    const callerUri = fileUri('src/Service/McpDemoCaller.php');
+    try {
+      const created = await callToolRaw('openphp_create_class', { fqn: 'App\\Service\\McpDemoService', kind: 'class' });
+      assert.match(created.text, /Created class App\\Service\\McpDemoService at src\/Service\/McpDemoService\.php/);
+      assert.equal(created.structuredContent?.file, 'src/Service/McpDemoService.php');
+      const createdDoc = await vscode.workspace.openTextDocument(createdUri);
+      const fill = new vscode.WorkspaceEdit();
+      fill.replace(
+        createdUri,
+        new vscode.Range(new vscode.Position(0, 0), createdDoc.positionAt(createdDoc.getText().length)),
+        '<?php\nnamespace App\\Service;\n\nuse App\\Model\\User;\n\nclass McpDemoService\n{\n    public function compute(int $a, int $b): int\n    {\n  return $a + $b;\n    }\n}\n',
+      );
+      assert.ok(await vscode.workspace.applyEdit(fill));
+
+      // Unsaved PHP buffer triggers dirty-buffer warning on CLI analyzer tool.
+      const analyseDirty = await callToolRaw('openphp_analyse', {});
+      assert.match(analyseDirty.text, /unsaved editor changes/i);
+      assert.match(analyseDirty.text, /McpDemoService\.php/);
+      assert.deepEqual(analyseDirty.structuredContent?.analyzers, []);
+
+      // Code actions: list and apply unused import removal with save: true.
+      const listedActions = await callToolRaw('openphp_code_actions', {
+        mode: 'list', file: 'src/Service/McpDemoService.php', line: 4, column: 18,
+      });
+      const actionsArr = listedActions.structuredContent?.actions as { title: string }[];
+      assert.ok(actionsArr.some((a) => /unused import/i.test(a.title)), `Expected unused import action, got: ${listedActions.text}`);
+      const appliedAction = await callToolRaw('openphp_code_actions', {
+        mode: 'apply', file: 'src/Service/McpDemoService.php', line: 4, column: 18, title: 'unused import', save: true,
+      });
+      assert.match(appliedAction.text, /Applied/);
+      assert.doesNotMatch(Buffer.from(await vscode.workspace.fs.readFile(createdUri)).toString('utf8'), /use App\\Model\\User;/);
+
+      await vscode.workspace.fs.writeFile(callerUri, Buffer.from('<?php\nnamespace App\\Service;\n\nfunction runMcpDemo(McpDemoService $svc): int\n{\n    return $svc->compute(1, 2);\n}\n'));
+      // Index both open buffers via outline before running cross-file rename and signature change.
+      await callTool('openphp_symbol_outline', { file: 'src/Service/McpDemoService.php' });
+      await vscode.workspace.openTextDocument(callerUri);
+      await callTool('openphp_symbol_outline', { file: 'src/Service/McpDemoCaller.php' });
+
+      const dryRename = await callToolRaw('openphp_rename', { symbol: 'App\\Service\\McpDemoService::compute', newName: 'sumValues', dryRun: true });
+      assert.match(dryRename.text, /Dry run: would rename/);
+      assert.equal(dryRename.structuredContent?.dryRun, true);
+      assert.equal(dryRename.structuredContent?.applied, false);
+      assert.match((await vscode.workspace.openTextDocument(createdUri)).getText(), /function compute/);
+
+      const renamed = await callToolRaw('openphp_rename', { symbol: 'App\\Service\\McpDemoService::compute', newName: 'sumValues', save: true });
+      assert.match(renamed.text, /Renamed symbol to "sumValues"/);
+      assert.equal(renamed.structuredContent?.applied, true);
+      assert.match(Buffer.from(await vscode.workspace.fs.readFile(createdUri)).toString('utf8'), /function sumValues/);
+      assert.match(Buffer.from(await vscode.workspace.fs.readFile(callerUri)).toString('utf8'), /\$svc->sumValues\(1, 2\)/);
+
+      const changedSig = await callToolRaw('openphp_change_signature', {
+        symbol: 'App\\Service\\McpDemoService::sumValues',
+        parameters: 'int $b, int $a, int $scale = 1',
+        save: true,
+      });
+      assert.match(changedSig.text, /Updated signature across 2 file/);
+      assert.equal(changedSig.structuredContent?.applied, true);
+      assert.match(Buffer.from(await vscode.workspace.fs.readFile(callerUri)).toString('utf8'), /\$svc->sumValues\(2, 1\)/);
+
+      const formatted = await callToolRaw('openphp_format', { files: ['src/Service/McpDemoService.php'], save: true });
+      assert.match(formatted.text, /Formatted 1 file/);
+      assert.deepEqual(formatted.structuredContent?.formatted, ['src/Service/McpDemoService.php']);
+      assert.match(Buffer.from(await vscode.workspace.fs.readFile(createdUri)).toString('utf8'), /        return \$a \+ \$b;/);
+
+      // Renaming a PSR-4 class reports the file rename and persists both files to disk.
+      const renamedClass = await callToolRaw('openphp_rename', { symbol: 'App\\Service\\McpDemoService', newName: 'McpRenamedService', save: true });
+      assert.match(renamedClass.text, /File rename: src\/Service\/McpDemoService\.php -> src\/Service\/McpRenamedService\.php/);
+      assert.deepEqual(renamedClass.structuredContent?.renamedFile, {
+        from: 'src/Service/McpDemoService.php',
+        to: 'src/Service/McpRenamedService.php',
+      });
+      assert.match(Buffer.from(await vscode.workspace.fs.readFile(renamedClassUri)).toString('utf8'), /class McpRenamedService/);
+      assert.match(Buffer.from(await vscode.workspace.fs.readFile(callerUri)).toString('utf8'), /McpRenamedService \$svc/);
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(createdUri).then(() => undefined, () => undefined);
+      await vscode.workspace.fs.delete(renamedClassUri).then(() => undefined, () => undefined);
+      await vscode.workspace.fs.delete(callerUri).then(() => undefined, () => undefined);
     }
   });
 });

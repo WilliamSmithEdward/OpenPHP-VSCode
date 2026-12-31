@@ -74,6 +74,7 @@ const HOT_SHARE = 0.1;
 export interface Profiler {
   disposables: vscode.Disposable[];
   shown: ReadonlyMap<string, string[]>;
+  onDidChange: vscode.Event<void>;
   current(): { profile: Profile; source: vscode.Uri } | undefined;
   read(uri: vscode.Uri): Promise<Profile>;
 }
@@ -270,6 +271,7 @@ export function registerProfiler(): Profiler {
 
   return {
     shown,
+    onDidChange: changed.event,
     current: () => (profile && source ? { profile, source } : undefined),
     read: readProfile,
     disposables: [

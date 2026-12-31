@@ -1351,6 +1351,24 @@
             "description": "%configuration.WebServer.server.documentRoot.description%"
           }
         }
+      },
+      {
+        "title": "%configuration.McpServer.title%",
+        "properties": {
+          "openphp.mcp.enabled": {
+            "type": "boolean",
+            "order": 0,
+            "scope": "window",
+            "default": true,
+            "description": "%configuration.McpServer.mcp.enabled.description%"
+          }
+        }
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "openphp.mcp",
+        "label": "%mcp.provider.label%"
       }
     ],
     "colors": [
@@ -1710,6 +1728,278 @@
         }
       },
       {
+        "name": "openphp_read_symbol",
+        "displayName": "%lmTools.readSymbol.displayName%",
+        "userDescription": "%lmTools.readSymbol.userDescription%",
+        "toolReferenceName": "openphpReadSymbol",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(go-to-file)",
+        "modelDescription": "Jumps to the definition of a PHP class, interface, trait, enum, method, function, property, or constant (by FQN / Class::member or by file + line + column) and returns its leading PHPDoc and exact source code in one call. Works across workspace files, vendor/, PHAR archives, and built-in PHP stubs.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "description": "Fully qualified symbol name or Class::member (alternative to file + line)."
+            },
+            "file": {
+              "type": "string",
+              "description": "PHP file path containing the symbol reference or declaration."
+            },
+            "line": {
+              "type": "integer",
+              "description": "1-based line number."
+            },
+            "column": {
+              "type": "integer",
+              "description": "1-based column number (default 1)."
+            },
+            "maxLines": {
+              "type": "integer",
+              "description": "Maximum source lines to return (default 150, max 400)."
+            }
+          }
+        }
+      },
+      {
+        "name": "openphp_dependencies",
+        "displayName": "%lmTools.dependencies.displayName%",
+        "userDescription": "%lmTools.dependencies.userDescription%",
+        "toolReferenceName": "openphpDependencies",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(graph)",
+        "modelDescription": "Returns the semantic dependency graph for a PHP class or file: both what symbols it depends on (outgoing) and which classes or files across the workspace depend on it (incoming), ignoring unused use imports.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "className": {
+              "type": "string",
+              "description": "Fully qualified class, interface, trait, or enum name (alternative to file)."
+            },
+            "file": {
+              "type": "string",
+              "description": "Workspace PHP file path to inspect."
+            },
+            "direction": {
+              "type": "string",
+              "enum": [
+                "outgoing",
+                "incoming",
+                "both"
+              ],
+              "description": "Dependency direction to inspect (default both)."
+            },
+            "includeVendor": {
+              "type": "boolean",
+              "description": "Include vendor/ dependencies or dependants (default false)."
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum entries per direction (default 50, max 200)."
+            }
+          }
+        }
+      },
+      {
+        "name": "openphp_analyse",
+        "displayName": "%lmTools.analyse.displayName%",
+        "userDescription": "%lmTools.analyse.userDescription%",
+        "toolReferenceName": "openphpAnalyse",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(checklist)",
+        "modelDescription": "Runs the project's configured external PHP analyzers (PHPStan, Psalm, and/or PHP_CodeSniffer, including Docker/container commands) on specific files or the entire workspace and returns their structured diagnostics immediately. Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Optional list of workspace PHP files to analyse. Omit to analyse the whole workspace."
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "phpstan",
+                  "psalm",
+                  "phpcs"
+                ]
+              },
+              "description": "Optional subset of analyzers to run (default all configured)."
+            }
+          }
+        }
+      },
+      {
+        "name": "openphp_rename",
+        "displayName": "%lmTools.rename.displayName%",
+        "userDescription": "%lmTools.rename.userDescription%",
+        "toolReferenceName": "openphpRename",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(edit)",
+        "modelDescription": "Semantically renames a PHP class, interface, trait, enum, method, function, property, constant, local variable, or file namespace across the entire workspace (updating imports, references, array/string callables, and PSR-4 class filenames). Accepts either a symbol FQN (e.g. App\\\\Service\\\\Greeter::greet) or file + line (+ optional column). Supports dryRun preview. Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "description": "Fully qualified symbol name or Class::member to rename (alternative to file + line)."
+            },
+            "file": {
+              "type": "string",
+              "description": "PHP file path containing the symbol or namespace line to rename."
+            },
+            "line": {
+              "type": "integer",
+              "description": "1-based line number of the symbol or namespace declaration."
+            },
+            "column": {
+              "type": "integer",
+              "description": "1-based column number (optional; defaults to the symbol declared on that line)."
+            },
+            "newName": {
+              "type": "string",
+              "description": "New identifier name (or new namespace when targeting a namespace line)."
+            },
+            "dryRun": {
+              "type": "boolean",
+              "description": "When true, preview affected files and edit counts without modifying files (default false)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying edits so CLI tools (PHPUnit, PHPStan) see them immediately (default false)."
+            }
+          },
+          "required": [
+            "newName"
+          ]
+        }
+      },
+      {
+        "name": "openphp_change_signature",
+        "displayName": "%lmTools.changeSignature.displayName%",
+        "userDescription": "%lmTools.changeSignature.userDescription%",
+        "toolReferenceName": "openphpChangeSignature",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(symbol-method)",
+        "modelDescription": "Reorders, renames, adds, removes, or retypes parameters on a PHP function, method, or __construct and deterministically rewrites the declaration, overriding methods, and all workspace call sites (including new Class(...) and named/positional arguments). Supports dryRun preview. Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "description": "Fully qualified function name or Class::method (alternative to file + line)."
+            },
+            "file": {
+              "type": "string",
+              "description": "PHP file path containing the function or method."
+            },
+            "line": {
+              "type": "integer",
+              "description": "1-based line number."
+            },
+            "column": {
+              "type": "integer",
+              "description": "1-based column number (optional)."
+            },
+            "parameters": {
+              "type": "string",
+              "description": "New comma-separated PHP parameter list (e.g. 'string $name, int $limit = 10')."
+            },
+            "callDefaults": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Optional map of newly added required parameter name (without or with $) to the PHP argument expression inserted at existing call sites (default 'null')."
+            },
+            "dryRun": {
+              "type": "boolean",
+              "description": "When true, preview affected files and edit counts without modifying files (default false)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying edits so CLI tools (PHPUnit, PHPStan) see them immediately (default false)."
+            }
+          },
+          "required": [
+            "parameters"
+          ]
+        }
+      },
+      {
+        "name": "openphp_create_class",
+        "displayName": "%lmTools.createClass.displayName%",
+        "userDescription": "%lmTools.createClass.userDescription%",
+        "toolReferenceName": "openphpCreateClass",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(new-file)",
+        "modelDescription": "Scaffolds a new PSR-4-compliant PHP class, interface, trait, enum, or PHPUnit/Pest test file using composer.json's autoload map and indexes it immediately. Provide either fqn (e.g. App\\\\Service\\\\BillingService) or folder + name. Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "fqn": {
+              "type": "string",
+              "description": "Fully qualified class name to place via composer.json PSR-4 autoloading (alternative to folder + name)."
+            },
+            "folder": {
+              "type": "string",
+              "description": "Workspace-relative target folder (used with name)."
+            },
+            "name": {
+              "type": "string",
+              "description": "Short PHP class/interface/trait/enum/test name (used with folder)."
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "class",
+                "interface",
+                "trait",
+                "enum",
+                "test"
+              ],
+              "description": "Kind of PHP declaration to scaffold (default class)."
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "Overwrite an existing file at the target path (default false)."
+            }
+          }
+        }
+      },
+      {
+        "name": "openphp_format",
+        "displayName": "%lmTools.format.displayName%",
+        "userDescription": "%lmTools.format.userDescription%",
+        "toolReferenceName": "openphpFormat",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(list-flat)",
+        "modelDescription": "Formats one or more PHP or Blade files in the workspace using the project's configured formatter (OpenPHP formatter, PHP CS Fixer, or phpcbf). Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Workspace PHP or Blade file paths to format (up to 50 files)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save formatted files to disk after applying edits (default false)."
+            }
+          },
+          "required": [
+            "files"
+          ]
+        }
+      },
+      {
         "name": "openphp_refactor",
         "displayName": "%lmTools.refactor.displayName%",
         "userDescription": "%lmTools.refactor.userDescription%",
@@ -1751,11 +2041,69 @@
             "namespace": {
               "type": "string",
               "description": "Target PSR-4 namespace (required for move_namespace)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying edits (default false)."
             }
           },
           "required": [
             "action",
             "file"
+          ]
+        }
+      },
+      {
+        "name": "openphp_code_actions",
+        "displayName": "%lmTools.codeActions.displayName%",
+        "userDescription": "%lmTools.codeActions.userDescription%",
+        "toolReferenceName": "openphpCodeActions",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(lightbulb)",
+        "modelDescription": "Lists or applies OpenPHP's edit-backed Quick Fixes and refactorings at a file location or selection (e.g. generate constructor/getters/setters, promote property, convert to match/arrow function/??/string interpolation, add missing enum match arms, extract method/variable/constant/interface, inline variable, create missing class/method, fix PSR-4 namespace). Use mode='list' first to see available titles, then mode='apply' with the chosen title. Requires a trusted workspace.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "list",
+                "apply"
+              ],
+              "description": "List available edit-backed code actions or apply one (default list)."
+            },
+            "file": {
+              "type": "string",
+              "description": "Workspace PHP file path."
+            },
+            "line": {
+              "type": "integer",
+              "description": "1-based start line number."
+            },
+            "column": {
+              "type": "integer",
+              "description": "1-based start column number (optional; defaults to the symbol on that line)."
+            },
+            "endLine": {
+              "type": "integer",
+              "description": "Optional 1-based end line number for selection-based refactorings."
+            },
+            "endColumn": {
+              "type": "integer",
+              "description": "Optional 1-based end column number for selection-based refactorings."
+            },
+            "title": {
+              "type": "string",
+              "description": "Exact or substring title of the code action to apply when mode='apply' (defaults to the preferred action)."
+            },
+            "save": {
+              "type": "boolean",
+              "description": "Save modified PHP files to disk after applying the code action (default false)."
+            }
+          },
+          "required": [
+            "file",
+            "line"
           ]
         }
       }
@@ -1781,7 +2129,7 @@
     "@azure/identity": {
       "@azure/msal-node": "7.1.1"
     },
-    "glob": "14.0.6",
+    "glob": "15.0.20",
     "minimatch": "11.0.31"
   },
   "devDependencies": {

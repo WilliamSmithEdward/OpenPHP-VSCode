@@ -4,7 +4,8 @@ import { registerCodegen } from './codegen';
 import { registerPaste } from './paste';
 import { registerDebugger } from './debugger';
 import { registerLaunchpad } from './launchpad';
-import { registerLmTools } from './lmTools';
+import { createAgentCatalog, registerLmTools } from './lmTools';
+import { registerMcpServer } from './mcp';
 import { registerMove } from './move';
 import { registerPhar } from './phar';
 import { registerProfiler } from './profiler';
@@ -35,6 +36,8 @@ export interface OpenPhpApi {
   pasteProvided: boolean;
   /** Whether the OpenPHP Settings page is currently open. */
   settingsOpen(): boolean;
+  /** Starts the in-process loopback MCP server (if enabled) and returns its URL and Bearer token. */
+  mcpEndpoint(): Promise<{ url: string; token: string } | undefined>;
 }
 
 export function activate(context: vscode.ExtensionContext): OpenPhpApi {
@@ -57,9 +60,14 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
   const tools = registerTools(log, workspace.onDidDeletePath);
   const providers = registerProviders(workspace, tools);
   const settings = registerSettings(context);
-  const lmTools = registerLmTools({ workspace, providers, testing, profiler });
+  const agentCatalog = createAgentCatalog({ workspace, providers, tools, testing, profiler });
+  const lmTools = registerLmTools(agentCatalog);
+  const mcp = registerMcpServer(agentCatalog, version, log, {
+    onWorkspaceChange: workspace.onDidChange,
+    onProfileChange: profiler.onDidChange,
+  });
   context.subscriptions.push(log, workspace, ...providers.disposables, ...tools.disposables, ...todos.disposables, ...registerLaunchpad(workspace, log), ...settings.disposables, ...registerDebugger(), ...profiler.disposables,
-    ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace), ...lmTools);
+    ...registerBlade(workspace), ...registerTwig(workspace), ...registerCodegen(workspace), ...paste.disposables, ...testing.disposables, ...registerMove(workspace), ...lmTools, ...mcp.disposables);
   // Providers answer from the open document at once; the rest of the workspace arrives as the scan runs.
   void workspace.scan();
   return {
@@ -76,5 +84,6 @@ export function activate(context: vscode.ExtensionContext): OpenPhpApi {
     pasteImports: paste.imports,
     pasteProvided: paste.disposables.length > 0,
     settingsOpen: settings.isOpen,
+    mcpEndpoint: mcp.endpoint,
   };
 }
